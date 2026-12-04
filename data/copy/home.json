@@ -23,11 +23,11 @@
   },
   "intro": {
     "skills_heading": "Law practice & \nLaw practice management skills",
-    "practice_heading": "Law practice skills",
+    "practice_heading": "Law practice skills\n\n\n",
     "management_heading": "Law practice management skills",
     "practice_groups": {
       "curriculum_heading": "Learned through the general law school curriculum",
-      "experience_heading": "Learned through the lawyer's own experience",
+      "experience_heading": "\n\n\n\nLearned through the lawyer's own experience",
       "experience_start_skill_id": "SK-LP-07"
     },
     "after_skills": {
