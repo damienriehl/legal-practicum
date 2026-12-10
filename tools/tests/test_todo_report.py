@@ -64,6 +64,43 @@ class ParseTests(unittest.TestCase):
     def test_fenced_example_is_not_a_task(self):
         self.assertNotIn("T99", [t.id for t in self.tasks])
 
+    def test_fence_requires_a_matching_delimiter_and_length(self):
+        for marker, other in (("`", "~"), ("~", "`")):
+            for candidate in (marker * 3, other * 5, marker * 4 + " trailing text"):
+                with self.subTest(marker=marker, candidate=candidate):
+                    tasks = tr.parse_tasks(
+                        "## Before\n"
+                        f"  {marker * 4}markdown\n"
+                        f"{candidate}\n"
+                        "## Example heading\n"
+                        "- [ ] **T99 — Example task**\n"
+                        f"  {marker * 5} \t\n"
+                        "- [ ] **T01 — Real task**\n"
+                        "## After\n"
+                        "- [x] **T02 — Finished task**\n"
+                    )
+                    self.assertEqual([(task.id, task.section) for task in tasks],
+                                     [("T01", "Before"), ("T02", "After")])
+
+    def test_unclosed_fence_skips_to_end_of_file(self):
+        for opener in ("```", "~~~"):
+            with self.subTest(opener=opener):
+                tasks = tr.parse_tasks(
+                    "## Real heading\n"
+                    "- [ ] **T01 — Real task**\n"
+                    f"{opener}\n"
+                    "## Example heading\n"
+                    "- [ ] **T99 — Example task**"
+                )
+                self.assertEqual([task.id for task in tasks], ["T01"])
+
+    def test_backticks_in_the_info_string_prevent_opening_a_fence(self):
+        tasks = tr.parse_tasks(
+            "```inline code```\n"
+            "- [ ] **T01 — Real task**\n"
+        )
+        self.assertEqual([task.id for task in tasks], ["T01"])
+
     def test_finds_every_real_task(self):
         self.assertEqual([t.id for t in self.tasks],
                          ["T01", "T02", "T03", "T04", "T05"])
@@ -236,6 +273,27 @@ class RunTests(unittest.TestCase):
         code, text = self.go()
         self.assertEqual(len(self.pub.calls), 1)
         self.assertIn("Unchanged", text)
+
+    def test_editing_a_fenced_example_keeps_the_report_and_nudge_unchanged(self):
+        example = "~~~markdown\n- [ ] **T90 — Example task** `due:2026-08-01`\n~~~\n"
+        with open(self.todo, "a", encoding="utf-8") as fh:
+            fh.write(example)
+
+        code, text = self.go()
+        self.assertEqual(code, 0)
+        self.assertIn("3 open, 1 done, 1 dropped (5 total)", text)
+        self.assertNotIn("T90", text)
+        self.assertEqual(len(self.pub.calls), 1)
+        self.assertNotIn("T90", self.pub.calls[0]["body"])
+
+        with open(self.todo, "w", encoding="utf-8") as fh:
+            fh.write(SAMPLE + example.replace("T90", "T91"))
+
+        code, text = self.go()
+        self.assertEqual(code, 0)
+        self.assertNotIn("T91", text)
+        self.assertIn("Unchanged since the last nudge", text)
+        self.assertEqual(len(self.pub.calls), 1)
 
     def test_force_notifies_anyway(self):
         self.go()
