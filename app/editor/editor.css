@@ -18,6 +18,15 @@
    (var(--token, #hex)) so it degrades gracefully if theme.css is absent. */
 
 /* keep page content clear of the fixed banner (top) and save bar (bottom) */
+/* The editor strips the pitch script. Keep its sections visible and the
+   section tabs below the editor banner. Editor comments use the shared rail. */
+html.eb-front .reveal { opacity: 1; transform: none; }
+html.eb-front.has-editor-banner { scroll-padding-top: calc(var(--eb-banner-h, 3.6rem) + 60px); }
+html.eb-front.has-editor-banner body > nav { top: var(--eb-banner-h, 3.6rem); }
+html.eb-front :is(#cOpen, #cDrawer, #fb .opts, #fb textarea) {
+  display: none;
+}
+
 html.has-editor-banner { scroll-padding-top: var(--eb-banner-h, 3.6rem); }
 html.has-editor-banner body { padding-top: var(--eb-banner-h, 3.6rem); padding-bottom: 5rem; }
 @media (max-width: 640px) {

@@ -24,11 +24,12 @@ _SPAN = re.compile(
     r"<b>([^<>]+)</b>|<span class=\"em\">([^<>]+)</span>|"
     rf'<a href="(?:{_HREF})">([^<>]+)</a>|(<br>)'
 )
-_ENTITY = re.compile(r"(&amp;|&lt;|&gt;|&nbsp;|&#x27;)")
+_ENTITY = re.compile(r"(&amp;|&lt;|&gt;|&nbsp;|&quot;|&#x27;)")
 
 
 def escape_text(text):
-    return html.escape(text, quote=False)
+    # Quoted attribute-like prose must survive the annotation strip pass.
+    return html.escape(text, quote=False).replace('"', "&quot;")
 
 
 def _decode_text(raw):

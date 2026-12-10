@@ -28,6 +28,7 @@ export const INSTRUCTOR_VERSION = INSTRUCTOR_BUNDLE.spine_build_id || "";
 // "index.html" dropped), or with/without a trailing slash. We build an exact
 // lookup of every acceptable request form -> canonical page key. Nothing else
 // resolves — no traversal, no wildcard, no upstream guess.
+export const FRONT_PAGE_KEY = "front.html";
 const PAGE_KEYS = Object.keys(EDITOR_MAP.pages || {});
 const PATH_TO_PAGE = new Map();
 for (const key of PAGE_KEYS) {
@@ -81,6 +82,13 @@ export function buildUpstreamUrl(pageKey, editUpstream) {
     base = new URL(editUpstream);
   } catch {
     return null;
+  }
+  // This synthetic key has exactly one destination. All other pages still
+  // resolve below the platform prefix.
+  if (pageKey === FRONT_PAGE_KEY) {
+    if (!PATH_TO_PAGE.has(pageKey) || !/^https?:$/.test(base.protocol) ||
+        base.username || base.password || base.search || base.hash) return null;
+    return new URL("/", base.origin);
   }
   const url = new URL(pageKey, base);
   // Cloudflare Pages canonicalizes explicit index.html URLs to their directory

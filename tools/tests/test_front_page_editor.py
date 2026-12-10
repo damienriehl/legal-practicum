@@ -37,8 +37,8 @@ def test_generated_front_preserves_public_bytes_and_maps_prose():
 
 
 @pytest.mark.parametrize(("path", "proposed", "rendered"), [
-    ("hero.lede", "New front-page copy with <b>literal</b> & <extra>.",
-     "New front-page copy with &lt;b&gt;literal&lt;/b&gt; &amp; &lt;extra&gt;."),
+    ("hero.lede", 'New front-page copy with <b>literal</b> & data-ebsrc="quotes".',
+     "New front-page copy with &lt;b&gt;literal&lt;/b&gt; &amp; data-ebsrc=&quot;quotes&quot;."),
     ("gains.leadership", "Leadership. Build on what your faculty already teach.",
      "<b>Leadership.</b> Build on what your faculty already teach."),
 ])
@@ -66,7 +66,7 @@ def test_accepted_front_scalar_flows_through_apply_and_rebuild(
     try:
         html = (Path(out).parent / "index.html").read_text(encoding="utf-8")
         assert rendered in html
-        assert "data-ebsrc" not in html
+        assert ' data-ebsrc="' not in html
         updated = next(block for block in after["pages"][FRONT] if block["source_ref"] == ref)
         assert updated["index"] == block["index"]
         assert updated["original_hash"] != block["original_hash"]

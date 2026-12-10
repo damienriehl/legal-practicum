@@ -17,7 +17,7 @@
 //   * Response carries the strict CSP + no-store + Vary:Cookie + Referrer-Policy
 //     (added by withEditHeaders in editor.js).
 
-import { buildUpstreamUrl, escapeJsonIsland, pageBlockDescriptors, projectPendingItems, projectReviewAnnotations, resolvePagePath, MAP_VERSION } from "./editor-map.js";
+import { buildUpstreamUrl, escapeJsonIsland, pageBlockDescriptors, projectPendingItems, projectReviewAnnotations, resolvePagePath, MAP_VERSION, FRONT_PAGE_KEY } from "./editor-map.js";
 
 // The shared site assets the wrapped student pages reference. Each maps its
 // served basename (/edit/site-assets/<name>) to its EDIT_UPSTREAM-relative path.
@@ -121,40 +121,44 @@ function friendly(status, message) {
 // "Platform home" on dead /edit paths: the allowlist is the authority on what
 // /edit can serve, so the rewriter has to ask it rather than assume.
 export class LinkRewriter {
-  constructor(upstreamBase) {
-    this.base = upstreamBase; // URL of the upstream page (for resolving relative hrefs)
-    this.basePath = upstreamBase.pathname.replace(/[^/]*$/, ""); // upstream dir
-    // The site prefix (e.g. "/platform/") — links under it map into /edit.
-    const originBase = new URL("/", upstreamBase);
-    this.originPrefix = new URL(upstreamBase).origin;
+  constructor(upstreamPage, platformUpstream) {
+    this.page = upstreamPage;
+    const path = new URL(platformUpstream).pathname;
+    this.platformPrefix = path.endsWith("/") ? path : path + "/";
   }
   element(el) {
     const href = el.getAttribute("href");
-    if (!href) return;
-    if (/^(#|mailto:|tel:|javascript:)/i.test(href)) return; // leave in place
+    if (!href || /^(#|mailto:|tel:|javascript:)/i.test(href)) return;
     let abs;
     try {
-      abs = new URL(href, this.base);
+      abs = new URL(href, this.page);
     } catch {
       return;
     }
-    if (abs.origin !== this.originPrefix) return; // external -> leave
-    // Map the site path into /edit space. The public site is served under a
-    // prefix (EDIT_UPSTREAM path); strip it so /edit/<relpath> lines up with the
-    // allowlist keys.
-    const upstreamRootPath = new URL(".", this.base).pathname; // not used directly
-    let rel = abs.pathname;
-    // Strip the EDIT_UPSTREAM prefix (everything up to and including the site root).
-    const prefix = new URL(this.base).pathname.split("/").slice(0, 2).join("/") + "/"; // "/platform/"
-    if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
-    else if (rel.startsWith("/")) rel = rel.slice(1);
-    // Only pages the allowlist can serve move into /edit; everything else keeps
-    // its real URL so the reader lands on a working page instead of a 404.
-    if (!resolvePagePath(rel)) {
-      el.setAttribute("href", abs.toString());
-      return;
+    if (abs.origin !== this.page.origin || abs.username || abs.password) return;
+
+    const path = abs.pathname;
+    let key;
+    if (path === "/" || path === "/index.html") {
+      if (resolvePagePath(FRONT_PAGE_KEY)) key = FRONT_PAGE_KEY;
+    } else if (path.startsWith(this.platformPrefix) ||
+               path === this.platformPrefix.slice(0, -1)) {
+      const rel = path.slice(this.platformPrefix.length) || "index.html";
+      const target = resolvePagePath(rel);
+      if (target && target.pageKey !== FRONT_PAGE_KEY) key = rel;
     }
-    el.setAttribute("href", "/edit/" + rel + (abs.hash || ""));
+    el.setAttribute("href", key ? "/edit/" + key + abs.hash : abs.toString());
+  }
+}
+
+// Platform Home breadcrumbs use the same upstream URL as ordinary platform
+// home links. After link rewriting, send just the breadcrumb to the pitch.
+class BreadcrumbHomeRewriter {
+  element(el) {
+    const href = el.getAttribute("href");
+    if (href === "/edit/index.html" && resolvePagePath(FRONT_PAGE_KEY)) {
+      el.setAttribute("href", "/edit/" + FRONT_PAGE_KEY);
+    }
   }
 }
 
@@ -210,6 +214,17 @@ class HeadInjector {
   }
 }
 
+// The pitch omits its <head> tags. Its charset declaration is an explicit
+// element in that implicit head and precedes the editor's larger JSON islands.
+class PitchHeadInjector {
+  constructor(html) { this.html = html; }
+  element(el) {
+    if (!this.html) return;
+    el.after(this.html.base + this.html.tail, { html: true });
+    this.html = null;
+  }
+}
+
 // Serve an allowlisted page: fetch clean, inject, return HTML. `pending` is the
 // array of this editor's pending items for THIS page (resolved by the router
 // from the DO). Returns a Response (headers finalized by the router wrap).
@@ -235,7 +250,9 @@ export async function handleEditPage(env, { pageKey, blocks, overrides = [], pen
   const ct = resp.headers.get("content-type") || "";
   if (!/text\/html/i.test(ct)) return friendly(415, "That page cannot be edited.");
 
-  const base = baseHrefFor(pageKey);
+  // A fragment-only tab must resolve to this exact document.
+  const isFront = pageKey === FRONT_PAGE_KEY;
+  const base = isFront ? "/edit/" + pageKey : baseHrefFor(pageKey);
   const mapIsland = escapeJsonIsland({ version: MAP_VERSION, page: pageKey,
     blocks: pageBlockDescriptors(blocks), overrides, viewer_role: viewerRole,
     help_contact: typeof env.EDITOR_HELP_CONTACT === "string" ? env.EDITOR_HELP_CONTACT : "",
@@ -265,8 +282,10 @@ export async function handleEditPage(env, { pageKey, blocks, overrides = [], pen
   });
   const rewritten = new HTMLRewriter()
     .on("[id]", new ReservedStateStripper())
-    .on("head", new HeadInjector(headHtml))
-    .on("a[href]", new LinkRewriter(upstream))
+    .on(isFront ? "meta[charset]" : "head",
+      isFront ? new PitchHeadInjector(headHtml) : new HeadInjector(headHtml))
+    .on("a[href]", new LinkRewriter(upstream, env.EDIT_UPSTREAM))
+    .on("nav.breadcrumb > a:first-child[href]", new BreadcrumbHomeRewriter())
     .on("link[rel]", new AssetLinkRewriter())
     .on("script", new ScriptStripper())
     .transform(clean);

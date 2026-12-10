@@ -2372,10 +2372,56 @@
   /* ============================================================================
      11. Boot
      ============================================================================ */
+  var FRONT_PAGE = PAGE === 'front.html';
+
+  function setupFrontPage() {
+    document.documentElement.classList.add('eb-front');
+    var standard = document.getElementById('type-standard');
+    var large = document.getElementById('type-large');
+    var proofToggle = document.getElementById('proofToggle');
+    if (standard && large) {
+      var setLarge = function (on) {
+        document.documentElement.classList.toggle('type-lg', on);
+        standard.setAttribute('aria-pressed', String(!on));
+        large.setAttribute('aria-pressed', String(on));
+        try { localStorage.setItem('sonsteng-type-lg', on ? '1' : '0'); } catch (e) {}
+      };
+      var preference = false;
+      try { preference = localStorage.getItem('sonsteng-type-lg') === '1'; } catch (e) {}
+      setLarge(preference);
+      standard.onclick = function () { setLarge(false); };
+      large.onclick = function () { setLarge(true); };
+    }
+    if (proofToggle) {
+      var proofs = Array.from(document.querySelectorAll('details.proof'));
+      var sync = function () {
+        var allOpen = proofs.every(function (proof) { return proof.open; });
+        proofToggle.setAttribute('aria-expanded', String(allOpen));
+        proofToggle.textContent = allOpen ? 'Collapse all sections' : 'Expand all sections';
+      };
+      proofToggle.onclick = function () {
+        var open = proofToggle.getAttribute('aria-expanded') !== 'true';
+        proofs.forEach(function (proof) { proof.open = open; });
+        sync();
+      };
+      proofs.forEach(function (proof) { proof.ontoggle = sync; });
+      sync();
+    }
+  }
+
+  function pageCandidates() {
+    var main = document.querySelector('main') || document.body;
+    var candidates = outermostCandidates(main);
+    if (FRONT_PAGE) {
+      candidates = candidates.concat(outermostCandidates(document.querySelector('body > footer')));
+    }
+    return candidates;
+  }
+
   var missing = [];
   function build() {
-    var main = document.querySelector('main') || document.getElementById('main') || document.body;
-    var cands = outermostCandidates(main);
+    if (FRONT_PAGE) setupFrontPage();
+    var cands = pageCandidates();
 
     MAP.forEach(function (desc) {
       var elx = cands[desc.index];
@@ -2450,7 +2496,7 @@
     page: function () { return PAGE; },
     normalize: normalize,
     normHash: normHash,
-    walkerCount: function () { var m = document.querySelector('main') || document.body; return outermostCandidates(m).length; },
+    walkerCount: function () { return pageCandidates().length; },
     block: function (index) {
       var s = byIndex[index]; return s && {
         index: s.index, ref: s.ref, kind: s.kind, editable: s.editable, commentOnly: s.commentOnly,
