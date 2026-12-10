@@ -79,6 +79,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import text_norm  # noqa: E402  (the ONE canonical normalization contract)
 import json_surgical  # noqa: E402  (WP5: formatting-preserving scalar splices)
 import structural_ops  # noqa: E402  (U4: insert/delete/split/merge/move by bid)
+import front_copy  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS_DIR = os.path.join(REPO_ROOT, "tools")
@@ -299,6 +300,9 @@ def generator_dependency_paths(root):
                 if os.path.isfile(os.path.join(root, candidate)):
                     pending.append(candidate)
                     break
+    # The pitch template is generator input outside the data spine.
+    if os.path.isfile(os.path.join(root, front_copy.TEMPLATE_PATH)):
+        found.add(front_copy.TEMPLATE_PATH)
     return tuple(sorted(found))
 
 
@@ -884,17 +888,17 @@ def tokenize_spans(raw):
     return tokens
 
 
-def strip_inline_formatting(raw):
+def strip_inline_formatting(raw, tokenize=tokenize_spans):
     """Plain rendering of a markdown block = the literal text plus each span's
     rendered inner text, in order. Mirrors what the browser shows and what the
     editor captures as new_text."""
     out = []
-    for tok in tokenize_spans(raw):
+    for tok in tokenize(raw):
         out.append(tok[1] if tok[0] == "text" else tok[2])
     return "".join(out)
 
 
-def span_splice(original_raw, new_plain):
+def span_splice(original_raw, new_plain, tokenize=tokenize_spans, encode_text=str):
     """Reconstruct a formatting-preserving new raw block from a PLAIN edit.
 
     Auto-applies ONLY when every original formatted span's rendered text survives
@@ -903,7 +907,7 @@ def span_splice(original_raw, new_plain):
     Returns the new raw string, or ``None`` (=> caller routes to needs_human) on
     any ambiguity or verification failure. Never silently corrupts content.
     """
-    tokens = tokenize_spans(original_raw)
+    tokens = tokenize(original_raw)
     spans = [t for t in tokens if t[0] == "span"]
 
     # No transformed markup to preserve: the plain edit IS the new block. (Blocks
@@ -911,12 +915,13 @@ def span_splice(original_raw, new_plain):
     # a whole-block replace is already lossless.) Guard against new_plain having
     # introduced anchor markup of its own.
     if not spans:
-        if strip_inline_formatting(new_plain) != (new_plain or ""):
+        encoded = encode_text(new_plain or "")
+        if strip_inline_formatting(encoded, tokenize) != (new_plain or ""):
             return None
-        return new_plain
+        return encoded
 
     # Duplicate span texts make span<->occurrence alignment uncertain -> decline.
-    rendered_list = [s[2] for s in spans]
+    rendered_list = [s[2] for s in spans if s[2]]
     if len(set(rendered_list)) != len(rendered_list):
         return None
 
@@ -946,7 +951,8 @@ def span_splice(original_raw, new_plain):
     for (a, b, markup) in span_ranges:
         placed = None
         for (i1, i2, j1) in equals:
-            if i1 <= a and b <= i2:
+            # A zero-width line break must remain inside an unchanged run.
+            if (i1 <= a < b <= i2) or (a == b and i1 < a < i2):
                 placed = (j1 + (a - i1), j1 + (b - i1), markup)
                 break
         if placed is None:
@@ -963,18 +969,18 @@ def span_splice(original_raw, new_plain):
     out = []
     cursor = 0
     for (ns, ne, markup) in new_positions:
-        out.append((new_plain or "")[cursor:ns])
+        out.append(encode_text((new_plain or "")[cursor:ns]))
         out.append(markup)
         cursor = ne
-    out.append((new_plain or "")[cursor:])
+    out.append(encode_text((new_plain or "")[cursor:]))
     result = "".join(out)
 
     # VERIFICATION GATE (the correctness proof):
     #   1) stripping formatting from the result == the suggested plain text, AND
     #   2) the result's spans are EXACTLY the original's (same markups, same order).
-    if strip_inline_formatting(result) != (new_plain or ""):
+    if strip_inline_formatting(result, tokenize) != (new_plain or ""):
         return None
-    result_spans = [t[1] for t in tokenize_spans(result) if t[0] == "span"]
+    result_spans = [t[1] for t in tokenize(result) if t[0] == "span"]
     if result_spans != [s[1] for s in spans]:
         return None
     return result
@@ -2048,7 +2054,14 @@ def _gate_group(members, source_index, worktree):
         # our plain rendering of the source must match the generator's stored hash
         # (guards against any tokenizer divergence, e.g. nested markup) before we
         # trust the diff-based alignment.
-        if block.get("has_inline_formatting"):
+        if source_ref.startswith(front_copy.REL_PATH + "#"):
+            if text_norm.norm_hash(front_copy.plain_text(original_text)) != block.get("original_hash"):
+                return OUT_NEEDS_HUMAN, []
+            spliced = span_splice(original_text, new_text, front_copy.tokenize, front_copy.escape_text)
+            if spliced is None:
+                return OUT_NEEDS_HUMAN, []
+            new_text = spliced
+        elif block.get("has_inline_formatting"):
             bhash = block.get("original_hash")
             if bhash and text_norm.norm_hash(
                     strip_inline_formatting(original_text)) != bhash:

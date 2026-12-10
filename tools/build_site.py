@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 import text_norm          # canonical normalization (shared with the Worker/editor)
 import spine_stamp        # deterministic spine_build_id + git traceability
 import student_archives
+import front_copy
 
 # --------------------------------------------------------------------------- #
 # Paths
@@ -3509,18 +3510,47 @@ def build_data_catalog(corpus):
 BUILD_DIR = os.path.join(ROOT, "build")
 EDITOR_MAP_PATH = os.path.join(BUILD_DIR, "editor-map.generated.json")
 _EDITOR_ANNOTATION_RE = re.compile(r'\s+data-eb(?:src|render)="[^"]*"')
+_FRONT_SLOT_RE = re.compile(r'(<(?:h[1-6]|p|li)\b[^>]*>)\{\{front:([a-z0-9_.]+)\}\}')
+
+
+def _front_page_path():
+    return os.path.join(os.path.dirname(OUT), "index.html")
+
+
+def build_front_page():
+    """Bind front-copy scalars to template blocks before the editor map walk."""
+    copy = load_json(os.path.join(DATA, "copy", "front.json"))
+    with open(os.path.join(ROOT, front_copy.TEMPLATE_PATH), encoding="utf-8") as fh:
+        template = fh.read()
+
+    def replace(match):
+        tag, path = match.groups()
+        group, key = path.split(".")
+        raw = copy[group][key]
+        source_ref = front_copy.REL_PATH + "#" + path
+        EDMAP.register(source_ref, "json_scalar", raw, raw != front_copy.plain_text(raw),
+                       "front page", path)
+        attr = ' data-ebsrc="%s"' % esc(source_ref)
+        return tag[:-1] + attr + ">" + front_copy.render(raw)
+
+    if template.count("{{front:") != len(_FRONT_SLOT_RE.findall(template)):
+        raise EditorContractError("unresolved front-page copy slot")
+    content = _FRONT_SLOT_RE.sub(replace, template)
+    with open(_front_page_path(), "w", encoding="utf-8") as fh:
+        fh.write(content)
 
 
 class _BlockWalker(HTMLParser):
-    """Walk candidate block elements (THE WALKER CONTRACT) inside <main>, in
-    document order. Records each candidate's tag, its data-ebsrc (if any), and
+    """Walk candidates inside <main> and, for the pitch, its footer.
+    Records each candidate's tag, its data-ebsrc (if any), and
     its concatenated text. Candidates never nest in this generator's output, so
     a single-open-candidate model is sufficient (a stray nested same-tag is
     tolerated via depth counting)."""
 
-    def __init__(self):
+    def __init__(self, include_footer=False):
         super().__init__(convert_charrefs=True)
         self.in_main = False
+        self.roots = {"main", "footer"} if include_footer else {"main"}
         self.candidates = []      # ordered: {"tag","ebsrc","text"}
         self.rendered_refs = []
         self._cur = None
@@ -3528,7 +3558,7 @@ class _BlockWalker(HTMLParser):
         self._depth = 0
 
     def handle_starttag(self, tag, attrs):
-        if tag == "main":
+        if tag in self.roots:
             self.in_main = True
             return
         if not self.in_main:
@@ -3547,7 +3577,7 @@ class _BlockWalker(HTMLParser):
             self.candidates.append(self._cur)
 
     def handle_endtag(self, tag):
-        if tag == "main":
+        if tag in self.roots:
             self.in_main = False
             return
         if self._cur is not None and tag == self._cur_tag:
@@ -3561,13 +3591,13 @@ class _BlockWalker(HTMLParser):
             self._cur["text"].append(data)
 
 
-def _extract_page_blocks(html_text):
+def _extract_page_blocks(html_text, include_footer=False):
     """Return (editable_entries, rendered_refs, has_annotations).
 
     Each entry is a partial map
     block joined from the DOM + EDMAP.sources; index is document-order position
     among ALL candidates (editable or not)."""
-    walker = _BlockWalker()
+    walker = _BlockWalker(include_footer=include_footer)
     walker.feed(html_text)
     entries = []
     for index, cand in enumerate(walker.candidates):
@@ -3970,7 +4000,10 @@ def validate_editor_contract(pages, rendered_occurrences, transition_allowlist,
                 "index": block["index"],
             })
             is_mixed = block.get("mixed") is True
-            expected_hash = text_norm.norm_hash(block.get("original_text"))
+            original = block.get("original_text")
+            if ref.startswith(front_copy.REL_PATH + "#"):
+                original = front_copy.plain_text(original)
+            expected_hash = text_norm.norm_hash(original)
             if (block.get("kind") == "json_scalar"
                     and block.get("original_hash") != expected_hash
                     and not is_mixed and ref not in transition_allowlist):
@@ -4062,11 +4095,15 @@ def build_editor_map(spine_build_id, scope_index=None):
     pages = {}
     rendered_occurrences = {}
     total = 0
-    for page in sorted(glob.glob(os.path.join(OUT, "**", "*.html"), recursive=True)):
-        rel = os.path.relpath(page, OUT).replace(os.sep, "/")
+    platform = sorted(glob.glob(os.path.join(OUT, "**", "*.html"), recursive=True))
+    paths = [(os.path.relpath(page, OUT).replace(os.sep, "/"), page) for page in platform]
+    if os.path.isfile(_front_page_path()):
+        paths.append((front_copy.PAGE_KEY, _front_page_path()))
+    for rel, page in paths:
         with open(page, "r", encoding="utf-8") as fh:
             content = fh.read()
-        entries, passive_refs, annotated = _extract_page_blocks(content)
+        entries, passive_refs, annotated = _extract_page_blocks(
+            content, include_footer=rel == front_copy.PAGE_KEY)
         for ref in passive_refs:
             rendered_occurrences.setdefault(ref, []).append({
                 "page": rel,
@@ -4254,6 +4291,8 @@ def check_no_instructor_leaks(corpus):
 
     # Gather every generated text file, skipping the input-only assets/ tree.
     hay = []
+    if os.path.isfile(_front_page_path()):
+        hay.append(("../index.html", load_text(_front_page_path())))
     for root, dirs, files in os.walk(OUT):
         if "assets" in dirs and os.path.relpath(root, OUT) == ".":
             dirs.remove("assets")
@@ -4339,6 +4378,7 @@ def main(argv):
     copy_hours_app()
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
+    build_front_page()
     build_home(corpus)
     build_getting_started(corpus)
     build_adopt(corpus)
