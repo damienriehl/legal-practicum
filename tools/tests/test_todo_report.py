@@ -13,10 +13,12 @@ Run:  python3 -m pytest tools/tests/test_todo_report.py -q
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import todo_report as tr  # noqa: E402
@@ -248,6 +250,8 @@ class SignatureTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    today = "2026-08-06"
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.todo = os.path.join(self.tmp.name, "TODO.md")
@@ -263,7 +267,7 @@ class RunTests(unittest.TestCase):
         out = io.StringIO()
         code = tr.run(todo_path=self.todo, state_path=self.state, publish=self.pub,
                       topic="test-topic",
-                      today="2026-08-06", out=out, **kw)
+                      today=self.today, out=out, **kw)
         return code, out.getvalue()
 
     def test_first_run_notifies_then_second_is_silent(self):
@@ -310,6 +314,37 @@ class RunTests(unittest.TestCase):
         self.go(dry_run=True)
         self.go()
         self.assertEqual(len(self.pub.calls), 1)
+
+    def test_non_object_state_recovers_after_a_successful_nudge(self):
+        state_path = Path(self.state)
+        report = tr.build_report(tr.parse_tasks(SAMPLE), self.today)
+        expected_signature = tr.signature(report, self.today)
+        for original in (b"[1]\n", b'"old signature"\n', b"null\n"):
+            with self.subTest(original=original):
+                state_path.write_bytes(original)
+                original_mtime = state_path.stat().st_mtime_ns
+                self.pub.calls.clear()
+
+                code, text = self.go(dry_run=True)
+                self.assertEqual(code, 0)
+                self.assertIn("3 open, 1 done, 1 dropped (5 total)", text)
+                self.assertIn("--- would notify ---\nTitle: Legal Practicum - 1 overdue", text)
+                self.assertEqual(self.pub.calls, [])
+                self.assertEqual(state_path.read_bytes(), original)
+                self.assertEqual(state_path.stat().st_mtime_ns, original_mtime)
+
+                code, text = self.go()
+                self.assertEqual(code, 0)
+                self.assertIn("Nudged: Legal Practicum - 1 overdue", text)
+                self.assertEqual(len(self.pub.calls), 1)
+                state = json.loads(state_path.read_bytes())
+                self.assertEqual(state["signature"], expected_signature)
+                self.assertEqual(state["open"], 3)
+
+                code, text = self.go()
+                self.assertEqual(code, 0)
+                self.assertIn("Unchanged since the last nudge. Silent.", text)
+                self.assertEqual(len(self.pub.calls), 1)
 
     def test_overdue_raises_priority(self):
         self.go()
