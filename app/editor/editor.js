@@ -118,8 +118,7 @@
           then every LF -> single space
        3. smart-quote / dash / space fold to ASCII; delete zero-width; …-> ...
        4. collapse whitespace runs -> one space, trim
-     (The block's original_hash comes from the map. normHash() is provided
-     for parity checks.) */
+     The block's original_hash comes from the map. */
   function normalize(s) {
     if (s == null) return '';
     s = String(s);
@@ -2032,7 +2031,7 @@
   function clearHydration(s) {
     if (!s || !s._hydrated) return;
     if (s.state !== ST.IDLE || draftPresent(s)) return;
-    s.el.textContent = s.originalText;
+    restoreOriginal(s);
     s.el.classList.remove('eb--pending', 'eb--warn');
     s.el.removeAttribute('data-eb-pending');
     s.el.removeAttribute('data-eb-warn');
@@ -2057,7 +2056,7 @@
       s._pendingStatuses = [];
     });
     // Reconcile hydration first: any block we hydrated before but that is no
-    // longer hydratable this pass reverts to its original text.
+    // longer hydratable this pass reverts to its original markup.
     var willHydrate = {};
     items.forEach(function (item) {
       if (canHydrate(byIndex[item.block_index], item)) willHydrate[item.block_index] = true;
@@ -2372,14 +2371,68 @@
   /* ============================================================================
      11. Boot
      ============================================================================ */
+  var FRONT_PAGE = PAGE === 'front.html';
+
+  function setupFrontPage() {
+    document.documentElement.classList.add('eb-front');
+    var standard = document.getElementById('type-standard');
+    var large = document.getElementById('type-large');
+    var proofToggle = document.getElementById('proofToggle');
+    if (standard && large) {
+      var setLarge = function (on) {
+        document.documentElement.classList.toggle('type-lg', on);
+        standard.setAttribute('aria-pressed', String(!on));
+        large.setAttribute('aria-pressed', String(on));
+        try { localStorage.setItem('sonsteng-type-lg', on ? '1' : '0'); } catch (e) {}
+      };
+      var preference = false;
+      try { preference = localStorage.getItem('sonsteng-type-lg') === '1'; } catch (e) {}
+      setLarge(preference);
+      standard.onclick = function () { setLarge(false); };
+      large.onclick = function () { setLarge(true); };
+    }
+    if (proofToggle) {
+      var proofs = Array.from(document.querySelectorAll('details.proof'));
+      var sync = function () {
+        var allOpen = proofs.every(function (proof) { return proof.open; });
+        proofToggle.setAttribute('aria-expanded', String(allOpen));
+        proofToggle.textContent = allOpen ? 'Collapse all sections' : 'Expand all sections';
+      };
+      proofToggle.onclick = function () {
+        var open = proofToggle.getAttribute('aria-expanded') !== 'true';
+        proofs.forEach(function (proof) { proof.open = open; });
+        sync();
+      };
+      proofs.forEach(function (proof) { proof.ontoggle = sync; });
+      sync();
+    }
+  }
+
+  function pageCandidates() {
+    var main = document.querySelector('main') || document.body;
+    var candidates = outermostCandidates(main);
+    if (FRONT_PAGE) {
+      candidates = candidates.concat(outermostCandidates(document.querySelector('body > footer')));
+    }
+    return candidates;
+  }
+
   var missing = [];
-  function build() {
-    var main = document.querySelector('main') || document.getElementById('main') || document.body;
-    var cands = outermostCandidates(main);
+  async function build() {
+    if (FRONT_PAGE) setupFrontPage();
+    var cands = pageCandidates();
+    // The static front page and the Worker's bundled map can be deployed separately.
+    var hashes = FRONT_PAGE ? await Promise.all(cands.map(function (elx) {
+      return normHash(elx.textContent).catch(function () { return null; });
+    })) : null;
 
     MAP.forEach(function (desc) {
       var elx = cands[desc.index];
-      if (!elx) { missing.push(desc.index); return; }
+      var hash = hashes && hashes[desc.index];
+      if (!elx || (FRONT_PAGE && (!hash || hash !== desc.original_hash))) {
+        missing.push(desc.index);
+        return;
+      }
       // WHAT IS EDITABLE — the client used to be stricter than everything behind
       // it, and nobody noticed until Damien asked why half the paragraphs on a
       // page had no pencil.
@@ -2409,7 +2462,7 @@
       wireBlock(s);
       reconcileDraft(s);
     });
-    if (missing.length) log('WALKER MISMATCH: ' + missing.length + ' block index(es) not found — map/page drift');
+    if (missing.length) log('WALKER MISMATCH: ' + missing.length + ' block(s) could not be matched — map/page drift');
 
     buildBanner();
 
@@ -2450,7 +2503,7 @@
     page: function () { return PAGE; },
     normalize: normalize,
     normHash: normHash,
-    walkerCount: function () { var m = document.querySelector('main') || document.body; return outermostCandidates(m).length; },
+    walkerCount: function () { return pageCandidates().length; },
     block: function (index) {
       var s = byIndex[index]; return s && {
         index: s.index, ref: s.ref, kind: s.kind, editable: s.editable, commentOnly: s.commentOnly,

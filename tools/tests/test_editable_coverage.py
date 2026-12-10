@@ -31,10 +31,12 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
 import unittest
+from html import unescape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -294,8 +296,10 @@ class NewCoverageTest(unittest.TestCase):
         prose and nothing else (no chips, no IDs, no generated framing)."""
         for page, b in _new_coverage_blocks(self.bundle):
             with self.subTest(page=page, ref=b["source_ref"]):
-                self.assertEqual(b["original_hash"],
-                                 text_norm.norm_hash(b["original_text"]))
+                original = b["original_text"]
+                if page == "front.html":
+                    original = unescape(re.sub(r"<[^>]+>", "", original))
+                self.assertEqual(b["original_hash"], text_norm.norm_hash(original))
 
 
 class StabilityTest(unittest.TestCase):

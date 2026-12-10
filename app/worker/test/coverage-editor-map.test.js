@@ -18,6 +18,19 @@ test('upstream URL rejects invalid deployment URLs and query or fragment smuggli
   }
 });
 
+test('front URL is a single fixed exception to the platform prefix', () => {
+  const upstream = 'https://public.example.test/platform/';
+  assert.equal(buildUpstreamUrl('front.html', upstream)?.href, 'https://public.example.test/');
+  assert.equal(buildUpstreamUrl('index.html', upstream)?.href, upstream);
+  assert.equal(buildUpstreamUrl('adopt/index.html', upstream)?.href, upstream + 'adopt/');
+  for (const path of ['../front.html', '//evil.test/front.html', 'front.html?x=1', 'front.html#x']) {
+    assert.equal(buildUpstreamUrl(path, upstream), null, path);
+  }
+  for (const base of ['https://user@example.test/platform/', upstream + '?x=1', 'file:///platform/']) {
+    assert.equal(buildUpstreamUrl('front.html', base), null, base);
+  }
+});
+
 test('shared scalar validation fails closed when an occurrence disagrees with the authoritative descriptor', () => {
   const block = Object.values(EDITOR_MAP.pages).flat().find(b => b.kind === 'json_scalar');
   assert.ok(block);

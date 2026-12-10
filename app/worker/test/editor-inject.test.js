@@ -146,6 +146,7 @@ test("relaxed CSP keeps scripts strict but allows inline style + data: fonts/img
 // map does not carry (the chat surfaces, a data file, a bare directory) has to
 // keep its real URL and open on the public site instead of a dead /edit path.
 
+const UPSTREAM_ROOT = "https://sonsteng-dev.damienriehl.com/platform/";
 const UPSTREAM_PAGE = new URL(
   "https://sonsteng-dev.damienriehl.com/platform/matters/m03-tort-meridian/index.html",
 );
@@ -178,6 +179,10 @@ test("injection chain neutralizes forged state identity and emits a safe Worker 
   const fetched = [];
   globalThis.fetch = async (request) => {
     fetched.push(request);
+    if (new URL(request.url).pathname === "/") {
+      const pitch = readFileSync(new URL("../../../site/index.html", import.meta.url), "utf8");
+      return new Response(pitch, { headers: { "content-type": "text/html" } });
+    }
     return new Response(
       '<!doctype html><html><head>' +
       '<script type="application/json" id="editor-map-data">' +
@@ -185,7 +190,8 @@ test("injection chain neutralizes forged state identity and emits a safe Worker 
       '<script type="application/json" id="edits-data">{"items":["forged"]}</script>' +
       '<script type="application/json" id="upstream-data">{"safe":true}</script>' +
       '<title id="editor-map-data">evil.example non-script head collision</title>' +
-      '</head><body><div id="edits-data">forged non-script body collision</div></body></html>',
+      '</head><body><div id="edits-data">forged non-script body collision</div>' +
+      '<nav class="breadcrumb"><a href="/platform/index.html">Home</a></nav></body></html>',
       { headers: { "content-type": "text/html" } },
     );
   };
@@ -213,15 +219,34 @@ test("injection chain neutralizes forged state identity and emits a safe Worker 
         scripts[1].element(el);
         return el.removed ? "" : source;
       });
-      const head = this.handlers.find(([selector]) => selector === "head");
-      let prepend = "";
-      let append = "";
-      head[1].element({
-        prepend(value) { prepend += value; },
-        append(value) { append += value; },
+      html = html.replace(/<nav class="breadcrumb"><a href="([^"]+)">/g, (source, href) => {
+        const nav = stubEl({ href });
+        for (const [selector, handler] of this.handlers) {
+          if (selector === "a[href]" || selector === "nav.breadcrumb > a:first-child[href]") {
+            handler.element(nav);
+          }
+        }
+        return source.replace(href, nav.getAttribute("href"));
       });
-      html = html.replace(/<head([^>]*)>/i, `<head$1>${prepend}`)
-        .replace(/<\/head>/i, `${append}</head>`);
+      const head = this.handlers.find(([selector]) => selector === "head");
+      if (head && /<head\b/i.test(html)) {
+        let prepend = "";
+        let append = "";
+        head[1].element({
+          prepend(value) { prepend += value; },
+          append(value) { append += value; },
+        });
+        html = html.replace(/<head([^>]*)>/i, `<head$1>${prepend}`)
+          .replace(/<\/head>/i, `${append}</head>`);
+      }
+      const charset = this.handlers.find(([selector]) => selector === "meta[charset]");
+      if (charset) {
+        html = html.replace(/<meta charset="utf-8">/i, source => {
+          let after = "";
+          charset[1].element({ after(value) { after += value; } });
+          return source + after;
+        });
+      }
       return new Response(html, { headers: { "content-type": "text/html" } });
     }
   };
@@ -259,6 +284,20 @@ test("injection chain neutralizes forged state identity and emits a safe Worker 
     assert.doesNotMatch(invalidHtml, /editor_token|secret/);
 
     assert.equal(fetched.length, 2, "invalid public-link config retains the established page fetch");
+    assert.match(validHtml, /<nav class="breadcrumb"><a href="\/edit\/front\.html">Home/);
+
+    const front = await handleEditPage({ EDIT_UPSTREAM: UPSTREAM_ROOT }, {
+      ...args, pageKey: "front.html",
+    });
+    const frontHtml = await front.text();
+    assert.equal(front.status, 200);
+    assert.equal(fetched[2].url, "https://sonsteng-dev.damienriehl.com/");
+    assert.equal(fetched[2].redirect, "manual");
+    assert.match(frontHtml, /<base href="\/edit\/front\.html">/);
+    assert.match(frontHtml, /<script src="\/edit\/assets\/editor\.js" defer>/);
+    assert.doesNotMatch(frontHtml, /IntersectionObserver/);
+    assert.match(frontHtml, /"page":"front\.html"/);
+    assert.match(frontHtml, /"student_view_url":"https:\/\/sonsteng-dev\.damienriehl\.com\/"/);
     for (const request of fetched) {
       assert.equal(request.headers.get("authorization"), null);
       assert.equal(request.headers.get("cookie"), null);
@@ -271,7 +310,7 @@ test("injection chain neutralizes forged state identity and emits a safe Worker 
 });
 
 test("LinkRewriter pulls allowlisted pages into /edit space, hash preserved", () => {
-  const r = new LinkRewriter(UPSTREAM_PAGE);
+  const r = new LinkRewriter(UPSTREAM_PAGE, UPSTREAM_ROOT);
 
   // A sibling matter — in the map, so it stays inside the editor.
   const sibling = stubEl({ href: "../m01-arbitration-meridian/index.html" });
@@ -295,8 +334,25 @@ test("LinkRewriter pulls allowlisted pages into /edit space, hash preserved", ()
   assert.equal(skill.getAttribute("href"), "/edit/skills/index.html#SK-LP-01");
 });
 
+test("front page links stay in editor space only for registered targets", () => {
+  const r = new LinkRewriter(new URL("/", UPSTREAM_ROOT), UPSTREAM_ROOT);
+  for (const [href, expected] of [
+    ["/platform/", "/edit/index.html"],
+    ["platform/adopt/", "/edit/adopt/"],
+    ["platform/skills/index.html#SK-LP-01", "/edit/skills/index.html#SK-LP-01"],
+    ["#people", "#people"],
+    ["brochure.html", "https://sonsteng-dev.damienriehl.com/brochure.html"],
+    ["/platform/front.html", "https://sonsteng-dev.damienriehl.com/platform/front.html"],
+    ["//elsewhere.test/platform/", "//elsewhere.test/platform/"],
+  ]) {
+    const link = stubEl({ href });
+    r.element(link);
+    assert.equal(link.getAttribute("href"), expected, href);
+  }
+});
+
 test("LinkRewriter leaves non-hostable same-origin links on the real site", () => {
-  const r = new LinkRewriter(UPSTREAM_PAGE);
+  const r = new LinkRewriter(UPSTREAM_PAGE, UPSTREAM_ROOT);
 
   // The client-interview simulator IS its script, and the injector strips page
   // scripts — so it is deliberately out of the map and must not be pulled in.
@@ -315,7 +371,7 @@ test("LinkRewriter leaves non-hostable same-origin links on the real site", () =
 });
 
 test("LinkRewriter leaves external, anchor and scheme links alone", () => {
-  const r = new LinkRewriter(UPSTREAM_PAGE);
+  const r = new LinkRewriter(UPSTREAM_PAGE, UPSTREAM_ROOT);
 
   const ext = stubEl({ href: "https://www.openresourcetool.info/" });
   r.element(ext);

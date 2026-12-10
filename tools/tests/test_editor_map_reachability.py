@@ -70,7 +70,7 @@ class EditorMapReachabilityTest(unittest.TestCase):
     def test_every_built_page_is_registered_except_the_exclusions(self):
         expected = [p for p in _built_pages(self.site_out)
                     if not p.startswith(bs.EDITOR_MAP_EXCLUDE_PREFIXES)]
-        self.assertEqual(sorted(self.pages), expected,
+        self.assertEqual(sorted(self.pages), sorted(expected + ["front.html"]),
                          "the page allowlist must cover every hostable built page")
 
     def test_navigational_pages_are_reachable(self):

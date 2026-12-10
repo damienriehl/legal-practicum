@@ -276,11 +276,11 @@ test("lookupAccessSlot rejects malformed config and unknown addresses", () => {
 
 // ---- 5. the doorway ---------------------------------------------------------
 
-test("the bare Access hostname 302s into /edit/", () => {
+test("the bare Access hostname 302s to the editable front page", () => {
   const res = accessDoorwayRedirect(baseEnv(), new URL(`https://${ACCESS_HOST}/`));
   assert.ok(res, "the bare hostname must not fall through to the chat router");
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("Location"), "/edit/");
+  assert.equal(res.headers.get("Location"), "/edit/front.html");
 });
 
 test("the workers.dev root is NOT redirected", () => {
@@ -369,6 +369,14 @@ test("/edit/ sends an edit-scope identity to the practicum, not a 404", async ()
   const res = await editorFetch(await accessReq("john@example.com", { path: "/edit/" }), envWithStore(), CTX);
   assert.equal(res.status, 302);
   assert.equal(res.headers.get("Location"), "/edit/index.html");
+});
+
+test("the front page requires edit scope before fetching its upstream", async () => {
+  const env = envWithStore();
+  const unseen = await editorFetch(req(ACCESS_HOST, "/edit/front.html"), env, CTX);
+  const unknown = await editorFetch(req(ACCESS_HOST, "/edit/unknown.html"), env, CTX);
+  assert.equal(unseen.status, 404);
+  assert.equal(await unseen.text(), await unknown.text());
 });
 
 test("/edit/ with no identity is the uniform 404", async () => {

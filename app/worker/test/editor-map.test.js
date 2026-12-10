@@ -38,6 +38,16 @@ test("getting-started routes expose editable authored copy", () => {
   }
 });
 
+test("front page has a distinct key and editable source refs", () => {
+  const front = resolvePagePath("front.html");
+  assert.equal(front?.pageKey, "front.html");
+  const byline = front.blocks.find(block => block.json_path === "hero.byline");
+  assert.equal(byline.source_ref, "data/copy/front.json#hero.byline");
+  assert.ok(validateJsonScalar(byline.source_ref, "hero.byline", "edit"));
+  assert.equal(resolvePagePath("index.html")?.pageKey, "index.html");
+  assert.equal(resolvePagePath("adopt/")?.pageKey, "adopt/index.html");
+});
+
 test("injector SSRF: traversal / absolute / protocol-relative / scheme rejected", () => {
   for (const hostile of [
     "../../etc/passwd",

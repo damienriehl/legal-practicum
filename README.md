@@ -20,12 +20,12 @@ text and AI platform.
 
 | Path | What it is |
 |------|-----------|
-| `site/index.html` | The single-page **pitch walkthrough** (unchanged). |
+| `site/index.html` | The generated single-page **pitch walkthrough**. Edit its prose in `data/copy/front.json` and its layout in `tools/front-page.template.html`. |
 | `site/platform/` | The **generated practicum platform**: curriculum modules, skills browser, matter library, 20 exercise packets, firm dashboard, client-interview chat. Never edit by hand — regenerate. |
 | `data/` | **The data spine** (single source of truth): JSON Schemas, the skills/tasks taxonomy with live-verified FOLIO IRIs, the fictional **State of Meridian** + six real-state jurisdiction files, the frozen 20-matter manifest, 20 matter corpora (facts, case files, personas, rubrics, business layers), and the **Ellingboe & Ravndal LLP** firm dataset. |
 | `app/worker/` | Cloudflare Worker: `/v1/session · /v1/chat · /v1/debrief · /v1/critique` — server-side persona injection, turn caps, spend-capped hosted pool (dormant until a key is set), **provider-agnostic BYOK** (Anthropic / Google Gemini / OpenAI). Contract: `app/worker/API-CONTRACTS.md`. |
 | `app/chat/` | Source of the chat + critique UI (copied into the site at build). Mock harness: `app/chat/test.html`. |
-| `tools/build_site.py` | Regenerates `site/platform/` from the spine (`--check` = fatal link/leak checks). |
+| `tools/build_site.py` | Regenerates the front page and `site/platform/` from the spine (`--check` = fatal link/leak checks). |
 | `tools/validate_spine.py` | The 31-check integrity gate (referential, money-math, persona, rubric, taxonomy, Day Zero offsets, JSON-LD identifier bases). Run per matter with `--matter mNN`. |
 | `tools/build_worker_personas.py` | Builds the Worker's server-only persona bundle + leak-safe debrief fact map. |
 | `docs/` | Design record: master outline, brainstorms, the build plan, research briefs (validator spec, design direction, viz spec, interview pedagogy, LLM facts), style guide, data-spine conventions. |

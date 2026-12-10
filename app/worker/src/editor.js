@@ -10,7 +10,7 @@ import {
   readCookie, attributionLabel,
 } from "./editor-auth.js";
 import { renderAdminPage, buildEditorialFlags } from "./editor-admin.js";
-import { resolvePagePath, resolveInstructorDoc } from "./editor-map.js";
+import { resolvePagePath, resolveInstructorDoc, FRONT_PAGE_KEY } from "./editor-map.js";
 import { handleEditPage, serveSiteAsset } from "./editor-inject.js";
 import { renderInstructorDoc } from "./editor-instructor.js";
 import { renderReviewPage } from "./editor-review.js";
@@ -56,13 +56,12 @@ function redirectTo(location) {
 //
 // The Access hostname has to land somewhere useful when someone just
 // types it — that memorability is the entire point of the hostname — but the
-// editor surface lives under /edit. So the root forwards into it and the
-// scope-aware landing there picks the destination. Bound to EDIT_ACCESS_HOST so
-// the workers.dev root is untouched.
+// editor surface lives under /edit. Send this hostname to the editable pitch
+// directly. The scope-aware /edit/ landing still handles existing bookmarks.
 export function accessDoorwayRedirect(env, url) {
   if (!env || !env.EDIT_ACCESS_HOST) return null;
   if (url.host !== env.EDIT_ACCESS_HOST || url.pathname !== "/") return null;
-  return redirectTo("/edit/");
+  return redirectTo("/edit/" + FRONT_PAGE_KEY);
 }
 
 // 302 to the same URL with ?t stripped, setting the signed scope cookie.
