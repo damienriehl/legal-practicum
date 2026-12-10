@@ -131,3 +131,13 @@ Worker provenance: 204 + bbafaeaf5f76b5906b4929e67198a527f566ec99
 Pages provenance: 200 + bbafaeaf5f76b5906b4929e67198a527f566ec99
 DEV/production parity: adopter page links the repository on both; no "public soon" text on production
 Operator: Claude (orchestrating agent) under Damien's standing deploy authorization and the 2026-09-02 pre-user lane
+
+Date (UTC): 2026-12-10
+Candidate SHA: 106f094f67f96ccda22e69354a5f6f7220e2afa0 (PRs #126-#130, including the editable front page and ink editor banner, plus editor applies since bbafaea)
+Previous Worker version / Pages deployment: 885ae127-621d-4b33-99ea-77908fcf4209 / 0217e612-eb19-4005-a1cb-71d0bc33a82e (bbafaea)
+New Worker version / Pages deployment: 1880e3da-b464-4c1d-bb22-883d8a7c0b67 / 2f7030f5
+Worker provenance: 204 + 106f094f67f96ccda22e69354a5f6f7220e2afa0 (activation needed an explicit `<version>@100` deploy; the first `versions deploy` left 885ae127 active)
+Pages provenance: 200 + 106f094f67f96ccda22e69354a5f6f7220e2afa0 on /, /platform/, /platform/matters/
+DEV/production parity: SAME on /, /platform/, /platform/adopt/ (spine-build meta masked); production / equals committed site/index.html
+Operator: Claude (orchestrating agent) under Damien's standing deploy authorization and the 2026-09-02 pre-user lane
+Validation: full preflight on a clean checkout at the candidate: every gate passed except "python unit tests", whose 5 failures pre-exist on 75a7dcc (stale semantic-contract baseline after editor applies, Day Zero expectations, curriculum formatting-only apply, home cover subheads); production dry run clean with no Access route
