@@ -114,8 +114,11 @@ async function verifyFrontPage(browser) {
   const bundle = JSON.parse(fs.readFileSync(path.join(REPO, 'build/editor-map.generated.json'), 'utf8'));
   const front = 'front.html';
   const blocks = bundle.pages[front];
+  const title = blocks.find(block => block.json_path === 'hero.title');
   const lede = blocks.find(block => block.json_path === 'hero.lede');
   const byline = blocks.find(block => block.json_path === 'footer.byline');
+  const swapped = ['questions.learn_question', 'questions.implement_question']
+    .map(jsonPath => blocks.find(block => block.json_path === jsonPath));
   const map = JSON.stringify({ version: bundle.spine_build_id, page: front, blocks })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
   const pitch = fs.readFileSync(path.join(REPO, 'site/index.html'), 'utf8')
@@ -126,6 +129,10 @@ async function verifyFrontPage(browser) {
       '<script id="editor-map-data" type="application/json">' + map + '</script>' +
       '<script id="edits-data" type="application/json">{"items":[]}</script>' +
       '<script src="/edit/assets/editor.js" defer></script>');
+  const swappedPitch = pitch.replace(/<h3>([^<]+)<\/h3>/g, (heading, text) => {
+    const index = swapped.findIndex(block => block.original_text === text);
+    return index === -1 ? heading : '<h3>' + swapped[1 - index].original_text + '</h3>';
+  });
   const assets = {
     '/edit/front.html': ['text/html', pitch],
     '/edit/assets/editor.css': ['text/css', fs.readFileSync(path.join(DIR, 'editor.css'), 'utf8')],
@@ -138,10 +145,11 @@ async function verifyFrontPage(browser) {
       await page.setViewport({ width, height: 844 });
       await page.setRequestInterception(true);
       page.on('request', request => {
-        const { pathname } = new URL(request.url());
+        const { pathname, search } = new URL(request.url());
         if (assets[pathname]) {
           const [contentType, body] = assets[pathname];
-          return request.respond({ status: 200, contentType, body });
+          return request.respond({ status: 200, contentType,
+            body: pathname === '/edit/front.html' && search === '?swapped' ? swappedPitch : body });
         }
         if (pathname.startsWith('/edit/v1/')) {
           const data = request.postData();
@@ -177,6 +185,19 @@ async function verifyFrontPage(browser) {
       if (width > 960) {
         await page.click('nav a[href="#people"]');
         await page.waitForFunction(() => location.hash === '#people');
+        const restored = await page.evaluate(({ index, source_ref, original_hash }) => {
+          const heading = document.querySelector('.hero h1');
+          const original = heading.innerHTML;
+          const newText = 'A synthetic pending headline.';
+          window.SonstengEditor.applyPending([{
+            block_index: index, source_ref, base_hash: original_hash,
+            kind: 'json_scalar', status: 'pending', new_text: newText,
+          }]);
+          const previewPainted = heading.textContent === newText;
+          window.SonstengEditor.applyPending([]);
+          return previewPainted && heading.innerHTML === original;
+        }, title);
+        assert('Front page restores hero headline markup after clearing a pending preview', restored);
       }
       await page.evaluate((index) => {
         window.SonstengEditor.typeInto(index, 'A synthetic front-page edit.');
@@ -194,6 +215,24 @@ async function verifyFrontPage(browser) {
           row.new_text === 'A synthetic front-page edit.') &&
         sent.some(row => row.page === front && row.source_ref === byline.source_ref &&
           row.comment === 'Synthetic byline comment.'));
+      if (width > 960) {
+        await page.goto('https://editor.front.test/edit/front.html?swapped', { waitUntil: 'load' });
+        await page.waitForFunction(() => window.SonstengEditor?.ready() > 0);
+        const drift = await page.evaluate((swapped, indices) => {
+          const questions = [...document.querySelectorAll('#questions .tl h3')].slice(0, 2);
+          return {
+            textSwapped: questions.length === 2 &&
+              questions.every((heading, i) => heading.textContent === swapped[1 - i].original_text),
+            readOnly: swapped.every(({ index }, i) =>
+              !questions[i]?.matches('.eb, [contenteditable]') &&
+              !document.querySelector('[data-eb-for="' + index + '"]')),
+            othersEditable: indices.filter(index => !swapped.some(block => block.index === index))
+              .every(index => window.SonstengEditor.block(index)?.editable),
+          };
+        }, swapped, blocks.map(block => block.index));
+        assert('Front page leaves swapped questions read-only and all other blocks editable',
+          drift.textSwapped && drift.readOnly && drift.othersEditable, JSON.stringify(drift));
+      }
     } finally {
       await page.close();
     }
