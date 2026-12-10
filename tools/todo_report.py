@@ -269,9 +269,10 @@ def default_state_path():
 def load_state(path):
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+            state = json.load(fh)
     except (OSError, ValueError):
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def save_state(path, sig, open_count, now_iso):
