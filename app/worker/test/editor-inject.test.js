@@ -419,3 +419,13 @@ test("editor rail exposes the injected student URL as an accessible real link", 
   assert.match(client, /el\('a', 'editor-banner__student', 'View as student'\)/);
   assert.match(css, /\.editor-banner__student:focus-visible\s*\{/);
 });
+
+test("editing banner uses site ink with brass trim and a claret warning", () => {
+  const css = readFileSync(new URL("../../editor/editor.css", import.meta.url), "utf8");
+  const normal = css.match(/\.editor-banner\s*\{([^}]+)\}/)?.[1] ?? "";
+  const warning = css.match(/\.editor-banner--warn\s*\{([^}]+)\}/)?.[1] ?? "";
+
+  assert.match(normal, /background:\s*var\(--ink,\s*#1d1a16\);/);
+  assert.match(normal, /border-bottom:[^;]*var\(--brass,\s*#a9822f\);/);
+  assert.match(warning, /background:\s*var\(--claret,\s*#7c1e2b\);/);
+});

@@ -314,7 +314,7 @@ html.type-lg .eb-note { font-size: .95rem; }
   gap: 1rem;
   flex-wrap: wrap;
   padding: .6rem 1rem;
-  background: var(--green, #2c4636);
+  background: var(--ink, #1d1a16);
   color: var(--ink-invert, #f4efe4);
   border-bottom: 2.5px solid var(--brass, #a9822f);
   box-shadow: 0 6px 20px -12px rgba(40, 20, 10, .6);
@@ -354,11 +354,8 @@ html.type-lg .eb-note { font-size: .95rem; }
 .editor-banner__student:hover { background: rgba(255, 255, 255, .14); }
 .editor-banner__history:focus-visible,
 .editor-banner__student:focus-visible { outline: 2px solid var(--paper, #f4efe4); outline-offset: 2px; }
-/* The toggle re-uses the PAGE's .segmented-toggle class, which theme.css gives a
-   cream background. On the dark banner that left the unpressed label as cream on
-   cream — 1.06:1, effectively invisible, and the single worst contrast failure in
-   the editor. The container is forced transparent so the green shows through and
-   the label reads at 8.99:1. */
+/* The transparent container lets the dark banner show through behind the light
+   unpressed label, overriding the page toggle's cream background. */
 .editor-banner .segmented-toggle {
   display: inline-flex;
   background: transparent;
@@ -378,14 +375,16 @@ html.type-lg .eb-note { font-size: .95rem; }
   min-height: 48px;
   cursor: pointer;
 }
-/* Pressed: near-black on brass = 4.89:1. Unpressed inherits the banner's cream
-   on green = 8.99:1. Both clear 4.5:1 for the small uppercase label. */
 .editor-banner .segmented-toggle button[aria-pressed="true"] { background: var(--brass-lite, #c19a44); color: var(--ink, #1d1a16); }
 .editor-banner .segmented-toggle button[aria-pressed="false"] { color: var(--ink-invert, #f4efe4); }
 .editor-banner .segmented-toggle button[aria-pressed="false"]:hover { background: rgba(255, 255, 255, .14); }
-/* Visible focus ring on the type-size toggle (design-direction §9 — a ring on
-   EVERYTHING interactive). Inset so it reads against the green banner. */
+/* The inset focus outline sits over the button fill. */
 .editor-banner .segmented-toggle button:focus-visible { outline: 2px solid var(--paper, #f4efe4); outline-offset: -3px; }
+.editor-banner:not(.editor-banner--warn) .segmented-toggle button[aria-pressed="true"]:focus-visible { outline-color: currentColor; }
+@media (prefers-contrast: more) {
+  /* The theme darkens --brass-lite in this mode. Keep the pressed fill light. */
+  .editor-banner:not(.editor-banner--warn) .segmented-toggle button[aria-pressed="true"] { background: var(--brass-lite-text, #d3ae5c); }
+}
 
 /* ---------------------------------------------------------------------------
    Fixed keyboard-tracking SAVE BAR + autocorrect preview
