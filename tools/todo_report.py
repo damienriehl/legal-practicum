@@ -61,6 +61,7 @@ OWNER_RE = re.compile(r"`@(?P<owner>[A-Za-z0-9_.-]+)`")
 DUE_RE = re.compile(r"`due:(?P<due>\d{4}-\d{2}-\d{2})`")
 ORIGIN_RE = re.compile(r"`origin:(?P<origin>[^`]+)`")
 HEADING_RE = re.compile(r"^##\s+(?P<heading>.+?)\s*$")
+FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 
 
 class Task:
@@ -97,12 +98,20 @@ def parse_tasks(text):
     """
     tasks = []
     section = ""
-    fenced = False
+    fence = None
     for raw in text.splitlines():
-        if raw.lstrip().startswith("```"):
-            fenced = not fenced
+        fence_match = FENCE_RE.match(raw.lstrip())
+        if fence_match:
+            marker, suffix = fence_match.groups()
+            if fence is None:
+                if marker[0] == "~" or "`" not in suffix:
+                    fence = marker
+            # Both markers are runs of one character, so the prefix checks
+            # the delimiter and the minimum length together.
+            elif marker.startswith(fence) and not suffix.strip(" \t"):
+                fence = None
             continue
-        if fenced:
+        if fence is not None:
             continue
         head = HEADING_RE.match(raw)
         if head:
