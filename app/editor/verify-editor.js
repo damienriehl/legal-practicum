@@ -153,6 +153,7 @@ async function verifyFrontPage(browser) {
       });
       await page.goto('https://editor.front.test/edit/front.html', { waitUntil: 'load' });
       await page.waitForFunction(() => window.SonstengEditor?.ready() > 0);
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#people .reveal')).opacity === '1', { timeout: 5000 });
       const view = await page.evaluate((ledeIndex, bylineIndex) => ({
         page: window.SonstengEditor.page(),
         count: window.SonstengEditor.ready(),
