@@ -28,7 +28,7 @@ MIT_LICENSE = ROOT / "LICENSE"
 MASTER_OUTLINE = ROOT / "docs/master-outline.md"
 CC_BY_URL = "https://creativecommons.org/licenses/by/4.0/"
 COPYRIGHT_LINE = "Copyright (c) 2026 Damien Riehl, John O. Sonsteng, Roger S. Haydock"
-COVER_BYLINE = "John Sonsteng and Damien Riehl, with Abby Breit and Elise Carlson, Editors"
+COVER_BYLINE = "John Sonsteng and Damien Riehl, with Roger Haydock, Contributing Author; Abby Breit, Executive Editor; and Elise Carlson and Mary Skinner Nadeau, Editors"
 MIT_BLOCK = """MIT License
 
 Copyright (c) 2026 Damien Riehl, John O. Sonsteng, Roger S. Haydock
