@@ -16,7 +16,6 @@ def local_configuration(monkeypatch, tmp_path):
     for name in [digest.ENV_API_BASE, digest.ENV_SERVICE_TOKEN, digest.ENV_REVIEW_URL,
                  digest.ENV_EDIT_ORIGIN, digest.ENV_NTFY_TOPIC, digest.ENV_STATE_FILE, digest.ENV_NTFY_SERVER]:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(digest, 'DEFAULT_TOPIC_FILE', str(tmp_path / 'topic-fixture'))
 
 
 def test_real_file_url_to_cli_digest_does_not_write_state_or_publish(tmp_path, monkeypatch, capsys):
@@ -76,14 +75,14 @@ def test_publish_request_contract_uses_only_intercepted_transport(monkeypatch, c
 
 
 @pytest.mark.parametrize('content', [None, '', '  ', ' local-fixture-topic\n'])
-def test_topic_resolution_uses_only_synthetic_file(tmp_path, content):
+def test_topic_resolution_uses_only_environment(monkeypatch, content):
+    # Since 99394fab the topic file is owned by rc-notify; only the env override is read here.
     if content is not None:
-        Path(digest.DEFAULT_TOPIC_FILE).write_text(content)
+        monkeypatch.setenv(digest.ENV_NTFY_TOPIC, content)
     if content and content.strip():
         assert digest.resolve_topic() == content.strip()
     else:
-        with pytest.raises(RuntimeError, match='No ntfy topic'):
-            digest.resolve_topic()
+        assert digest.resolve_topic() is None
 
 
 def test_state_paths_and_corrupt_state_recovery(tmp_path, monkeypatch):

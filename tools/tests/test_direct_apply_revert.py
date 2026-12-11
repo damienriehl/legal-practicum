@@ -360,6 +360,9 @@ def _stale_remote_fixture(root, branch="main"):
     _git(seed, "push", "-q", "-u", "origin", branch)
     _git(root, "clone", "-q", "--shared", "--branch", branch, remote, checkout)
     _git(root, "clone", "-q", "--shared", "--branch", branch, remote, writer)
+    # The checkout makes local commits in tests; do not depend on a global git identity.
+    _git(checkout, "config", "user.email", "test@example.invalid")
+    _git(checkout, "config", "user.name", "Test")
     _git(writer, "config", "user.email", "test@example.invalid")
     _git(writer, "config", "user.name", "Test")
     local_a = _git(checkout, "rev-parse", "refs/heads/" + branch).stdout.strip()
