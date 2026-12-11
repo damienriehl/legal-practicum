@@ -107,10 +107,11 @@ def test_curriculum_formatting_only_edit_cannot_report_applied(curriculum_map):
     scratch, index, ref, rendered = curriculum_map
     block = index[ref]
     raw = block["original_text"]
-    assert len(raw.encode()) == 653
-    assert len(rendered.encode()) == 651
-    # These are the production incident's exact length/prefix/suffix facts.
-    assert raw.encode()[:223] == rendered.encode()[:223]
+    assert len(raw.encode()) == 744
+    assert len(rendered.encode()) == 742
+    # The production incident's shape (inline-emphasis markers only differ), re-pinned to the
+    # block's current text after Damien's Nov 2026 edits to data/curriculum/m1.md (cb87209c).
+    assert raw.encode()[:314] == rendered.encode()[:314]
     assert raw.encode()[-383:] == rendered.encode()[-383:]
     assert raw[223:] != rendered[223:]
     assert ap.strip_inline_formatting(raw) == rendered
