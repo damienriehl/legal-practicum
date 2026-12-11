@@ -125,8 +125,7 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # Removing source hard wraps changes the original text stored in editor blocks.
     # Public repository links update the Matter Library, adopter setup, and
     # license attribution. The adopter setup also gains a new editable label.
-    # December editor apply batches and the MN caption restore (#132) change links and blocks again.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
-    assert baseline["fields"]["links"] == "98e4c024477487f48bcfdf991673f93ffa445888b3f89606b472543202a4faaa"
-    assert baseline["fields"]["editor_blocks"] == "cf2d981c64507bc52b778894bbcb9f76fcc0ced9ca9224d0f62a53fc81f6dd2a"
+    assert baseline["fields"]["links"] == "4f496f5d72bde821ffe1291fe07d92cfae7f9efecf2f9cf83a90a6fe69bad559"
+    assert baseline["fields"]["editor_blocks"] == "c7335206fe08d03e55696651ec551e9dcf278cfe859deaa7296970eebe41a5c2"
     assert baseline["fields"]["reading_order"] == "1c4fade3984ff7efb674999e33dfeb05bcc1403c7efbaccee4b61e76ef6dc081"

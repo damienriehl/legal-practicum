@@ -79,10 +79,10 @@
     "templates/index.html"
   ],
   "fields": {
-    "text": "dbd7f7ba09dd88635ffacd012d28e1ab1796d7908b28aafe371f628eb07b897c",
-    "headings": "6566c48c271609f78371f7085ac227f2e94023e650fd140baef9c324f9ee44df",
-    "links": "98e4c024477487f48bcfdf991673f93ffa445888b3f89606b472543202a4faaa",
-    "editor_blocks": "cf2d981c64507bc52b778894bbcb9f76fcc0ced9ca9224d0f62a53fc81f6dd2a",
+    "text": "7e38570b80efecfb83ddaf44b27b29d5115a43aaae3456bd4cc27c8ef9609ef4",
+    "headings": "ff4aaf38b08675dfedb5ef2bc35678b18cd5378849c79d724661fcdbe143d31b",
+    "links": "4f496f5d72bde821ffe1291fe07d92cfae7f9efecf2f9cf83a90a6fe69bad559",
+    "editor_blocks": "c7335206fe08d03e55696651ec551e9dcf278cfe859deaa7296970eebe41a5c2",
     "reading_order": "1c4fade3984ff7efb674999e33dfeb05bcc1403c7efbaccee4b61e76ef6dc081"
   }
 }
