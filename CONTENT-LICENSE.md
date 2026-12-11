@@ -33,7 +33,7 @@ materials.
 
 Use this attribution, adapted only as needed for the medium:
 
-> Legal Practicum — John Sonsteng and Damien Riehl, with Abby Breit and Elise Carlson, Editors.
+> Legal Practicum — John Sonsteng and Damien Riehl, with Roger Haydock, Contributing Author; Abby Breit, Executive Editor; and Elise Carlson and Mary Skinner Nadeau, Editors.
 > Licensed under CC BY 4.0. Source:
 > https://github.com/damienriehl/legal-practicum
 

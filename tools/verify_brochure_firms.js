@@ -13,7 +13,7 @@ for (const candidate of [process.env.PUP_DIR, 'puppeteer', '/home/damienriehl/.n
 }
 if (!puppeteer) throw new Error('Puppeteer unavailable (set PUP_DIR or install puppeteer)');
 const ROOT = path.resolve(__dirname, '..');
-const BYLINE = 'John Sonsteng and Damien Riehl, with Abby Breit and Elise Carlson, Editors';
+const BYLINE = 'John Sonsteng and Damien Riehl, with Roger Haydock, Contributing Author; Abby Breit, Executive Editor; and Elise Carlson and Mary Skinner Nadeau, Editors';
 const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'brochure-firms-'));
 fs.mkdirSync(out, {recursive: true});
 async function run() {
