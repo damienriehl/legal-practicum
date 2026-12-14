@@ -1,15 +1,22 @@
 # Handoff: editorial draft — typography consistency instruction (m01 Meridian)
 
 ## What happened
-- **Task.** The suggestion daemon asked for scoped text drafts for an editor note on the m01 arbitration matter: "each heading and paragraph and sub-heading seem to have various sizes, multiple fonts, etc. It's overwhelming to follow."
-- **Answer.** Returned `{"drafts": []}`. The complaint concerns visual typography (font families, sizes, heading scale), not block text. No content block needed rewriting; removing the bold run-in labels would only strip structure.
+- **Task.** The suggestion daemon asked twice (2026-12-14) for scoped text drafts for the m01 arbitration editor note: "each heading and paragraph and sub-heading seem to have various sizes, multiple fonts, etc. It's overwhelming to follow."
+- **First pass.** Returned `{"drafts": []}`, treating the note as purely a stylesheet issue.
+- **Second pass (this refresh).** Returned four drafts that strip inline Markdown emphasis, which renders as extra weights and styles inside the case file:
+  - **Exh. 001 preamble.** `exh-001-cba-excerpts.md#bdd05cfda` drops the `**...**` bold wrapper.
+  - **Exh. 001 note.** `exh-001-cba-excerpts.md#bc33a02e2` drops the `*...*` italic wrapper.
+  - **Exh. 002 letterhead.** `exh-002-notice-of-discharge.md#beb3fc137` drops the bold wrapper.
+  - **Exh. 002 memo header.** `exh-002-notice-of-discharge.md#b5ea66955` drops bold on Date/To/From/Re labels.
+- **Wording unchanged.** No factual text, headings, or numbering changed.
 
 ## Open follow-up
-- **Stylesheet fix.** The real fix lives in the practicum's rendering CSS: one body font, a consistent heading scale (h2/h3), and uniform paragraph sizing across exercise sections. Route this to a styling change, not a content apply batch.
-- **Editor reply.** Tell the editor the change belongs to the site's styles so they don't expect a text diff.
+- **Divergent answers.** The two passes disagree. The reviewer should pick one: accept the emphasis strip, or reject it and keep labels bold.
+- **Stylesheet fix.** The main fix still belongs in the practicum CSS: one body font, one heading scale (h2/h3), uniform paragraph sizing. Route it as a styling change.
+- **Editor reply.** Tell the editor any text diff only trims emphasis; the size and font cleanup ships through styles.
 
 ## State
-- **Repo.** No code or content changed in this session.
+- **Repo.** No content files changed in this session; drafts went back to the daemon only.
 
 ## To resume from the handoff in the new session
 
