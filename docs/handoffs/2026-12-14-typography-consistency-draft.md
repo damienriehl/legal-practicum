@@ -11,6 +11,7 @@
 - **Third pass (Exh. 003-004).** Returned `{"drafts": []}` for the Exh. 003 safety email and Exh. 004 repair orders. Their bold field labels and italic case-file notes reproduce source records, so the pass left them for the stylesheet fix.
 - **Fourth pass (Exh. 006-007, statements).** Returned `{"drafts": []}` for the Exh. 006 steward note, Exh. 007 brake-inspection report, and the Bexley and Dellwood statements. This pass follows the third pass: bold labels, test-result emphasis, and italic case-file notes reproduce source records, so the stylesheet fix owns them.
 - **Fifth pass (statements, exercise, engagement letter).** Returned `{"drafts": []}` for the Dellwood, Osgard, and Rennick statements, the exercise.json history, considerations, and substantive-info sections, and the engagement-letter opening. The italic case-file notes and the bold letterhead reproduce source records, and plain section titles carry no inline styling, so the stylesheet fix owns them.
+- **Sixth pass (engagement-letter body).** Returned `{"drafts": []}` for the engagement-letter address, Re line, salutation, scope/Union/fees/costs/role/ending paragraphs, and signature blocks. The bold Re line and bold run-in paragraph heads follow one consistent letter convention, so the stylesheet fix owns the size and font cleanup.
 - **Wording unchanged.** No factual text, headings, or numbering changed.
 
 ## Open follow-up
