@@ -8,10 +8,11 @@
   - **Exh. 001 note.** `exh-001-cba-excerpts.md#bc33a02e2` drops the `*...*` italic wrapper.
   - **Exh. 002 letterhead.** `exh-002-notice-of-discharge.md#beb3fc137` drops the bold wrapper.
   - **Exh. 002 memo header.** `exh-002-notice-of-discharge.md#b5ea66955` drops bold on Date/To/From/Re labels.
+- **Third pass (Exh. 003-004).** Returned `{"drafts": []}` for the Exh. 003 safety email and Exh. 004 repair orders. Their bold field labels and italic case-file notes reproduce source records, so the pass left them for the stylesheet fix.
 - **Wording unchanged.** No factual text, headings, or numbering changed.
 
 ## Open follow-up
-- **Divergent answers.** The two passes disagree. The reviewer should pick one: accept the emphasis strip, or reject it and keep labels bold.
+- **Divergent answers.** The passes disagree. The reviewer should pick one: accept the emphasis strip, or reject it and keep labels bold.
 - **Stylesheet fix.** The main fix still belongs in the practicum CSS: one body font, one heading scale (h2/h3), uniform paragraph sizing. Route it as a styling change.
 - **Editor reply.** Tell the editor any text diff only trims emphasis; the size and font cleanup ships through styles.
 
