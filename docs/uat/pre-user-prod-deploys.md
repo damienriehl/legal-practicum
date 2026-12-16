@@ -141,3 +141,13 @@ Pages provenance: 200 + 106f094f67f96ccda22e69354a5f6f7220e2afa0 on /, /platform
 DEV/production parity: SAME on /, /platform/, /platform/adopt/ (spine-build meta masked); production / equals committed site/index.html
 Operator: Claude (orchestrating agent) under Damien's standing deploy authorization and the 2026-09-02 pre-user lane
 Validation: full preflight on a clean checkout at the candidate: every gate passed except "python unit tests", whose 5 failures pre-exist on 75a7dcc (stale semantic-contract baseline after editor applies, Day Zero expectations, curriculum formatting-only apply, home cover subheads); production dry run clean with no Access route
+
+Date (UTC): 2026-12-16
+Candidate SHA: cda8ae399df1df9b245a32e8a26ec8de1712a193 (PRs #137 and #138: the demo tour's frame and Student path, plus editor applies since 106f094)
+Previous Worker version / Pages deployment: 1880e3da-b464-4c1d-bb22-883d8a7c0b67 / 2f7030f5-35f8-434e-9cba-c4d8feb05539 (106f094)
+New Worker version / Pages deployment: 19c03e50-15b9-40fb-af63-0c34b55ce166 / 79a9fea8
+Worker provenance: 204 + cda8ae399df1df9b245a32e8a26ec8de1712a193 (activated with an explicit `<version>@100` deploy)
+Pages provenance: 200 + cda8ae399df1df9b245a32e8a26ec8de1712a193 on /, /platform/, /platform/demo/student/interview/
+DEV/production parity: SAME on /, /platform/, /platform/demo/, a Student step, a Faculty step, the feedback page, and /platform/adopt/ (spine-build meta masked)
+Operator: Claude (orchestrating agent) under Damien's standing deploy authorization and the 2026-09-02 pre-user lane
+Validation: full preflight 28/28 on each PR's head; headed walkthroughs on DEV and production recorded in docs/uat/2026-12-16-demo-pr1/; production dry run clean with no Access route
