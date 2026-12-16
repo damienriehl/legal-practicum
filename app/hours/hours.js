@@ -36,6 +36,12 @@
       editor.querySelectorAll('button, input, textarea').forEach(function(control){control.disabled=true;});
       editor.querySelector('details').hidden=true;
       $('validation').hidden=true;
+      // A disabled box cannot be scrolled or resized, so it must show its whole text.
+      if(!(window.CSS&&CSS.supports('field-sizing','content'))){
+        var fitNarratives=function(){editor.querySelectorAll('textarea').forEach(function(area){area.style.height='auto';area.style.height=(area.scrollHeight+area.offsetHeight-area.clientHeight)+'px';});};
+        fitNarratives();
+        window.addEventListener('resize',fitNarratives);
+      }
       return;
     }
   }else if(embed){

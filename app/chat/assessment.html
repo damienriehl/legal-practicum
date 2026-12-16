@@ -35,14 +35,16 @@
   .assessment-observations { margin-block: var(--sp-3) 0; padding-left: var(--sp-6); }
   .assessment-score { font-weight: 700; }
   #rewrite { display: none; scroll-margin-top: var(--sp-16); }
-  .assessment-rewrite #rewrite, #rewrite:target { display: block; }
-  .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass { display: none; }
+  /* The tour frames this page with #demo-rewrite: a hidden target cannot scroll the page that frames it. */
+  .assessment-rewrite #rewrite, #rewrite:target, #demo-rewrite:target ~ #rewrite { display: block; }
+  .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass, #demo-rewrite:target ~ #first-pass { display: none; }
   @media (max-width: 40rem) {
     .assessment-comparison { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body class="assessment-page">
+  <span id="demo-watch" hidden></span>
   <header class="wrap chat-topbar assessment-chrome">
     <a class="brand" href="../index.html">{{brand}}</a>
   </header>
@@ -52,6 +54,7 @@
     <p>{{excerpt_scope}}</p>
     <p>{{omitted_intro}}</p>
     <ul class="assessment-omitted">{{omitted_headings}}</ul>
+    <span id="demo-rewrite" hidden></span>
     <section id="rewrite">
       <h2>{{comparison}}</h2>
       <div class="assessment-comparison">

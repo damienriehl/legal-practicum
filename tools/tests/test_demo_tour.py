@@ -45,6 +45,48 @@ class Tags(HTMLParser):
         self.tags[tag].append(dict(attrs))
 
 
+def assert_hidden_target(page, name):
+    """A frame's fragment target has no box, so it cannot scroll the page that frames it."""
+    targets = [attrs for nodes in page.tags.values() for attrs in nodes if attrs.get("id") == name]
+    assert len(targets) == 1 and "hidden" in targets[0]
+    assert page.tags["span"].count(targets[0]) == 1
+
+
+class Navigations(HTMLParser):
+    """Collect each tour navigation's attributes and links, plus the tags around them."""
+
+    def __init__(self, file):
+        super().__init__()
+        self.order = []
+        self.navs = []
+        self.labels = {}
+        self._nav = self._label = None
+        self.feed(file.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "nav" and "demo-controls" in attrs.get("class", "").split():
+            self._nav = {"attrs": attrs, "links": []}
+            self.navs.append(self._nav)
+            self.order.append("nav")
+        elif tag == "iframe":
+            self.order.append("iframe")
+        elif tag == "a" and self._nav is not None:
+            self._nav["links"].append((attrs["data-tour-link"], attrs["href"]))
+        if attrs.get("id") == "tour-after-label":
+            self._label = attrs
+            self.labels[attrs["id"]] = ""
+
+    def handle_data(self, data):
+        if self._label is not None:
+            self.labels[self._label["id"]] += data
+
+    def handle_endtag(self, tag):
+        if tag == "nav":
+            self._nav = None
+        self._label = None
+
+
 @pytest.fixture(scope="module")
 def built_tour():
     tmp, site_out, bundle = build_fresh_site("demo-tour-")
@@ -93,6 +135,84 @@ def test_plain_links_walk_both_paths_and_reach_the_end_cards(built_tour):
             assert (root / path / step / links["exit"]).resolve() == (site.parent / "index.html")
 
 
+def test_each_step_repeats_its_navigation_after_the_screens(built_tour):
+    site, bundle = built_tour
+    repo = Path(__file__).resolve().parents[2]
+    copy = json.loads((repo / "data/copy/demo.json").read_text(encoding="utf-8"))["controls"]
+    assert copy["label_after"] and copy["label_after"] != copy["label"]
+    for path, steps in PATHS.items():
+        for i, step in enumerate(steps):
+            rel = f"demo/{path}/{step}/index.html"
+            page = Navigations(site / rel)
+            lead, after = page.navs
+            assert page.order == ["nav"] + ["iframe"] * (len(page.order) - 2) + ["nav"]
+            assert [action for action, _ in after["links"]] == (
+                ["back"] * bool(i) + ["next", "switch", "exit"])
+            assert after["links"] == lead["links"]
+            assert lead["attrs"]["aria-label"] == copy["label"]
+            assert after["attrs"]["aria-labelledby"] == "tour-after-label"
+            assert page.labels["tour-after-label"] == copy["label_after"]
+            blocks = [block for block in bundle["pages"][rel]
+                      if block["source_ref"] == "data/copy/demo.json#controls.label_after"]
+            assert len(blocks) == 1 and blocks[0]["kind"] == "json_scalar"
+            assert blocks[0]["json_path"] == "controls.label_after"
+            # A page registers each leaf once: the repeated links render the same copy read-only.
+            for action, _ in after["links"]:
+                ref = "data/copy/demo.json#controls." + action
+                assert sum(block["source_ref"] == ref for block in bundle["pages"][rel]) == 1
+
+
+def test_control_labels_record_one_editable_reach_entry_per_page(built_tour):
+    _, bundle = built_tour
+    steps = [f"demo/{path}/{step}/index.html" for path, names in PATHS.items() for step in names]
+    for action in ("next", "switch", "exit", "back"):
+        reach = bundle["occurrences"]["data/copy/demo.json#controls." + action]
+        pages = [item["page"] for item in reach]
+        assert len(pages) == len(set(pages)), action
+        assert all(isinstance(item["index"], int) for item in reach), action
+        firsts = {f"demo/{path}/{names[0]}/index.html" for path, names in PATHS.items()}
+        assert set(pages) == set(steps) - (firsts if action == "back" else set())
+        for item in reach:
+            block = next(b for b in bundle["pages"][item["page"]] if b["index"] == item["index"])
+            assert block["source_ref"].endswith("#controls." + action)
+
+
+def test_page_only_control_override_renders_in_both_navigations(monkeypatch):
+    import build_site as bs
+
+    page = "demo/student/rewrite/index.html"
+    shared = "data/copy/demo.json#controls.next"
+    override = "data/copy/demo.json#overrides.aaaaaaaaaaaaaaaa.value"
+    load = bs.load_json
+
+    def with_override(path):
+        doc = load(path)
+        if os.path.normpath(path).endswith(os.path.join("copy", "demo.json")):
+            doc = dict(doc, overrides={"aaaaaaaaaaaaaaaa": {
+                "intent": "deliberate_page_override", "page": page,
+                "shared_source_ref": shared, "value": "See the hours"}})
+        return doc
+
+    monkeypatch.setattr(bs, "load_json", with_override)
+    tmp, site_out, bundle = build_fresh_site("demo-override-")
+    try:
+        site = Path(site_out)
+
+        def next_labels(rel):
+            text = (site / rel).read_text(encoding="utf-8")
+            return [chunk.split(">", 1)[1].split("</a>", 1)[0]
+                    for chunk in text.split('data-tour-link="next"')[1:]]
+
+        assert next_labels(page) == ["See the hours", "See the hours"]
+        assert next_labels("demo/student/feedback/index.html") == ["Next", "Next"]
+        assert [item for item in bundle["occurrences"][override]] == [
+            {"page": page, "index": next(b["index"] for b in bundle["pages"][page]
+                                         if b["source_ref"] == override)}]
+        assert page not in {item["page"] for item in bundle["occurrences"][shared]}
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_step_screens_exist_and_use_embed_queries(built_tour):
     site, _ = built_tour
     for path, steps in PATHS.items():
@@ -117,7 +237,8 @@ def test_step_screens_exist_and_use_embed_queries(built_tour):
                 query = parse_qs(address.query)
                 assert query["sample"] == ["1"]
                 if step == "rewrite":
-                    assert query["rewrite"] == ["1"] and address.fragment == "rewrite"
+                    assert query["rewrite"] == ["1"] and address.fragment == "demo-rewrite"
+                    assert_hidden_target(Tags(directory / address.path), address.fragment)
             if step == "interview":
                 assert parse_qs(urlsplit(frames[0]["src"]).query)["sample"] == ["1"]
 
@@ -131,7 +252,7 @@ def test_story_position_and_controls_are_named_copy_leaves(built_tour):
                       if block["source_ref"].startswith("data/copy/demo.json#")]
             refs = {block["json_path"] for block in blocks}
             expected = {f"{path}.steps.{step}.{name}" for name in ("heading", "position", "story")}
-            expected |= {"controls.next", "controls.switch", "controls.exit"}
+            expected |= {"controls.next", "controls.switch", "controls.exit", "controls.label_after"}
             if i:
                 expected.add("controls.back")
             assert expected <= refs
@@ -141,16 +262,23 @@ def test_story_position_and_controls_are_named_copy_leaves(built_tour):
 
 def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_tour):
     site, _ = built_tour
-    steps = ("start-week", "pick-matter", "case-file", "interview", "draft-memo", "hours-record")
+    steps = ("start-week", "pick-matter", "case-file", "interview", "draft-memo", "feedback",
+             "rewrite", "hours-record")
     for step in steps:
         directory = site / "demo/student" / step
         for frame in Tags(directory / "index.html").tags["iframe"]:
             url = urlsplit(frame["src"])
-            assert url.fragment == "demo-watch"
-            assert Tags(directory / url.path).tags["body"][0]["id"] == url.fragment
+            assert url.fragment == ("demo-rewrite" if step == "rewrite" else "demo-watch")
+            screen = Tags(directory / url.path)
+            assert "id" not in screen.tags["body"][0]
+            assert_hidden_target(screen, url.fragment)
             if step == "hours-record":
                 query = parse_qs(url.query)
                 assert query["sample"] == query["watch"] == ["1"]
+    css = (site / "demo/tour.css").read_text(encoding="utf-8")
+    guards = [line for line in css.splitlines() if ":not(.demo-context-checked):has(" in line]
+    assert len(guards) == 3
+    assert all("#demo-watch:target" in line and "#demo-rewrite:target" in line for line in guards)
 
 
 def test_tour_footer_omits_key_line_and_keeps_locked_values(built_tour):

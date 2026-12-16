@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { suggestEndpoint, pendingEndpoint, heartbeatEndpoint } from "../src/editor-endpoints.js";
 import { resolveAuth } from "../src/editor-auth.js";
-import { EDITOR_MAP, lookupBlocks } from "../src/editor-map.js";
+import { EDITOR_MAP, lookupBlocks, pageBlockDescriptors } from "../src/editor-map.js";
 
 const ENV_BASE = {
   SESSION_SIGNING_KEY: "test-signing-key-abc",
@@ -157,6 +157,35 @@ test("page_override is accepted only for a genuinely shared block on its occurre
   assert.equal(cap.input.page, occurrence.page);
   assert.equal(cap.input.block_anchor, `${occurrence.page}:${occurrence.index}`);
   assert.equal(cap.input.comment, "JOS");
+});
+
+test("page_override accepts a tour control label that its page also repeats read-only", async () => {
+  const ref = "data/copy/demo.json#controls.next";
+  const page = "demo/student/rewrite/index.html";
+  const reach = EDITOR_MAP.occurrences[ref];
+  const here = reach.filter((item) => item.page === page);
+  assert.equal(here.length, 1);
+  assert.ok(Number.isInteger(here[0].index));
+  const cap = {};
+  const env = envWith({}, cap);
+  const auth = await authBearer(env, "john-opaque-token-value-123");
+  const resp = await suggestEndpoint(suggestReq({
+    id: "page-override-tour-next", source_ref: ref,
+    new_text: "See the hours", op: "page_override", page,
+  }), env, auth);
+  assert.equal(resp.status, 200);
+  assert.equal(cap.input.kind, "page_override");
+  assert.equal(cap.input.block_anchor, `${page}:${here[0].index}`);
+});
+
+test("a tour control label's reach lists each page once", () => {
+  const ref = "data/copy/demo.json#controls.next";
+  const page = "demo/student/rewrite/index.html";
+  const [descriptor] = pageBlockDescriptors(
+    EDITOR_MAP.pages[page].filter((block) => block.source_ref === ref));
+  const pages = descriptor.occurrences.map((item) => item.page);
+  assert.equal(new Set(pages).size, pages.length);
+  assert.equal(pages.length, 14);
 });
 
 test("page_override refuses a block with only one occurrence", async () => {
