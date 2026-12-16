@@ -90,8 +90,8 @@ class EditorMapReachabilityTest(unittest.TestCase):
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["getting-started/index.html"]), 13)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 7)
-        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 11)
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
 
     def test_chat_surfaces_are_excluded(self):
         self.assertIn("chat/", bs.EDITOR_MAP_EXCLUDE_PREFIXES)

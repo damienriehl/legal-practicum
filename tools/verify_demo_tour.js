@@ -12,6 +12,13 @@ const ENTRY = '/platform/demo/index.html';
 const DIRECT = '/platform/demo/faculty/class-setup/index.html';
 const FINAL = '/platform/demo/student/hours-record/index.html';
 const NAV = (name) => `[data-tour-link="${name}"]`;
+const AFTER = (name) => `.demo-after ${NAV(name)}`;
+const ARRIVAL_VIEWPORTS = [{width: 390, height: 844}, {width: 1280, height: 800}];
+const STEPS = {
+  student: ['start-week', 'pick-matter', 'case-file', 'interview', 'draft-memo', 'feedback', 'rewrite', 'hours-record'],
+  faculty: ['plan-course', 'class-setup', 'grade-submission', 'rewrite-cycle', 'class-standing', 'oral-exercise'],
+};
+const stepPath = (persona, step) => `/platform/demo/${persona}/${step}/index.html`;
 
 function loadPuppeteer() {
   const candidates = [
@@ -38,6 +45,163 @@ async function follow(page, selector) {
     assert(result?.ok(), `${href}: HTTP ${result?.status()}`);
   }
   assert.equal(page.url(), href);
+}
+
+// A reader who arrives on a step must see where they are before the framed screen.
+async function assertAtTop(page, label) {
+  await page.waitForFunction(() => [...document.querySelectorAll('.demo-screen')]
+    .every((frame) => frame.contentDocument?.readyState === 'complete'));
+  // A frame scrolls to its fragment after it loads, so give that scroll time to land.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const state = await page.evaluate(() => {
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    return {scrollY: window.scrollY, height: innerHeight,
+      position: box('tour-position').top, top: box('tour-heading').top, bottom: box('tour-heading').bottom};
+  });
+  assert(Math.abs(state.scrollY) <= 1, `${label}: the page arrived scrolled to ${state.scrollY}px`);
+  assert(state.position >= 0 && state.top >= 0 && state.bottom <= state.height,
+    `${label}: step position and heading must sit in the first viewport, got ${JSON.stringify(state)}`);
+}
+
+async function checkAfterNavigation(page, first, label) {
+  const state = await page.evaluate(() => {
+    const [lead, after] = document.querySelectorAll('nav.demo-controls');
+    const frames = [...document.querySelectorAll('.demo-screen')];
+    const links = (nav) => [...nav.querySelectorAll('a')].map((link) => [link.dataset.tourLink, link.href, link.innerText.trim()]);
+    return {
+      count: document.querySelectorAll('nav.demo-controls').length,
+      inAfter: !!after?.closest('.demo-after'),
+      lead: links(lead), after: after ? links(after) : [],
+      leadLabel: lead.getAttribute('aria-label'),
+      afterLabel: (after?.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map((id) => document.getElementById(id)?.innerText.trim()).join(' '),
+      follows: !!after && frames.every((frame) =>
+        frame.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING
+        && after.getBoundingClientRect().top >= frame.getBoundingClientRect().bottom),
+    };
+  });
+  assert.equal(state.count, 2, `${label}: expected one navigation before and one after the screens`);
+  assert(state.inAfter && state.follows, `${label}: the second navigation must follow every framed screen`);
+  assert.deepEqual(state.after.map(([action]) => action),
+    first ? ['next', 'switch', 'exit'] : ['back', 'next', 'switch', 'exit'], label);
+  assert.deepEqual(state.after, state.lead, `${label}: both navigations must carry the same links`);
+  assert(state.after.every(([, href, text]) => href && text), `${label}: every link needs an address and a name`);
+  assert(state.afterLabel && state.leadLabel && state.afterLabel !== state.leadLabel,
+    `${label}: the two navigations need distinct names, got ${JSON.stringify([state.leadLabel, state.afterLabel])}`);
+}
+
+async function endCardShown(page, scripts = true) {
+  assert(await page.$eval('#tour-end', (card) => {
+    const box = card.getBoundingClientRect();
+    return card.getClientRects().length > 0 && box.top >= -1 && box.top < innerHeight;
+  }), 'the end card must be visible in the viewport');
+  if (scripts) {
+    await page.waitForFunction(() => document.getElementById('tour-end').contains(document.activeElement),
+      {timeout: 2000});
+  }
+}
+
+async function arrival(page, base) {
+  for (const viewport of ARRIVAL_VIEWPORTS) {
+    const at = (name) => `${name} at ${viewport.width}x${viewport.height}`;
+    await page.setViewport(viewport);
+    for (const [persona, steps] of Object.entries(STEPS)) {
+      await go(page, base + '/index.html');
+      await follow(page, `#demo a[href="${stepPath(persona, steps[0])}"]`);
+      await assertAtTop(page, at(`${persona} home start link`));
+      await go(page, base + ENTRY);
+      await follow(page, `[data-tour-start="${persona}"]`);
+      await assertAtTop(page, at(`${persona} entry start link`));
+      // The click that brought the reader here was a pointer click, so no ring yet.
+      await page.waitForFunction(() => document.activeElement?.id === 'tour-heading');
+      const ring = () => page.$eval('#tour-heading', (heading) => {
+        const style = getComputedStyle(heading);
+        return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+      });
+      assert.equal(await ring(), false, at(`${persona} heading ring after a pointer arrival`));
+      await page.keyboard.press('Shift');
+      assert.equal(await ring(), true, at(`${persona} heading ring after a key press`));
+      for (let i = 0; i < steps.length; i++) {
+        const label = at(`${persona}/${steps[i]}`);
+        assert.equal(new URL(page.url()).pathname, stepPath(persona, steps[i]));
+        await checkScreenLayout(page);
+        await assertAtTop(page, label + ' via Next');
+        await checkAfterNavigation(page, i === 0, label);
+        await follow(page, AFTER('next'));
+      }
+      await endCardShown(page);
+      for (let i = steps.length - 2; i >= 0; i--) {
+        // Back comes from the first navigation on even steps and the second on odd steps.
+        await follow(page, i % 2 ? AFTER('back') : NAV('back'));
+        assert.equal(new URL(page.url()).pathname, stepPath(persona, steps[i]));
+        await checkScreenLayout(page);
+        await assertAtTop(page, at(`${persona}/${steps[i]}`) + ' via Back');
+      }
+      await follow(page, AFTER('switch'));
+      await checkScreenLayout(page);
+      await assertAtTop(page, at(`Switch path from ${persona}`));
+      await follow(page, AFTER('exit'));
+      assert.equal(new URL(page.url()).pathname, '/index.html');
+    }
+    for (const step of MATRIX.tourSteps) {
+      await go(page, `${base}/platform/${step}`);
+      await checkScreenLayout(page);
+      await assertAtTop(page, at(step) + ' by direct address');
+    }
+  }
+}
+
+async function arrivalWithoutScripts(page, base) {
+  await page.setJavaScriptEnabled(false);
+  for (const viewport of ARRIVAL_VIEWPORTS) {
+    const at = (name) => `${name} at ${viewport.width}x${viewport.height} without JavaScript`;
+    await page.setViewport(viewport);
+    for (const [persona, steps] of Object.entries(STEPS)) {
+      await go(page, base + ENTRY);
+      await follow(page, `[data-tour-start="${persona}"]`);
+      for (let i = 0; i < steps.length; i++) {
+        const label = at(`${persona}/${steps[i]}`);
+        assert.equal(new URL(page.url()).pathname, stepPath(persona, steps[i]));
+        await assertAtTop(page, label + ' via Next');
+        await checkAfterNavigation(page, i === 0, label);
+        await follow(page, AFTER('next'));
+      }
+      await endCardShown(page, false);
+      await follow(page, AFTER('back'));
+      await assertAtTop(page, at(`${persona} via Back`));
+      await follow(page, AFTER('switch'));
+      await assertAtTop(page, at(`Switch path from ${persona}`));
+    }
+    for (const step of MATRIX.tourSteps) {
+      await go(page, `${base}/platform/${step}`);
+      await assertAtTop(page, at(step) + ' by direct address');
+    }
+  }
+}
+
+async function homeCommentsButton(page, base) {
+  await page.setViewport({width: 390, height: 844});
+  await go(page, base + '/index.html');
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await page.waitForSelector('#cOpen', {visible: true});
+  const covered = await page.evaluate(() => {
+    const button = document.getElementById('cOpen').getBoundingClientRect();
+    const walker = document.createTreeWalker(document.getElementById('demo'), NodeFilter.SHOW_TEXT);
+    const hits = [];
+    for (let node; (node = walker.nextNode());) {
+      if (!node.data.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const box of range.getClientRects()) {
+        if (box.left < button.right && box.right > button.left && box.top < button.bottom && box.bottom > button.top) {
+          hits.push(node.data.trim());
+        }
+      }
+    }
+    return {scrollY: window.scrollY, hits};
+  });
+  assert.equal(covered.scrollY, 0);
+  assert.deepEqual(covered.hits, [], 'the Comments button covers demo card text');
 }
 
 async function checkScreenLayout(page) {
@@ -90,6 +254,7 @@ async function walk(page, base, viewport, mode) {
       });
       assert.match(position, new RegExp(`\\b${step} of ${count}\\b`, 'i'));
       await checkScreenLayout(page);
+      await assertAtTop(page, `${persona} step ${step} at ${viewport.name} in ${mode}`);
       if (step === count) assert.equal(await page.$eval('#tour-end', (card) => card.getClientRects().length), 0);
       await follow(page, NAV('next'));
     }
@@ -125,9 +290,12 @@ async function withoutScripts(page, base) {
   await go(page, base + ENTRY);
   await follow(page, '[data-tour-start="student"]');
   assert(await page.$eval('.demo-story .lede', (story) => story.innerText.length > 20));
+  await assertAtTop(page, 'first student step without JavaScript');
   await follow(page, NAV('next'));
+  await assertAtTop(page, 'second student step without JavaScript');
   await follow(page, NAV('back'));
   assert.match(page.url(), /\/student\/start-week\//);
+  await assertAtTop(page, 'first student step by Back without JavaScript');
   await go(page, base + FINAL);
   await follow(page, NAV('next'));
   assert(await page.$eval('#tour-end', (card) => card.getClientRects().length));
@@ -206,6 +374,11 @@ async function watchLogs(page, base) {
     assert.equal(await frame.$$eval('main :is(button, input, textarea):enabled',
       (controls) => controls.filter((control) => control.getClientRects().length).length), 0);
   }
+  const clipped = await hours.$$eval('#entries textarea', (areas) => {
+    if (!areas.some((area) => area.value.length > 40)) throw new Error('missing a sample narrative');
+    return areas.filter((area) => area.scrollHeight > area.clientHeight + 1).map((area) => area.value.slice(0, 40));
+  });
+  assert.deepEqual(clipped, [], 'a disabled narrative box hides part of its text');
   assert.doesNotMatch(await page.$eval('main', (main) => main.innerText), /try this step/i);
 }
 
@@ -499,6 +672,9 @@ async function run() {
         await check(`both paths at ${viewport.name} in ${mode}`, (page, base) => walk(page, base, viewport, mode));
       }
     }
+    await check('every arrival lands at the top and both navigations work at phone and desktop sizes', arrival);
+    await check('every arrival lands at the top and both navigations work without JavaScript', arrivalWithoutScripts);
+    await check('home Comments button clears the demo card text at 390 pixels', homeCommentsButton);
     await check('direct link, keyboard focus and path switch', keyboard);
     await check('plain links and end card without JavaScript', withoutScripts);
     await check('static Watch controls and recorded interview playback', watch);

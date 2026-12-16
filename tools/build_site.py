@@ -624,7 +624,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
 <link rel="stylesheet" href="{up}platform.css">
 <link rel="stylesheet" href="{up}demo/tour.css">
 </head>
-<body class="{bodyclass}"{watch_target}>
+<body class="{bodyclass}">{watch_target}
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="masthead">
   <div class="masthead__inner">
@@ -662,7 +662,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
         host_locked=host_locked,
         up=up, docket=esc(docket),
         bodyclass=esc(body_class), crumb=crumb_bar, body=body,
-        watch_target=' id="demo-watch"' if relpath in DEMO_SHELL_FRAMES else "",
+        watch_target='<span id="demo-watch" hidden></span>' if relpath in DEMO_SHELL_FRAMES else "",
         footer_key_line="" if body_class == "demo-tour" else " · no platform fees; bring your own key.",
         spine_build=esc(SPINE_BUILD_ID),
         root=up + "../",  # THIRD-PARTY.md lives at repo/site's parent; link is best-effort
@@ -2021,7 +2021,8 @@ DEMO_ASSESSMENT_PAGE = "chat/assessment.html"
 DEMO_SAMPLE_SCRIPT = "demo/sample-data.js"
 DEMO_SAMPLE_ASSIGNMENT = "window.SonstengDemoSample = "
 
-# A fragment on the body gives the shell CSS an embed signal even with scripts off.
+# A fragment gives the shell CSS an embed signal even with scripts off. Its target is a
+# hidden marker: a target with a box would scroll the tour page down to the frame.
 DEMO_SHELL_FRAMES = {
     "index.html", "matters/index.html", "matters/m05-dwi-meridian/index.html", "templates/index.html",
     *(f"faculty/{screen}/index.html" for screen in ("planner", "class-setup", "grading", "standing", "oral")),
@@ -2038,7 +2039,7 @@ DEMO_STEPS = {
         ("interview", (sample_href("index.html"),)),
         ("draft-memo", ("templates/index.html?watch=1",)),
         ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
-        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#rewrite",)),
+        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#demo-rewrite",)),
         ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
     ),
     "faculty": (
@@ -2069,9 +2070,17 @@ def build_demo(corpus, front):
         "rewrite_cap": assessment_rewrite_cap(instrument),
     }
 
-    def link(path, href, action):
-        return leaf("a", path, f' class="btn btn--ghost eb-candidate"'
-                    f' href="{esc(href)}" data-tour-link="{action}"')
+    def link(path, href, action, *, repeat_on=None):
+        attrs = f' href="{esc(href)}" data-tour-link="{action}"'
+        if repeat_on is None:
+            return leaf("a", path, ' class="btn btn--ghost eb-candidate"' + attrs)
+        attrs = ' class="btn btn--ghost"' + attrs
+        # A page may register a leaf once, so the repeated link renders it read-only.
+        text = copy
+        for name in path.split("."):
+            text = text[name]
+        render = _eb_render_attr(data_relpath(DATA, "copy", "demo.json") + "#" + path, repeat_on)
+        return f"<a{attrs}{render}>{esc(text)}</a>"
 
     def step_href(persona, step):
         return f"{persona}/{step}/index.html"
@@ -2112,13 +2121,16 @@ def build_demo(corpus, front):
             if persona == "student" and i < 3:
                 body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
             nav_label = esc(copy["controls"]["label"])
-            body += f'<nav class="demo-controls" aria-label="{nav_label}">'
-            if i:
-                body += link("controls.back", f"../{steps[i - 1][0]}/index.html", "back")
             next_href = "#tour-end" if final else f"../{steps[i + 1][0]}/index.html"
-            body += link("controls.next", next_href, "next")
-            body += link("controls.switch", switch, "switch")
-            body += link("controls.exit", home, "exit") + '</nav>'
+
+            def controls(repeat_on=None):
+                links = [("next", next_href), ("switch", switch), ("exit", home)]
+                if i:
+                    links.insert(0, ("back", f"../{steps[i - 1][0]}/index.html"))
+                return "".join(link("controls." + action, href, action, repeat_on=repeat_on)
+                               for action, href in links) + '</nav>'
+
+            body += f'<nav class="demo-controls" aria-label="{nav_label}">' + controls()
             if final:
                 end = persona + ".end"
                 body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
@@ -2138,6 +2150,11 @@ def build_demo(corpus, front):
                     fragment, anchor = "#", "demo-watch"
                 src = esc(up + screen + separator + "embed=1" + fragment + anchor)
                 body += f'<iframe class="demo-screen" title="{frame_title}" src="{src}"></iframe>'
+            # A tall screen leaves the first links far above, so the same links follow it.
+            body += ('<div class="demo-after">'
+                     + leaf("p", "controls.label_after", ' class="eyebrow" id="tour-after-label"')
+                     + '<nav class="demo-controls" aria-labelledby="tour-after-label">'
+                     + controls(rel) + '</div>')
             body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 

@@ -10,6 +10,10 @@
     (completion || heading).focus({preventScroll: true});
   }
 
+  // A script-moved focus draws a ring for everyone. Show it once a key says who needs it.
+  window.addEventListener('keydown', () => document.documentElement.classList.add('tour-keyboard'), true);
+  window.addEventListener('pointerdown', () => document.documentElement.classList.remove('tour-keyboard'), true);
+
   focusHeading();
   window.addEventListener('hashchange', focusHeading);
   window.addEventListener('pageshow', (event) => {

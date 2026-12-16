@@ -4,6 +4,7 @@
   },
   "controls": {
     "label": "Tour navigation",
+    "label_after": "Continue the tour",
     "back": "Back",
     "next": "Next",
     "switch": "Switch path",
