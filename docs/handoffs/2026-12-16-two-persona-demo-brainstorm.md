@@ -2,9 +2,10 @@
 
 ## State
 
-- **Done:** Requirements-only plan written and pushed: `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` on branch `docs/john-nov-suggestions-plan`. The branch was fast-forwarded to `main` first.
-- **Done:** Implementation planning and document review. The same file now holds 16 technical decisions, 13 units in three PR groups, the Verification Contract, and the Definition of Done.
-- **Not started:** All build work.
+- **Done:** Requirements, implementation plan, and document review: `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` (16 technical decisions, 13 units, three PR groups).
+- **In progress (2026-12-16):** PR1 build on branch `feat/2026-12-16-0735-feat-two-persona-demo-plan-pr1`, which sits on top of `docs/john-nov-suggestions-plan`. No PR is open yet.
+- **PR1 waves, serial, one Codex worker each in the same worktree:** (a) U1 + U6, dispatched; (b) U2; (c) U5 + U3; (d) U4. The orchestrating session reviews each diff, reruns the gates, and commits by path after each wave.
+- **Not started:** PR2 (U7–U9) and PR3 (U10–U12). Each PR releases through U13 before the next merges.
 - **Target date:** Monday, January 4, 2027. Damien put quality ahead of the date.
 
 ## What was decided
@@ -13,7 +14,7 @@ Damien reviewed John's and Abby's December correspondence and the Dec 9 call, th
 
 ## Next step
 
-Run `ce-work` on the plan file, starting with PR1 (U1–U6). Store no API key until U11's Worker is deployed and verified (KTD9).
+Run `ce-work` on the plan file. Read PR1's branch log and working tree to see which waves have landed, then continue with the next wave. After wave (d): full preflight with browser gates, code review, PR, merge through the daemon lane, DEV walkthrough, production release (U13). Store no API key until U11's Worker is deployed and verified (KTD9).
 
 ## Model for the build session
 
