@@ -4267,27 +4267,105 @@ INSTRUCTOR_SENTINEL = "INSTRUCTOR-ONLY"
 # emits is one of these; binary design assets under assets/ are skipped wholesale.
 _LEAK_SCAN_EXT = (".html", ".htm", ".json", ".csv", ".md", ".txt", ".js", ".css", ".svg")
 
+
+DEMO_SAMPLE_REL = "demo/halvard-sample.json"
+_DEMO_PRIVATE_WORDS = 8
+
+
+def _private_persona_facts(corpus):
+    for matter in corpus["matters"]:
+        for persona in matter["_personas"].values():
+            disclosure = persona.get("disclosure") or {}
+            for tier in ("rapport_gated", "concealed"):
+                for fact in disclosure.get(tier) or []:
+                    text = (fact.get("text") or "").strip()
+                    if text:
+                        yield matter, persona["id"], tier, text
+
+
+class _DemoPageText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def _demo_page_text(markup):
+    parser = _DemoPageText()
+    parser.feed(markup)
+    parser.close()
+    return " ".join(parser.parts)
+
+
+def _demo_text_values(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _demo_text_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _demo_text_values(child)
+
+
+def _demo_word_runs(text, width):
+    words = re.findall(r"\w+", text_norm.normalize(text).casefold())
+    return {tuple(words[start:start + width]) for start in range(len(words) - width + 1)}
+
+
+def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
+    """Check sample JSON and/or {output path: rendered HTML} before publishing.
+
+    Renderers that embed the sample outside demo/ can pass their HTML here.
+    Diagnostics identify the source and destination without quoting the match.
+    """
+    matter = next(m for m in corpus["matters"] if m["id"] == "m05")
+    protected = defaultdict(set)
+    for name in ("answer-key.md", "instructor-notes.md"):
+        source = os.path.join(matter["_dir"], "exercise", name)
+        try:
+            content = load_text(source)
+        except (OSError, UnicodeError):
+            return ["cannot read demo instructor source: " + name]
+        width = _DEMO_PRIVATE_WORDS
+        protected[name, width].update(_demo_word_runs(_demo_page_text(markdown(content)), width))
+    for owner, pid, tier, text in _private_persona_facts(corpus):
+        if owner is matter and tier == "concealed":
+            width = min(_DEMO_PRIVATE_WORDS, len(re.findall(r"\w+", text_norm.normalize(text))))
+            if width:
+                protected[f"{pid} [{tier}]", width].update(_demo_word_runs(text, width))
+
+    targets = {path: [_demo_page_text(markup)] for path, markup in (pages or {}).items()}
+    if sample is not None:
+        targets[DEMO_SAMPLE_REL] = list(_demo_text_values(sample))
+
+    leaks = []
+    for path, values in targets.items():
+        for source, width in protected:
+            if any(protected[source, width] & _demo_word_runs(value, width) for value in values):
+                leaks.append(f"{source} leaked into {path}")
+    return leaks
+
+
 def check_no_instructor_leaks(corpus):
     """Belt-and-braces sweep over EVERY generated output file (not just HTML):
     the data/ JSON copies, the firm CSVs, and index.json are all scanned too.
 
-    Three nets:
+    Four nets:
       1. No concealed/rapport-gated persona fact TEXT appears anywhere in output.
       2. No file carries the INSTRUCTOR-ONLY sentinel (catches any instructor-side
          markdown — e.g. a stray answer-key.md — copied whole, whatever its name).
       3. No known instructor filename (facts.md/instructor-notes.md/answer-key.md)
          lands in the output tree.
+      4. Sample tour pages are checked for normalized Halvard instructor text.
+         The same check guards the sample data before generation.
     """
     leaks = []
-    needles = []
-    for m in corpus["matters"]:
-        for p in m["_personas"].values():
-            disc = p.get("disclosure") or {}
-            for tier in ("rapport_gated", "concealed"):
-                for f in disc.get(tier) or []:
-                    t = (f.get("text") or "").strip()
-                    if len(t) > 40:
-                        needles.append((p["id"], tier, t[:60]))
+    needles = [(pid, tier, text[:60])
+               for _, pid, tier, text in _private_persona_facts(corpus) if len(text) > 40]
 
     # Gather every generated text file, skipping the input-only assets/ tree.
     hay = []
@@ -4337,6 +4415,10 @@ def check_no_instructor_leaks(corpus):
             if fn in INSTRUCTOR_FILENAMES:
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
+    demo_pages = {rel: content for rel, content in hay
+                  if rel.startswith("demo/") and rel.endswith((".html", ".htm"))}
+    if demo_pages:
+        leaks.extend(check_demo_sample_leaks(corpus, pages=demo_pages))
     return leaks
 
 # --------------------------------------------------------------------------- #
@@ -4368,6 +4450,15 @@ def main(argv):
     EDMAP.enabled = True                         # record editable blocks while rendering
 
     corpus = load_corpus()
+    sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
+    if strict or os.path.exists(sample_path):
+        sample = load_json(sample_path)
+        demo_leaks = check_demo_sample_leaks(corpus, sample=sample)
+        if demo_leaks:
+            print("== demo sample instructor-leak check ==")
+            for leak in demo_leaks:
+                print("  LEAK: " + leak)
+            return 1
     PRODUCT_IDENTITY = dict(corpus["copy"]["home"]["identity"])
     # Make the skills taxonomy addressable by id for every chip renderer.
     SKILLS_BY_ID.update({sk["id"]: sk for sk in corpus["skills"]["skills"]})
