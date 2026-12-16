@@ -5,6 +5,26 @@
     "about/content-license.html",
     "about/third-party.html",
     "adopt/index.html",
+    "demo/faculty/class-setup/index.html",
+    "demo/faculty/class-standing/index.html",
+    "demo/faculty/grade-submission/index.html",
+    "demo/faculty/oral-exercise/index.html",
+    "demo/faculty/plan-course/index.html",
+    "demo/faculty/rewrite-cycle/index.html",
+    "demo/index.html",
+    "demo/student/case-file/index.html",
+    "demo/student/draft-memo/index.html",
+    "demo/student/feedback/index.html",
+    "demo/student/hours-record/index.html",
+    "demo/student/interview/index.html",
+    "demo/student/pick-matter/index.html",
+    "demo/student/rewrite/index.html",
+    "demo/student/start-week/index.html",
+    "faculty/class-setup/index.html",
+    "faculty/grading/index.html",
+    "faculty/oral/index.html",
+    "faculty/planner/index.html",
+    "faculty/standing/index.html",
     "firm/index.html",
     "getting-started/index.html",
     "hours/index.html",
@@ -79,10 +99,10 @@
     "templates/index.html"
   ],
   "fields": {
-    "text": "7e38570b80efecfb83ddaf44b27b29d5115a43aaae3456bd4cc27c8ef9609ef4",
-    "headings": "ff4aaf38b08675dfedb5ef2bc35678b18cd5378849c79d724661fcdbe143d31b",
-    "links": "4f496f5d72bde821ffe1291fe07d92cfae7f9efecf2f9cf83a90a6fe69bad559",
-    "editor_blocks": "c7335206fe08d03e55696651ec551e9dcf278cfe859deaa7296970eebe41a5c2",
-    "reading_order": "1c4fade3984ff7efb674999e33dfeb05bcc1403c7efbaccee4b61e76ef6dc081"
+    "text": "82d09d026d10e86113ff95df738841173efa603004aeff275a859a291f08736c",
+    "headings": "3e7fd3c636b1ec672ed6cf6b76bac3b4223b183f63d762c7a22f5df3a427eccf",
+    "links": "618357cbb55ecdbeaa8bc532138396de5348699d0c7acc91cbe52bf87515aa94",
+    "editor_blocks": "b4c7add7b9a4861a0c0d529183ef98c7a520d366b71bee7900a06cd10d7c81a2",
+    "reading_order": "0f5e83523add87f6c726ae6d118c532d90be44dbac2c513fdf868707ab9436f0"
   }
 }

@@ -304,12 +304,8 @@ def _approved_materialization(repo: Path) -> tuple[list[dict], list[dict], int |
         if row.get("review_status") == "human_confirmed_convertible"
     }
     rows = []
-    declared_holdouts = []
     for row in proposal.get("proposals", []):
         disposition = row.get("proposed_disposition")
-        if disposition in {"declared_holdout", "declared_out_of_anchor_holdout"}:
-            declared_holdouts.append(row)
-            continue
         if disposition not in {"convertible", "convertible_after_durable_locator_added"}:
             continue
         identity = (row["source"], row["locator"], row["literal"])
@@ -317,7 +313,7 @@ def _approved_materialization(repo: Path) -> tuple[list[dict], list[dict], int |
         if not approved:
             raise RuntimeError(f"approved conversion lacks governed identity: {row['key']}")
         rows.append(dict(row, durable_locator=approved["locator"]))
-    return rows, declared_holdouts, audit["summary"]["converted_dates"]
+    return rows, holdouts["entries"], audit["summary"]["converted_dates"]
 
 
 def _materialize_approved_rows(repo, rows, sidecar_entries, sidecar_source,
@@ -545,12 +541,16 @@ def convert_corpus(repo: Path, write: bool = False) -> Result:
                     for row in declared_rows}
         remaining = []
         for item in result.unclassified:
-            row = declared.get((item["source"], item["locator"], item["literal"]))
+            locator = item["locator"]
+            # The census reports current line numbers. Approved raw holdouts
+            # identify the reviewed content even when earlier lines move.
+            if day_zero_locator.LINE_LOCATOR_RE.fullmatch(locator):
+                locator = day_zero_locator.durable_locator(
+                    repo, dict(item, key=f"{item['source']}|{locator}|{item['literal']}")
+                )
+            row = declared.get((item["source"], locator, item["literal"]))
             if row:
-                result.holdouts.append({
-                    "source": item["source"], "locator": item["locator"],
-                    "literal": item["literal"], "reason": row["reason_code"],
-                })
+                result.holdouts.append(dict(item, locator=locator, reason=row["reason"]))
             else:
                 remaining.append(item)
         result.unclassified = remaining
