@@ -1,16 +1,21 @@
 /* Tour layout and shared presentation for the screens inside its frames. */
-.demo-embed body,
-.demo-embed .home-cover {
+:root:is(.demo-embed, :has(> #demo-watch:target)) :is(body, .home-cover) {
   min-height: 0;
 }
 
-.demo-embed .masthead,
-.demo-embed .breadcrumb,
-.demo-embed .chat-topbar,
-.demo-embed body > footer,
-.demo-embed [data-demo-omit],
-.demo-embed .composer[hidden] {
+:root:is(.demo-embed, :has(> #demo-watch:target)) :is(
+  .masthead, .breadcrumb, .chat-topbar, body > footer,
+  .demo-app #disclosure, [data-demo-omit], .composer[hidden]
+) {
   display: none;
+}
+
+.demo-memo {
+  display: none;
+}
+
+:root:is(.demo-embed, :has(> #demo-watch:target)) .demo-memo {
+  display: block;
 }
 
 .demo-embed .sample-banner {

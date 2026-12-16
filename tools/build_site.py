@@ -12,7 +12,8 @@ Python 3, standard library only. Idempotent. One command:
     python3 tools/build_site.py            # build everything + run link check
     python3 tools/build_site.py --check    # build + assert every internal href resolves
 
-Owns:  tools/build_site.py + everything under site/platform/ EXCEPT site/platform/assets/
+Owns:  tools/build_site.py, app/demo/sample-data.js, and everything under
+       site/platform/ EXCEPT site/platform/assets/
 Reads (never writes): data/, app/chat/, docs/, site/platform/assets/
 
 INSTRUCTOR-SIDE, NEVER RENDERED into any student-facing page:
@@ -623,7 +624,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
 <link rel="stylesheet" href="{up}platform.css">
 <link rel="stylesheet" href="{up}demo/tour.css">
 </head>
-<body class="{bodyclass}">
+<body class="{bodyclass}"{watch_target}>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="masthead">
   <div class="masthead__inner">
@@ -641,7 +642,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
     <div>
       <strong{title_locked}>{site}</strong> — a living casebook.<br>
       <span{byline_locked}>{byline}</span> · <span{host_locked}>{host}</span>.<br>
-      <span class="mono">CONTENT: CC BY 4.0 · CODE: MIT</span> · no platform fees; bring your own key.
+      <span class="mono">CONTENT: CC BY 4.0 · CODE: MIT</span>{footer_key_line}
     </div>
     <div class="site-footer__links mono">
       <a href="{up}data/index.json">DATA CATALOG</a>
@@ -661,6 +662,8 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
         host_locked=host_locked,
         up=up, docket=esc(docket),
         bodyclass=esc(body_class), crumb=crumb_bar, body=body,
+        watch_target=' id="demo-watch"' if relpath in DEMO_SHELL_FRAMES else "",
+        footer_key_line="" if body_class == "demo-tour" else " · no platform fees; bring your own key.",
         spine_build=esc(SPINE_BUILD_ID),
         root=up + "../",  # THIRD-PARTY.md lives at repo/site's parent; link is best-effort
     )
@@ -970,7 +973,8 @@ def copy_hours_app():
 
 def copy_demo_app():
     """Ship the tour's static assets alongside the generated pages."""
-    return copy_static_app(APP_DEMO, "demo", lambda name: name.startswith("verify-"))
+    return copy_static_app(APP_DEMO, "demo",
+                           lambda name: name.startswith("verify-") or name == "sample-data.js")
 
 # --------------------------------------------------------------------------- #
 # Shared owned assets: platform.css + platform.js
@@ -2014,6 +2018,16 @@ def build_adopt(corpus):
 # Pages — student and faculty tour
 # --------------------------------------------------------------------------- #
 DEMO_ASSESSMENT_PAGE = "chat/assessment.html"
+DEMO_SAMPLE_SCRIPT = "demo/sample-data.js"
+DEMO_SAMPLE_ASSIGNMENT = "window.SonstengDemoSample = "
+
+# A fragment on the body gives the shell CSS an embed signal even with scripts off.
+DEMO_SHELL_FRAMES = {
+    "index.html", "matters/index.html", "matters/m05-dwi-meridian/index.html", "templates/index.html",
+    *(f"faculty/{screen}/index.html" for screen in ("planner", "class-setup", "grading", "standing", "oral")),
+}
+DEMO_LOG_FRAMES = ("hours/index.html", "record/index.html")
+DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html"}
 
 
 DEMO_STEPS = {
@@ -2025,7 +2039,7 @@ DEMO_STEPS = {
         ("draft-memo", ("templates/index.html?watch=1",)),
         ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
         ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#rewrite",)),
-        ("hours-record", ("hours/index.html", "record/index.html")),
+        ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
     ),
     "faculty": (
         ("plan-course", ("faculty/planner/index.html?sample=1",)),
@@ -2109,6 +2123,8 @@ def build_demo(corpus, front):
                 separator = "&" if "?" in screen else "?"
                 frame_title = (esc(copy["screens"][screen.split("/")[0]])
                                if len(screens) > 1 else esc(title))
+                if not fragment and screen.split("?", 1)[0] in DEMO_FRAGMENT_FRAMES:
+                    fragment, anchor = "#", "demo-watch"
                 src = esc(up + screen + separator + "embed=1" + fragment + anchor)
                 body += f'<iframe class="demo-screen" title="{frame_title}" src="{src}"></iframe>'
             body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
@@ -2149,17 +2165,17 @@ def render_assessment_cards(result, view, labels, copy, competence, redo_below, 
     return "\n".join(cards)
 
 
-def render_memo_excerpt(memo, other, labels, mark):
+def render_memo_excerpt(memo, labels, *, other=None, mark=None, heading_tag="h4"):
     sections = []
     for heading, value in memo.items():
-        other_paragraphs = other.get(heading, "").split("\n\n")
+        other_paragraphs = other.get(heading, "").split("\n\n") if other is not None else ()
         paragraphs = []
         for paragraph in value.split("\n\n"):
             text = esc(paragraph)
-            if paragraph not in other_paragraphs:
+            if mark and paragraph not in other_paragraphs:
                 text = f"<{mark}>{text}</{mark}>"
             paragraphs.append(f"<p>{text}</p>")
-        sections.append(f"<h4>{esc(labels[heading])}</h4>" + "".join(paragraphs))
+        sections.append(f"<{heading_tag}>{esc(labels[heading])}</{heading_tag}>" + "".join(paragraphs))
     return "\n".join(sections)
 
 
@@ -2184,8 +2200,8 @@ def render_demo_assessment(sample, demo_copy):
         heading=esc(demo_copy["screens"]["assessment"]),
         sample_notice=esc(sample["sample_notice"]),
         thresholds=f'data-competence-score="{competence}" data-redo-eligible-below="{redo_below}"',
-        original_memo=render_memo_excerpt(first["memo"], rewrite["memo"], labels, "del"),
-        rewritten_memo=render_memo_excerpt(rewrite["memo"], first["memo"], labels, "ins"),
+        original_memo=render_memo_excerpt(first["memo"], labels, other=rewrite["memo"], mark="del"),
+        rewritten_memo=render_memo_excerpt(rewrite["memo"], labels, other=first["memo"], mark="ins"),
         first_pass_cards=render_assessment_cards(first["result"], "first", labels, copy,
                                                 competence, redo_below, maximum),
         rewrite_cards=render_assessment_cards(rewrite["result"], "revised", labels, copy,
@@ -2198,7 +2214,7 @@ def render_demo_assessment(sample, demo_copy):
 # --------------------------------------------------------------------------- #
 # Page — course deliverable templates (single print-friendly handout page)
 # --------------------------------------------------------------------------- #
-def build_templates(corpus):
+def build_templates(corpus, sample=None):
     rel = "templates/index.html"
     title_ref = "data/copy/home.json#explore.cards.templates.title"
     templates = ((corpus.get("curriculum") or {}).get("templates") or [])
@@ -2240,8 +2256,18 @@ def build_templates(corpus):
   </div>
 </header>""".format(title_render=_eb_render_attr(title_ref, rel))
 
+    memo = ""
+    if sample is not None:
+        instrument = load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+        labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
+        excerpt = render_memo_excerpt(sample["first_pass"]["memo"], labels, heading_tag="h3")
+        memo = ('<section class="card prose demo-memo" aria-labelledby="demo-memo-heading">'
+                '<h2 id="demo-memo-heading">Sample memo excerpt</h2>'
+                '<p>Invented student work.</p>' + excerpt + '</section>')
+
     body = """
 {header}
+{memo}
 <div class="brass-rule" role="presentation"></div>
 <div class="packet-layout">
   <nav class="toc-rail" aria-label="Templates">
@@ -2250,7 +2276,7 @@ def build_templates(corpus):
   <div class="packet-body">
     {parts}
   </div>
-</div>""".format(header=header, toc="\n    ".join(toc_items), parts="".join(parts))
+</div>""".format(header=header, memo=memo, toc="\n    ".join(toc_items), parts="".join(parts))
 
     write_file(rel, page_shell(
         rel, "Deliverable templates", "TEMPLATES · COURSE DELIVERABLES",
@@ -4529,8 +4555,14 @@ def _demo_word_runs(text, width):
     return {tuple(words[start:start + width]) for start in range(len(words) - width + 1)}
 
 
+def render_demo_sample_script(sample):
+    payload = {name: sample[name] for name in ("hours_log", "practice_record")}
+    return ("/* Generated from data/demo/halvard-sample.json by tools/build_site.py. */\n"
+            + DEMO_SAMPLE_ASSIGNMENT + json.dumps(payload, indent=2) + ";\n")
+
+
 def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
-    """Check sample JSON and/or {output path: rendered HTML} before publishing.
+    """Check sample JSON and/or rendered sample surfaces before publishing.
 
     Renderers that embed the sample outside demo/ can pass their HTML here.
     Diagnostics identify the source and destination without quoting the match.
@@ -4551,11 +4583,22 @@ def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
             if width:
                 protected[f"{pid} [{tier}]", width].update(_demo_word_runs(text, width))
 
-    targets = {path: [_demo_page_text(markup)] for path, markup in (pages or {}).items()}
+    targets = {}
+    leaks = []
+    for path, markup in (pages or {}).items():
+        if path == DEMO_SAMPLE_SCRIPT:
+            _, assignment, payload = markup.partition(DEMO_SAMPLE_ASSIGNMENT)
+            try:
+                if not assignment or not payload.rstrip().endswith(";"):
+                    raise ValueError("missing sample assignment")
+                targets[path] = list(_demo_text_values(json.loads(payload.rstrip()[:-1])))
+            except ValueError:
+                leaks.append(f"cannot read generated sample data in {path}")
+        else:
+            targets[path] = [_demo_page_text(markup)]
     if sample is not None:
         targets[DEMO_SAMPLE_REL] = list(_demo_text_values(sample))
 
-    leaks = []
     for path, values in targets.items():
         for source, width in protected:
             if any(protected[source, width] & _demo_word_runs(value, width) for value in values):
@@ -4628,8 +4671,9 @@ def check_no_instructor_leaks(corpus):
             if fn in INSTRUCTOR_FILENAMES:
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
+    sample_surfaces = {DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES}
     demo_pages = {rel: content for rel, content in hay
-                  if rel == DEMO_ASSESSMENT_PAGE or
+                  if rel in sample_surfaces or
                   (rel.startswith("demo/") and rel.endswith((".html", ".htm")))}
     if demo_pages:
         leaks.extend(check_demo_sample_leaks(corpus, pages=demo_pages))
@@ -4666,7 +4710,7 @@ def main(argv):
     corpus = load_corpus()
     front = load_json(os.path.join(DATA, "copy", "front.json"))
     sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
-    assessment = None
+    sample = assessment = sample_script = None
     if strict or os.path.exists(sample_path):
         sample = load_json(sample_path)
         demo_leaks = check_demo_sample_leaks(corpus, sample=sample)
@@ -4677,6 +4721,7 @@ def main(argv):
             return 1
         try:
             assessment = render_demo_assessment(sample, corpus["copy"]["demo"])
+            sample_script = render_demo_sample_script(sample)
         except ValueError as exc:
             print(f"Invalid demo assessment: {exc}")
             return 1
@@ -4691,6 +4736,8 @@ def main(argv):
         write_file(DEMO_ASSESSMENT_PAGE, assessment)
     copy_hours_app()
     copy_demo_app()
+    if sample_script is not None:
+        write_file(DEMO_SAMPLE_SCRIPT, sample_script)
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
     build_front_page(front)
@@ -4698,7 +4745,7 @@ def main(argv):
     build_getting_started(corpus)
     build_adopt(corpus)
     build_modules(corpus)
-    build_templates(corpus)
+    build_templates(corpus, sample)
     build_skills(corpus)
     build_matter_library(corpus)
     packet_sizes = build_packet_pages(corpus)
@@ -4830,6 +4877,13 @@ def main(argv):
             return 1
         if over_ceiling:
             return 1
+    if sample_script is not None and OUT == os.path.join(SITE, "platform") and not leaks:
+        # Keep the source-side copy available to app previews. Redirected test
+        # builds own only their temporary output.
+        path = os.path.join(APP_DEMO, "sample-data.js")
+        if load_text(path) != sample_script:
+            with open(path, "w", encoding="utf-8") as output:
+                output.write(sample_script)
     return 0
 
 if __name__ == "__main__":

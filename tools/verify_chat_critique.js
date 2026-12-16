@@ -258,7 +258,34 @@ async function exerciseRegressions(browser) {
       assert(await page.$('#cf-turnstile') === null, 'F8 carve-out has no widget');
       assert(await page.evaluate(() => window.__MINT_COUNT__()) === (carveout.startsWith('sample') ? 0 : 1), 'F8 carve-out mint contract');
     }
-    console.log('PASS W2 regressions F6 F7 F8 F9 F14');
+    const recording = JSON.parse(fs.readFileSync(path.join(REPO, 'app/chat/sample-m05.json'), 'utf8'));
+    await page.evaluateOnNewDocument((recording) => {
+      const fetchOriginal = window.fetch;
+      window.fetch = (url, ...args) => url === 'sample-m05.json'
+        ? Promise.resolve(new Response(JSON.stringify(recording)))
+        : fetchOriginal(url, ...args);
+    }, recording);
+    await open('?view=chat&matter=m05&sample=1');
+    const banner = '.sample-banner__tag';
+    assert(await page.$eval(banner, (node) => /scripted sample/i.test(node.innerText)),
+      'standalone replay keeps its banner');
+    assert(await page.$eval('.sample-banner__note', (node) => /add your own API key/i.test(node.innerText)),
+      'standalone replay keeps its live invitation');
+    await open('?view=chat&matter=m05&sample=1&embed=1');
+    const play = '.sample-banner__controls button:first-child:not(:disabled)';
+    await page.waitForSelector(play, {visible: true});
+    assert(await page.$eval(banner, (node) => /^sample · recorded$/i.test(node.innerText)),
+      'embedded replay uses the tour banner');
+    assert(await page.$eval('.export.card', (node) => !node.getClientRects().length),
+      'embedded replay hides export until playback completes');
+    assert(await page.evaluate(() => window.__MINT_COUNT__()) === 0, 'pre-play tour does not mint a session');
+    await page.click(play);
+    const skip = '.sample-banner__controls button:nth-child(2):not(:disabled)';
+    await page.waitForSelector(skip, {visible: true});
+    await page.click(skip);
+    await page.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
+    assert(await page.evaluate(() => window.__MINT_COUNT__()) === 0, 'tour playback does not mint a session');
+    console.log('PASS interview, critique, and replay regressions');
     return true;
   } catch (error) {
     console.error('FAIL W2 regressions — ' + error.message);

@@ -18,6 +18,7 @@ const server = http.createServer((req, res) => {
   });
 });
 let browser;
+let userDataDir;
 const results = [];
 function check(name, value) {
   results.push(!!value);
@@ -28,10 +29,12 @@ function check(name, value) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const origin = 'http://127.0.0.1:' + server.address().port;
   const PAGE = origin + '/platform/hours/';
+  userDataDir = fs.mkdtempSync(path.join('/tmp', `sonsteng-hours-${process.pid}-`));
   browser = await puppeteer.launch({
     executablePath: process.env.CHROME_BIN || '/snap/bin/chromium',
     headless: process.env.EDITOR_HEADLESS !== '0',
-    args: ['--no-sandbox', '--disable-dev-shm-usage']
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    userDataDir
   });
   const external = [];
   const failed = [];
@@ -124,6 +127,44 @@ function check(name, value) {
     await weeks.evaluate(() => localStorage.getItem('sonsteng.weekly-hours.v1')) === null);
   await weeks.close();
 
+  const demo = await newPage();
+  const storageName = 'sonsteng.weekly-hours.v1';
+  const realBytes = '{"storage_version":99,"opaque":"outside the demo"}';
+  const sample = require('../../data/demo/halvard-sample.json').hours_log;
+  await demo.goto(PAGE, {waitUntil: 'load'});
+  await demo.evaluate((name, bytes) => localStorage.setItem(name, bytes), storageName, realBytes);
+  await demo.evaluateOnNewDocument((key) => {
+    for (const method of ['getItem', 'setItem', 'removeItem']) {
+      const original = Storage.prototype[method];
+      Storage.prototype[method] = function (name, ...args) {
+        if (String(name).startsWith(key)) window.realHoursAccessed = true;
+        return original.call(this, name, ...args);
+      };
+    }
+  }, storageName);
+  await demo.goto(PAGE + '?embed=1&sample=1&watch=1#demo-watch', {waitUntil: 'load'});
+  await demo.waitForSelector('#entries article', {visible: true});
+  check('Watch shows the sample week with no storage chooser',
+    await demo.$eval('#disclosure', node => node.getClientRects().length === 0) &&
+    await demo.$eval('#week-heading', (node, start) => node.innerText.includes(start), sample.week.start) &&
+    await demo.$eval('.demo-sample', node => /^sample · invented entries$/i.test(node.innerText)));
+  check('Watch loads entries and contributions with their controls disabled', await demo.evaluate((sample) =>
+    document.querySelectorAll('#entries article').length === sample.entries.length &&
+    document.querySelectorAll('#contributions article').length === sample.contribution_log.length &&
+    [...document.querySelectorAll('#editor :is(input, textarea, button)')].every(node => node.disabled), sample));
+  await demo.goto(PAGE + '?embed=1&sample=1', {waitUntil: 'load'});
+  await demo.waitForSelector('#add-entry:not(:disabled)', {visible: true});
+  await demo.click('#add-entry');
+  check('sample edit adds a temporary hours entry', await demo.$$eval('#entries article',
+    (entries, count) => entries.length === count + 1, sample.entries.length));
+  check('sample edit never touches the real hours key', await demo.evaluate(() => !window.realHoursAccessed));
+  await demo.reload({waitUntil: 'load'});
+  check('reload restores the sample hours entries', await demo.$$eval('#entries article',
+    (entries, count) => entries.length === count, sample.entries.length));
+  check('sample reload preserves stored bytes', await demo.evaluate((key, bytes) =>
+    !window.realHoursAccessed && localStorage.getItem(key) === bytes, storageName, realBytes));
+  await demo.close();
+
   const unavailable = await newPage();
   await unavailable.evaluateOnNewDocument(() => {
     Storage.prototype.setItem = function () { throw new Error('synthetic storage failure'); };
@@ -139,6 +180,10 @@ function check(name, value) {
   if (external.length) console.error(external.map(url => url.slice(0, 160)));
   if (results.some(x => !x)) process.exitCode = 1;
 }()).catch(err => { console.error(err); process.exitCode = 1; }).finally(async () => {
-  if (browser) await browser.close();
-  if (server.listening) await new Promise(resolve => server.close(resolve));
+  try {
+    if (browser) await browser.close();
+  } finally {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    if (userDataDir) fs.rmSync(userDataDir, {recursive: true, force: true});
+  }
 });

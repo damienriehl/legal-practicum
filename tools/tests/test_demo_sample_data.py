@@ -172,12 +172,20 @@ def test_memo_feedback_quotes_its_own_version():
     assert scores == [[3, 6], [6, 6]]
 
 
-def test_output_sweep_checks_feedback_page_for_private_canary(corpus, monkeypatch, tmp_path):
+@pytest.mark.parametrize("page", [
+    "chat/assessment.html", "hours/index.html", "record/index.html",
+    "templates/index.html", "demo/sample-data.js",
+])
+def test_output_sweep_checks_sample_surfaces_for_private_canary(corpus, monkeypatch, tmp_path, page):
     monkeypatch.setattr(build_site, "OUT", str(tmp_path / "platform"))
     canary = private_canary(corpus, "answer-key.md")
-    page = "chat/assessment.html"
-    markup = "<p>" + " ".join(f"<em>{html.escape(word)}</em>" for word in canary.swapcase().split()) + "</p>"
+    words = canary.swapcase().split()
+    if page.endswith(".js"):
+        payload = {"practice_record": {"entries": [{"matter_title": "\n".join(words)}]}}
+        markup = "window.SonstengDemoSample = " + json.dumps(payload) + ";\n"
+    else:
+        markup = "<p>" + " ".join(f"<em>{html.escape(word)}</em>" for word in words) + "</p>"
     build_site.write_file(page, markup)
     leaks = build_site.check_no_instructor_leaks(corpus)
     if not any(page in leak and "answer-key.md" in leak for leak in leaks):
-        pytest.fail("The output sweep missed the feedback page's private canary")
+        pytest.fail(f"The output sweep missed the private canary in {page}")

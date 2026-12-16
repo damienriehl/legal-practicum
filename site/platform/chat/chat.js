@@ -425,9 +425,12 @@
 
     /* export card */
     var exp = el('div', 'export card');
+    exp.hidden = embed && cfg.sample;
     exp.appendChild(el('div', 'export__meta', 'TRANSCRIPT · BROWSER-ONLY'));
     exp.appendChild(el('h2', null, 'Take your transcript with you'));
-    exp.appendChild(el('p', null, 'Your conversation lives only in this browser tab. Copy or download it before you close the window.'));
+    exp.appendChild(el('p', null, embed && cfg.sample
+      ? 'Copy or download this sample transcript before you leave.'
+      : 'Your conversation lives only in this browser tab. Copy or download it before you close the window.'));
     var erow = el('div', 'tools__row');
     var copyBtn = el('button', 'btn btn--ghost', 'Copy transcript'); copyBtn.type = 'button';
     var dlBtn = el('button', 'btn btn--ghost', 'Download .md'); dlBtn.type = 'button';
@@ -436,7 +439,7 @@
     var copyStatus = el('p', 'export__meta'); copyStatus.setAttribute('aria-live', 'polite'); copyStatus.style.marginTop = 'var(--sp-3)';
     exp.appendChild(copyStatus);
     tools.appendChild(exp);
-    refs.copyBtn = copyBtn; refs.dlBtn = dlBtn; refs.copyStatus = copyStatus;
+    refs.exportCard = exp; refs.copyBtn = copyBtn; refs.dlBtn = dlBtn; refs.copyStatus = copyStatus;
 
     /* mount point for debrief view */
     var debriefMount = el('div'); debriefMount.id = 'debrief-mount';
@@ -1265,11 +1268,12 @@
     b.setAttribute('aria-label', 'Scripted sample controls');
 
     var label = el('div', 'sample-banner__label');
-    label.appendChild(el('span', 'sample-banner__tag', 'SCRIPTED SAMPLE'));
-    label.appendChild(el('span', null, 'a recorded consultation, not a live AI client'));
+    label.appendChild(el('span', 'sample-banner__tag', embed ? 'Sample · recorded' : 'SCRIPTED SAMPLE'));
+    if (!embed) label.appendChild(el('span', null, 'a recorded consultation, not a live AI client'));
     b.appendChild(label);
-    var note = 'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live.';
-    if (!embed) note += ' To interview the client yourself, add your own API key.';
+    var note = embed
+      ? 'This recorded interview shows a fictional consultation with ' + cfg.client + '.'
+      : 'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live. To interview the client yourself, add your own API key.';
     b.appendChild(el('p', 'sample-banner__note', note));
 
     var ctr = el('div', 'sample-banner__controls');
@@ -1278,6 +1282,12 @@
     var status = el('span', 'sample-banner__status'); status.setAttribute('aria-live', 'polite'); status.textContent = 'LOADING…';
     ctr.appendChild(playBtn); ctr.appendChild(skipBtn); ctr.appendChild(status);
     b.appendChild(ctr);
+    if (embed) {
+      var back = el('a', 'link', 'Back to the tour');
+      back.href = '../demo/student/interview/index.html';
+      back.target = '_top';
+      b.appendChild(back);
+    }
 
     // Put the controls before the transcript when the frame grows with playback.
     var before = embed ? refs.stream : refs.form;
@@ -1369,6 +1379,7 @@
     sampleRefs.status.textContent = 'COMPLETE · ' + pad2(sample.turns.length) + ' / ' + pad2(sample.turns.length);
     var end = '[End of the scripted sample. Below is the debrief this interview would earn';
     stageDirection(end + (embed ? '.]' : ' — add your own key to conduct one yourself.]'));
+    refs.exportCard.hidden = false;
     if (sample.scorecard) renderDebrief(sample.scorecard);
   }
 

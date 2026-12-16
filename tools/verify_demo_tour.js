@@ -93,10 +93,7 @@ async function checkScreenLayout(page) {
         .some((el) => el.getClientRects().length),
     }));
     assert(state.embed && !state.chrome, `visible chrome in ${frame.url()}`);
-    const keyPrompt = new URL(frame.url()).pathname.endsWith('/chat/index.html')
-      ? /\b(?:api|model|house) keys?\b|\b(?:bring|add) your own\b/i
-      : /\bkeys?\b/i;
-    assert(!keyPrompt.test(state.text) && !/\bsign[ -]in\b|recording could not be loaded/i.test(state.text),
+    assert(!/\bkeys?\b/i.test(state.text) && !/\bsign[ -]in\b|recording could not be loaded/i.test(state.text),
       `key wording, sign-in, or unavailable sample in ${frame.url()}`);
     assert(state.contentWidth <= state.width + 1, `horizontal overflow in ${frame.url()}`);
     assert.equal(state.large, await page.evaluate(() => document.documentElement.classList.contains('type-lg')));
@@ -120,6 +117,7 @@ async function walk(page, base, viewport, mode) {
     assert.equal(await page.$(NAV('back')), null);
     for (let step = 1; step <= count; step++) {
       assert.match(page.url(), new RegExp(`/demo/${persona}/`));
+      await page.waitForFunction(() => document.activeElement?.id === 'tour-heading');
       const position = await page.$eval('#tour-heading', (heading) => {
         return document.activeElement === heading
           && document.getElementById(heading.getAttribute('aria-describedby')).innerText;
@@ -141,8 +139,10 @@ async function walk(page, base, viewport, mode) {
 async function keyboard(page, base) {
   await go(page, base + DIRECT);
   assert.match(await page.$eval('#tour-heading', (heading) => heading.innerText), /set up the class/i);
+  await page.waitForFunction(() => document.activeElement?.id === 'tour-heading');
   for (const action of ['back', 'next', 'switch', 'exit']) {
     await page.keyboard.press('Tab');
+    await page.waitForFunction((selector) => document.activeElement?.matches(selector), {}, NAV(action));
     assert(await page.$eval(NAV(action), (link) => {
       const style = getComputedStyle(link);
       return document.activeElement === link && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
@@ -167,23 +167,130 @@ async function withoutScripts(page, base) {
   assert(await page.$eval('#tour-end', (card) => card.getClientRects().length));
   await follow(page, NAV('continue'));
   assert.match(page.url(), /\/faculty\/plan-course\//);
+  for (const step of ['start-week', 'pick-matter', 'case-file', 'interview', 'draft-memo', 'hours-record']) {
+    await go(page, base + `/platform/demo/student/${step}/index.html`);
+    for (const frame of page.mainFrame().childFrames()) {
+      assert(await frame.evaluate(() => ![...document.querySelectorAll(
+        '.masthead, .breadcrumb, #disclosure, body > footer'
+      )].some((element) => element.getClientRects().length)), `visible chrome in ${frame.url()}`);
+      if (step === 'draft-memo') {
+        assert.match(await frame.$eval('.demo-memo', (memo) => memo.innerText), /invented student work/i);
+      }
+    }
+    assert.match(await page.$eval('.site-footer', (footer) => footer.innerText), /content: cc by/i);
+    assert.doesNotMatch(await page.$eval('.site-footer', (footer) => footer.innerText), /bring your own key/i);
+    assert.equal(await page.$$eval('footer [data-eb-locked]', (values) =>
+      values.filter((value) => value.getClientRects().length > 0).length), 3);
+  }
+  await go(page, base + '/platform/templates/index.html');
+  assert.equal(await page.$eval('.demo-memo', (memo) => memo.getClientRects().length), 0);
+  assert(await page.$eval('.masthead', (header) => header.getClientRects().length));
 }
 
 async function watch(page, base) {
   await go(page, base + '/platform/demo/student/pick-matter/index.html');
-  assert.equal(await page.$eval('.demo-sample', (label) => label.textContent), 'Sample');
+  assert.match(await page.$eval('.demo-sample', (label) => label.innerText), /^sample$/i);
   const catalog = page.frames()[1];
   assert(await catalog.$eval('#catalog-search', (input) => input.disabled));
   assert(await catalog.$eval('[data-catalog-form] button', (button) => button.disabled));
+  await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'no-preference'}]);
   await go(page, base + '/platform/demo/student/interview/index.html');
   const interview = page.frames()[1];
-  await interview.waitForSelector('.sample-banner__controls button:not(:disabled)');
+  assert.match(await page.$eval('.demo-story .lede', (story) => story.innerText), /press play sample/i);
+  await interview.waitForSelector('.sample-banner__controls button:not(:disabled)', {visible: true});
+  assert.match(await interview.$eval('.sample-banner__tag', (label) => label.innerText), /^sample · recorded$/i);
+  assert.match(await interview.$eval('.sample-banner__note', (note) => note.innerText), /recorded interview/i);
+  assert.equal(await interview.$eval('#stream', (stream) => stream.textContent), '');
+  assert.doesNotMatch(await interview.$eval('body', (body) => body.innerText),
+    /key|take your transcript with you|prepare debrief/i);
   await interview.click('.sample-banner__controls button');
   const skip = '.sample-banner__controls button:nth-child(2)';
   await interview.waitForSelector(skip + ':not(:disabled)');
   await interview.click(skip);
   await interview.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
   await checkScreenLayout(page);
+  assert.doesNotMatch(await interview.$eval('body', (body) => body.innerText), /key/i);
+  const returnLink = await interview.$eval('.sample-banner a', (link) => ({url: link.href, target: link.target}));
+  assert.deepEqual(returnLink, {url: page.url(), target: '_top'});
+  await follow(page, NAV('next'));
+  const memo = page.frames()[1];
+  assert.match(await memo.$eval('.demo-memo', (section) => section.innerText), /invented student work/i);
+  assert.doesNotMatch(await page.$eval('main', (main) => main.innerText), /try this step/i);
+}
+
+async function watchLogs(page, base) {
+  const sample = require('../data/demo/halvard-sample.json');
+  await go(page, base + FINAL);
+  const [hours, record] = page.mainFrame().childFrames();
+  await hours.waitForSelector('#entries article', {visible: true});
+  await record.waitForSelector('#entries article', {visible: true});
+  assert.equal(await hours.$$eval('#entries article', (entries) => entries.length), sample.hours_log.entries.length);
+  assert.equal(await record.$$eval('#entries article', (entries) => entries.length), sample.practice_record.entries.length);
+  for (const frame of [hours, record]) {
+    assert.match(await frame.$eval('.demo-sample', (label) => label.innerText), /^sample · invented entries$/i);
+    assert.equal(await frame.$eval('#disclosure', (chooser) => chooser.getClientRects().length), 0);
+    assert.equal(await frame.$$eval('main :is(button, input, textarea):enabled',
+      (controls) => controls.filter((control) => control.getClientRects().length).length), 0);
+  }
+  assert.doesNotMatch(await page.$eval('main', (main) => main.innerText), /try this step/i);
+}
+
+async function missingSample(page, base) {
+  await go(page, base + FINAL);
+  for (const frame of page.mainFrame().childFrames()) {
+    await frame.waitForSelector('#sample-unavailable', {visible: true});
+    assert.match(await frame.$eval('#sample-unavailable', (status) => status.innerText),
+      /^sample entries are unavailable\.$/i);
+    assert.equal(await frame.$eval('#disclosure', (chooser) => chooser.getClientRects().length), 0);
+  }
+  await follow(page, NAV('next'));
+  await page.waitForFunction(() => document.activeElement?.id === 'tour-end-heading');
+  await follow(page, NAV('continue'));
+}
+
+async function sampleRecordIsolated(page, base) {
+  const storageName = 'sonsteng.practice-record.v1';
+  const sample = require('../data/demo/halvard-sample.json').practice_record;
+  const entry = {date: '2026-10-05', matter_id: 'm01', matter_title: 'Synthetic real record',
+    activity: 'interview', scores: [{area: 'rapport_opening', earned: 7, possible: 10}]};
+  const raw = JSON.stringify({schema_version: 1, entries: [entry]}, null, 2) + '\n';
+  await go(page, base + ENTRY);
+  await page.evaluate((key, bytes) => localStorage.setItem(key, bytes), storageName, raw);
+  const visit = await page.browserContext().newPage();
+  try {
+    await visit.evaluateOnNewDocument((key) => {
+      for (const method of ['getItem', 'setItem', 'removeItem']) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (name, ...args) {
+          if (String(name).startsWith(key)) window.realRecordAccessed = true;
+          return original.call(this, name, ...args);
+        };
+      }
+    }, storageName);
+    // Exercise the same sample app with its input controls enabled, outside Watch.
+    await go(visit, base + '/platform/record/index.html?sample=1&embed=1');
+    await visit.waitForSelector('#entries article', {visible: true});
+    await visit.click('#record details summary');
+    await visit.$eval('#import-file', (input, doc) => {
+      const files = new DataTransfer();
+      files.items.add(new File([JSON.stringify(doc)], 'augmented-record.json'));
+      input.files = files.files;
+    }, {...sample, entries: [...sample.entries, {...entry, matter_title: 'Temporary practice entry'}]});
+    await visit.click('#preview-import');
+    await visit.waitForSelector('#apply-import', {visible: true});
+    await visit.click('#apply-import');
+    await visit.waitForFunction(() => document.querySelector('#entries').innerText.includes('Temporary practice entry'));
+    assert.equal(await visit.evaluate(() => !!window.realRecordAccessed), false);
+  } finally {
+    await visit.close();
+  }
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageName), raw);
+  await go(page, base + FINAL);
+  const record = page.mainFrame().childFrames()[1];
+  await record.waitForSelector('#entries article', {visible: true});
+  assert.equal(await record.$$eval('#entries article', (entries) => entries.length), sample.entries.length);
+  assert.doesNotMatch(await record.$eval('#entries', (entries) => entries.innerText),
+    /temporary practice entry|synthetic real record/i);
 }
 
 async function memory(page, base) {
@@ -317,7 +424,7 @@ async function run() {
     const hosted = await serveSite();
     server = hosted.server;
     const {base} = hosted;
-    async function check(title, action) {
+    async function check(title, action, {blockSample = false} = {}) {
       const context = await browser.createBrowserContext();
       try {
         const page = await context.newPage();
@@ -328,6 +435,7 @@ async function run() {
         page.on('pageerror', (error) => errors.push(error.message));
         page.on('request', (request) => {
           const url = new URL(request.url());
+          if (blockSample && url.pathname === '/platform/demo/sample-data.js') return request.abort();
           if ((url.origin === base && !url.pathname.startsWith('/api/')) || ['data:', 'blob:'].includes(url.protocol)) {
             return request.continue();
           }
@@ -357,6 +465,9 @@ async function run() {
     await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);
     await check('home entry, direct path links, and screenshots at 390 and 1280 pixels', homeEntry);
     await check('memory-only apps and standalone storage choosers', memory);
+    await check('Watch hours and record show invented entries with disabled controls', watchLogs);
+    await check('missing sample shows one line and the tour can continue', missingSample, {blockSample: true});
+    await check('closing a sample record visit discards its new entry and preserves real bytes', sampleRecordIsolated);
   } finally {
     try {
       if (browser) await browser.close();

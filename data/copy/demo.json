@@ -46,12 +46,12 @@
       "interview": {
         "heading": "Interview the client",
         "position": "Student step 4 of 8",
-        "story": "After reading the packet, the student interviews Halvard to hear the client’s account. Press Play sample to see how the questions and answers unfold."
+        "story": "After reading the packet, the student interviews Halvard to hear the client’s account. Press Play sample to watch the recorded questions and answers."
       },
       "draft-memo": {
         "heading": "Draft the memo",
         "position": "Student step 5 of 8",
-        "story": "After the interview, the student drafts a memo. A reader needs to see the questions the memo addresses and find the parts of the record it cites."
+        "story": "After the interview, the student drafts a memo. The sample excerpt on the templates page shows how the student frames the issues and cites the Halvard record."
       },
       "feedback": {
         "heading": "Get feedback",
@@ -66,7 +66,7 @@
       "hours-record": {
         "heading": "Log hours and review the practice record",
         "position": "Student step 8 of 8",
-        "story": "During the semester, the student logs hours each week. Near the end, the student reviews recorded activities and scores to see what they practiced."
+        "story": "During the semester, the student logs hours each week. The sample log shows hours worked and hours that could be billed. The sample practice record shows activities and scores the student can review."
       }
     },
     "end": {

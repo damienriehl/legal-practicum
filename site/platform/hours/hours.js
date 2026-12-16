@@ -1,6 +1,8 @@
 (function () {
   'use strict';
   var H=window.HoursLog, KEY='sonsteng.weekly-hours.v1', mode='memory', store=null, selectedStore=null, state=null, documents=[], futureRaw=null, touchedWeeks=new Set();
+  var query=new URLSearchParams(location.search), sampleMode=query.get('sample')==='1';
+  var watch=sampleMode&&query.get('watch')==='1';
   function $(id){return document.getElementById(id);} function announce(s){$('announcer').textContent='';setTimeout(function(){$('announcer').textContent=s;},0);}
   function iso(d){return d.toISOString().slice(0,10);} function monday(d){var x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x;}
   function blank(start){var end=new Date(start);end.setDate(end.getDate()+6);return {schema_version:1,learner_id:'',offering_id:'',week:{start:iso(start),end:iso(end)},entries:[],contribution_log:[]};}
@@ -18,7 +20,24 @@
   function download(name,text,type){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href);},0);announce(name+' exported.');}
   function exportJSON(){var d=validDocument();if(d)download('weekly-hours-'+d.week.start+'.json',JSON.stringify(d,null,2)+'\n','application/json');}
   function shift(days){save(false);var d=new Date(state.week.start+'T12:00:00');d.setDate(d.getDate()+days);var start=iso(d),identity=[state.learner_id,state.offering_id],existing=documents.find(function(x){return x.week&&x.week.start===start;});state=existing||blank(d);if(!existing){state.learner_id=identity[0];state.offering_id=identity[1];}render();save(false);announce('Week changed to '+state.week.start+'.');}
-  if(document.documentElement.classList.contains('demo-embed')){
+  if(sampleMode){
+    $('disclosure').hidden=true;
+    state=window.SonstengDemoSample?.hours_log;
+    if(!state){
+      $('sample-unavailable').hidden=false;
+      return;
+    }
+    documents=[state];
+    document.querySelector('.demo-sample').hidden=false;
+    openEditor();
+    if(watch){
+      var editor=$('editor');
+      editor.querySelectorAll('button, input, textarea').forEach(function(control){control.disabled=true;});
+      editor.querySelector('details').hidden=true;
+      $('validation').hidden=true;
+      return;
+    }
+  }else if(document.documentElement.classList.contains('demo-embed')){
     openEditor();
   }else{
     document.querySelectorAll('[data-mode]').forEach(function(b){b.addEventListener('click',function(){choose(b.getAttribute('data-mode'));});});

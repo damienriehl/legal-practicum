@@ -14,9 +14,10 @@
 <script src="../platform.js" defer></script>
 <script src="record-core.js" defer></script>
 <script src="record-storage.js" defer></script>
+<script src="../demo/sample-data.js" defer></script>
 <script src="record.js" defer></script>
 </head>
-<body>
+<body id="demo-watch">
 <a class="skip-link" href="#main">Skip to practice record</a>
 <header class="masthead">
   <div class="masthead__inner">
@@ -26,9 +27,11 @@
   </div>
 </header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../index.html">Home</a><span class="sep" aria-hidden="true">/</span><span>Practice record</span></nav>
-<main id="main" class="wrap record-app" tabindex="-1">
+<main id="main" class="wrap record-app demo-app" tabindex="-1">
 <h1>My practice record</h1>
 <p class="lede">Recognize the practice and revision that shape your learning.</p>
+<p class="eyebrow demo-sample" hidden>Sample · invented entries</p>
+<p id="sample-unavailable" role="status" hidden>Sample entries are unavailable.</p>
 <section id="disclosure" class="notice" aria-labelledby="privacy-title">
 <h2 id="privacy-title">Choose where this browser keeps your records</h2>
 <p>Records are never sent to this site or a server. They stay on this device unless you export them. Only the date, matter, activity and summary scores are kept. Persistent storage lasts until you clear it; avoid it on shared devices. Session storage lasts for this tab. Memory lasts only on this page.</p>

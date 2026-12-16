@@ -24,10 +24,11 @@ const storage = {getItem: key => records.get(key) || null, setItem: (key, value)
 let downloads = 0;
 const document = {
   documentElement: {classList: {contains: () => false}},
-  getElementById: node, querySelectorAll: () => [mode],
+  getElementById: node, querySelectorAll: () => [mode], querySelector: node,
   createElement: () => new Element(), body: new Element(),
 };
-const context = {document, window: {HoursLog: H, sessionStorage: storage, confirm: () => true},
+const context = {document, location: {search: ''}, URLSearchParams,
+  window: {HoursLog: H, sessionStorage: storage, confirm: () => true},
   setTimeout: fn => fn(), Blob, URL: {createObjectURL: () => { downloads++; return 'blob:synthetic'; }, revokeObjectURL: () => {}}};
 const source = fs.readFileSync(path.join(__dirname, '../../app/hours/hours.js'), 'utf8');
 vm.runInNewContext(source, context);
@@ -84,3 +85,28 @@ nodes.clear();
 vm.runInNewContext(source, context);
 assert.equal(node('learner-id').value, '');
 console.log('PASS hours embed opens with fresh in-memory state');
+
+const sampleScript = fs.readFileSync(path.join(__dirname, '../../app/demo/sample-data.js'), 'utf8');
+context.location.search = '?embed=1&sample=1';
+nodes.clear();
+vm.runInNewContext(sampleScript, context);
+vm.runInNewContext(source, context);
+const sample = require('../../data/demo/halvard-sample.json').hours_log;
+assert.equal(node('week-heading').textContent, sample.week.start + ' – ' + sample.week.end);
+assert.equal(node('entries').children.length, sample.entries.length);
+assert.equal(node('disclosure').hidden, true);
+node('add-entry').click();
+assert.equal(node('entries').children.length, sample.entries.length + 1);
+assert.deepEqual([...records], savedRecords);
+nodes.clear();
+vm.runInNewContext(sampleScript, context);
+vm.runInNewContext(source, context);
+assert.equal(node('entries').children.length, sample.entries.length);
+
+delete context.window.SonstengDemoSample;
+nodes.clear();
+vm.runInNewContext(source, context);
+assert.equal(node('disclosure').hidden, true);
+assert.equal(node('sample-unavailable').hidden, false);
+assert.notEqual(node('editor').hidden, false);
+console.log('PASS sample hours load, discard edits on reload, and show a missing-data line');

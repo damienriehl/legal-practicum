@@ -76,6 +76,8 @@ test('choose file, preview and apply restores records; stale reads cannot be app
   const vm=require('node:vm'),fs=require('node:fs');
   class Element {
     constructor(){this.listeners={};this.children=[];this.files=[];this.hidden=true;}
+    set textContent(text){this.text=text;this.children=[];}
+    get textContent(){return this.text;}
     addEventListener(name,fn){this.listeners[name]=fn;}
     appendChild(child){this.children.push(child);}
     focus(){}
@@ -87,9 +89,10 @@ test('choose file, preview and apply restores records; stale reads cannot be app
   const session={get:()=>saved,status:()=>'',clear(){saved={schema_version:1,entries:[]};},write(doc){saved=doc;writes++;}};
   const window={PracticeRecord:R,PracticeRecordStorage:{choices(root,fn){fn(session);}}};
   class Reader {constructor(){readers.push(this);}readAsText(){} }
-  const document={getElementById:node,createElement:()=>new Element(),documentElement:{classList:{contains:()=>false}}};
+  const document={getElementById:node,querySelector:node,createElement:()=>new Element(),documentElement:{classList:{contains:()=>false}}};
   const source=fs.readFileSync(require.resolve('../../app/record/record.js'),'utf8');
-  vm.runInNewContext(source,{window,document,FileReader:Reader});
+  const context={window,document,FileReader:Reader,location:{search:''},URLSearchParams,TextEncoder};
+  vm.runInNewContext(source,context);
   const doc=JSON.stringify({schema_version:1,entries:[entry()]});
   node('import-file').files=[{size:doc.length}];
   node('preview-import').click();
@@ -121,10 +124,54 @@ test('choose file, preview and apply restores records; stale reads cannot be app
     open(mode){assert.equal(mode,'memory');return session;},
     choices(){assert.fail('Opened the storage chooser in embed mode');}
   };
-  vm.runInNewContext(source,{window,document,FileReader:Reader});
+  vm.runInNewContext(source,context);
   assert.equal(node('disclosure').hidden,true);
   assert.equal(node('record').hidden,false);
   assert.equal(node('entries').children.length,0);
+
+  const storageName='sonsteng.practice-record.v1';
+  const original=JSON.stringify(JSON.parse(doc),null,2)+'\n';
+  const realStorage=new Map([[storageName,original]]);
+  let storageOpens=0;
+  const backing={
+    getItem(name){return realStorage.get(name)||null;},
+    setItem(name,value){realStorage.set(name,value);},
+    removeItem(name){realStorage.delete(name);}
+  };
+  const storageSource=fs.readFileSync(require.resolve('../../app/record/record-storage.js'),'utf8');
+  const sampleSource=fs.readFileSync(require.resolve('../../app/demo/sample-data.js'),'utf8');
+  const sample=require('../../data/demo/halvard-sample.json').practice_record;
+  for(const mode of ['localStorage','sessionStorage']){
+    Object.defineProperty(window,mode,{get(){storageOpens++;return backing;}});
+  }
+  context.location.search='?embed=1&sample=1';
+  function openVisit(loadSample){
+    nodes.clear();
+    delete window.SonstengDemoSample;
+    vm.runInNewContext(storageSource,context);
+    if(loadSample)vm.runInNewContext(sampleSource,context);
+    vm.runInNewContext(source,context);
+  }
+  openVisit(true);
+  assert.equal(node('disclosure').hidden,true);
+  assert.equal(node('entries').children.length,sample.entries.length);
+  const augmented=JSON.stringify({...sample,entries:sample.entries.concat([entry()])});
+  node('import-file').files=[{size:augmented.length}];
+  node('preview-import').click();
+  const reader=readers.at(-1);
+  reader.result=augmented;
+  reader.onload();
+  node('apply-import').click();
+  assert.equal(node('entries').children.length,sample.entries.length+1);
+  assert.equal(realStorage.get(storageName),original);
+  openVisit(true);
+  assert.equal(node('entries').children.length,sample.entries.length);
+  assert.equal(realStorage.get(storageName),original);
+  openVisit(false);
+  assert.equal(node('disclosure').hidden,true);
+  assert.equal(node('sample-unavailable').hidden,false);
+  assert.equal(node('record').hidden,true);
+  assert.equal(storageOpens,0);
 });
 test('milestones follow dates, compare matching scales and keep breadth independent', () => {
   const early=entry('m01','interview',7,'2026-10-04');

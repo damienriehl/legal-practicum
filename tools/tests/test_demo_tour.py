@@ -137,3 +137,45 @@ def test_story_position_and_controls_are_named_copy_leaves(built_tour):
             assert expected <= refs
             assert all(block["kind"] == "json_scalar" and "[" not in block["json_path"]
                        for block in blocks)
+
+
+def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_tour):
+    site, _ = built_tour
+    steps = ("start-week", "pick-matter", "case-file", "interview", "draft-memo", "hours-record")
+    for step in steps:
+        directory = site / "demo/student" / step
+        for frame in Tags(directory / "index.html").tags["iframe"]:
+            url = urlsplit(frame["src"])
+            assert url.fragment == "demo-watch"
+            assert Tags(directory / url.path).tags["body"][0]["id"] == url.fragment
+            if step == "hours-record":
+                query = parse_qs(url.query)
+                assert query["sample"] == query["watch"] == ["1"]
+
+
+def test_tour_footer_omits_key_line_and_keeps_locked_values(built_tour):
+    site, _ = built_tour
+    for path in (site / "demo").rglob("*.html"):
+        footer = path.read_text(encoding="utf-8").split("<footer", 1)[1].split("</footer>", 1)[0]
+        assert "bring your own key" not in footer
+        assert footer.count("data-eb-locked ") == 3
+    assert "no platform fees; bring your own key." in (site / "index.html").read_text()
+
+
+def test_memo_and_local_apps_render_from_the_sample_dataset(built_tour):
+    site, _ = built_tour
+    repo = Path(__file__).resolve().parents[2]
+    sample = json.loads((repo / "data/demo/halvard-sample.json").read_text())
+    templates = (site / "templates/index.html").read_text()
+    assert "Invented student work." in templates
+    assert sample["first_pass"]["memo"]["issues"] in templates
+
+    script = (site / "demo/sample-data.js").read_text()
+    assert script == (repo / "app/demo/sample-data.js").read_text()
+    payload = json.loads(script.split("window.SonstengDemoSample = ", 1)[1].removesuffix(";\n"))
+    assert payload == {key: sample[key] for key in ("hours_log", "practice_record")}
+    for app in ("hours", "record"):
+        tags = Tags(site / app / "index.html").tags
+        assert any(tag.get("src") == "../demo/sample-data.js" for tag in tags["script"])
+        assert "connect-src 'none'" in next(tag["content"] for tag in tags["meta"]
+                                           if tag.get("http-equiv") == "Content-Security-Policy")
