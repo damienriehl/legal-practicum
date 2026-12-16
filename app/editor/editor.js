@@ -1217,7 +1217,11 @@
     if (!s.suggestionId) s.suggestionId = uuid();   // R2 mint ONCE per edit-session
     hideNote(s); hideReauth(s);
     if (!s.dirty) {
-      if (!s.el.hasAttribute('data-page-copy')) collapseSourceWhitespace(s.el);
+      if (s.el.hasAttribute('data-copy-template') && !s._hydrated) {
+        setBlockText(s, s.originalText);
+      } else if (!s.el.hasAttribute('data-page-copy')) {
+        collapseSourceWhitespace(s.el);
+      }
       s.editBaseline = s.el.textContent;
     }
     reconcileDraft(s);                              // R8 re-poll on (re)entry
@@ -1669,6 +1673,7 @@
       clearTimers(s);            // do not let the debounce fire a second send
       sendSuggestion(s);
     } else {
+      if (s.el.hasAttribute('data-copy-template') && !s._hydrated) restoreOriginal(s);
       setLocalStatus(s, '', null);
     }
     try { s.el.blur(); } catch (e) {}

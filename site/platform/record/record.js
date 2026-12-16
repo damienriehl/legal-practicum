@@ -1,6 +1,9 @@
 (function(){
   'use strict';
   var R=window.PracticeRecord,S=window.PracticeRecordStorage,session=null,pending=null,importRead=0;
+  var embed=document.documentElement.classList.contains('demo-embed');
+  var query=new URLSearchParams(location.search), sampleMode=embed&&query.get('sample')==='1';
+  var watch=sampleMode&&query.get('watch')==='1';
   function $(id){return document.getElementById(id);}
   function el(tag,text){var n=document.createElement(tag);n.textContent=text;return n;}
   var scoreNames={rapport_opening:'Rapport & opening',listening_t_funnel:'Listening (broad before narrow)',understanding_goals:'Understanding my goals',explanation_next_steps:'Explanation & next steps',overall_confidence:'Would I come back?',ethics:'Professional responsibility',total:'Total'};
@@ -9,9 +12,31 @@
   function render(){var doc=session.get();$('entries').textContent='';$('milestones').textContent='';$('empty').textContent=doc.entries.length?'':'No entries yet. Add a live interview debrief or written critique after reviewing its feedback.';
     var milestones=R.milestones(doc.entries);if(!milestones.length)$('milestones').appendChild(el('li','Your milestones will appear as you record practice.'));
     milestones.forEach(function(m){$('milestones').appendChild(el('li',m.text));});
-    doc.entries.forEach(function(e){var a=el('article','');a.appendChild(el('h3',e.matter_title));a.appendChild(el('p',e.date+' · '+e.matter_id.toUpperCase()+' · '+e.activity));var scores=el('ul','');e.scores.forEach(function(s){scores.appendChild(el('li',scoreName(s.area) + ': '+s.earned+' / '+s.possible));});a.appendChild(scores);$('entries').appendChild(a);});status(session.status());
+    doc.entries.forEach(function(e){var a=el('article','');a.appendChild(el('h3',e.matter_title));a.appendChild(el('p',e.date+' · '+e.matter_id.toUpperCase()+' · '+e.activity));var scores=el('ul','');e.scores.forEach(function(s){scores.appendChild(el('li',scoreName(s.area) + ': '+s.earned+' / '+s.possible));});a.appendChild(scores);$('entries').appendChild(a);});if(!watch)status(session.status());
   }
-  S.choices($('storage-choices'),function(chosen){session=chosen;$('disclosure').hidden=true;$('record').hidden=false;render();$('main').focus();});
+  function showRecord(chosen){session=chosen;$('disclosure').hidden=true;$('record').hidden=false;render();}
+  if(sampleMode){
+    $('disclosure').hidden=true;
+    var sample=window.SonstengDemoSample?.practice_record;
+    if(!sample){
+      $('sample-unavailable').hidden=false;
+      return;
+    }
+    var memory=S.open('memory');
+    memory.write(sample);
+    document.querySelector('.demo-sample').hidden=false;
+    showRecord(memory);
+    if(watch){
+      var record=$('record');
+      record.querySelectorAll('button, input').forEach(function(control){control.disabled=true;});
+      record.querySelector('details').hidden=true;
+      return;
+    }
+  }else if(embed){
+    showRecord(S.open('memory'));
+  }else{
+    S.choices($('storage-choices'),function(chosen){showRecord(chosen);$('main').focus();});
+  }
   $('export-json').addEventListener('click',function(){S.download('practice-record.json',JSON.stringify(session.get(),null,2)+'\n','application/json');status('Practice record exported as JSON.');});
   $('export-csv').addEventListener('click',function(){S.download('practice-record.csv',R.toCSV(session.get()),'text/csv');status('Practice record exported as CSV.');});
   $('print').addEventListener('click',function(){window.print();});

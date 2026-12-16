@@ -31,12 +31,12 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import unittest
-from html import unescape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -45,6 +45,7 @@ sys.path.insert(0, TOOLS)
 
 import text_norm          # noqa: E402
 import build_site         # noqa: E402
+import front_copy         # noqa: E402
 from fresh_site_build import build_fresh_site  # noqa: E402
 
 COMMITTED_MAP = os.path.join(REPO, "build", "editor-map.generated.json")
@@ -133,6 +134,9 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["getting-started/index.html"]), 13)
         self.assertEqual(len(self.pages["matters/index.html"]), 13)
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
+        self.assertEqual(len(self.pages["demo/index.html"]), 8)
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 7)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 11)
 
     def test_restored_home_leaves_are_shared_candidates(self):
         restored_refs = {
@@ -297,8 +301,17 @@ class NewCoverageTest(unittest.TestCase):
         for page, b in _new_coverage_blocks(self.bundle):
             with self.subTest(page=page, ref=b["source_ref"]):
                 original = b["original_text"]
-                if page == "front.html":
-                    original = unescape(re.sub(r"<[^>]+>", "", original))
+                if b["source_ref"].startswith(front_copy.REL_PATH + "#"):
+                    original = front_copy.plain_text(original)
+                elif b["source_ref"] == "data/copy/demo.json#faculty.steps.rewrite-cycle.story":
+                    instrument_path = Path(REPO, "data", "curriculum", "assessment-instrument.json")
+                    instrument = json.loads(instrument_path.read_text(encoding="utf-8"))["content"]
+                    self.assertEqual(original.count("{redo_eligible_below}"), 1)
+                    self.assertEqual(original.count("{rewrite_cap}"), 1)
+                    original = original.format(
+                        redo_eligible_below=instrument["thresholds"]["default_redo_eligible_below"],
+                        rewrite_cap=instrument["scale"]["maximum"] - 1,
+                    )
                 self.assertEqual(b["original_hash"], text_norm.norm_hash(original))
 
 

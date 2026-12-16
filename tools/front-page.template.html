@@ -61,6 +61,7 @@ nav .wrap{display:flex;align-items:center;justify-content:space-between;height:6
 .navlinks{display:flex;gap:15px;font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;font-family:'Fraunces',serif;font-weight:600}
 .navlinks a{display:inline-block;color:var(--ink-soft);text-decoration:none;white-space:nowrap;line-height:1.2;padding:.35rem 0;transition:color .2s}
 .navlinks a:hover{color:var(--claret)}
+.nav-demo{display:inline-flex;align-items:center;min-height:44px;color:var(--claret);white-space:nowrap;font:700 .8rem 'Fraunces',serif}
 @media(max-width:960px){.navlinks{display:none}}
 
 /* ---------- HERO ---------- */
@@ -79,6 +80,20 @@ header.hero{padding:clamp(56px,10vh,120px) 0 clamp(40px,7vh,80px);position:relat
 .seal{position:absolute;right:clamp(16px,4vw,48px);top:clamp(40px,8vh,90px);width:clamp(96px,13vw,168px);height:clamp(96px,13vw,168px);opacity:.9;animation:spin 90s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:720px){.seal{display:none}}
+
+.hero-demo{scroll-margin-top:76px;margin-top:20px;padding:18px 20px;background:var(--paper-2);border:1px solid var(--line);border-left:4px solid var(--claret);border-radius:4px;max-width:48rem}
+.hero-demo h2{font-size:1.4rem}
+.hero-demo h3{font-size:1.12rem}
+.hero-demo h3 a{display:inline-flex;align-items:center;min-height:44px}
+.demo-paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
+.hero-demo .demo-privacy,.demo-paths p{color:var(--ink-soft);font-size:.94rem;line-height:1.35}
+.demo-paths .demo-length,.demo-paths .demo-preview{font-size:.83rem;margin-top:4px}
+@media(max-width:560px){
+  header.hero{padding-top:32px}
+  .hero .kicker{margin-bottom:16px}
+  .hero-demo{padding:14px 16px}
+  .demo-paths{grid-template-columns:1fr}
+}
 
 /* reveal */
 .reveal{opacity:0;transform:translateY(26px);transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1)}
@@ -288,6 +303,7 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
     <a href="#react">React</a>
     <a href="cost-per-credit.html">Cost</a>
   </div>
+  <a class="nav-demo" href="#demo"><p>{{front:demo.heading}}</p></a>
 </div></nav>
 
 <main id="main" tabindex="-1">
@@ -307,6 +323,23 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
   </svg>
   <div class="kicker"><span class="eyebrow">Est. 2026</span><hr class="rule"></div>
   <h1>{{front:hero.title}}</h1>
+  <aside class="hero-demo" id="demo" aria-labelledby="demo-title">
+    <h2 id="demo-title">{{front:demo.heading}}</h2>
+    <p class="demo-privacy">{{demo:entry.privacy}}</p>
+    <div class="demo-paths">
+      <div>
+        <h3>{{front:demo.student_name}}</h3>
+        <p>{{front:demo.student_description}}</p>
+        <p class="demo-length">{{front:demo.student_length}}</p>
+      </div>
+      <div>
+        <h3>{{front:demo.faculty_name}}</h3>
+        <p>{{front:demo.faculty_description}}</p>
+        <p class="demo-length">{{front:demo.faculty_length}}</p>
+        <p class="demo-preview">{{front:demo.faculty_preview}}</p>
+      </div>
+    </div>
+  </aside>
   <p class="lede">{{front:hero.lede}}</p>
   <p>{{front:hero.practice}}</p>
   <p>{{front:hero.training}}</p>

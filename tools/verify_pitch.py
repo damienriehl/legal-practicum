@@ -444,7 +444,12 @@ def _content_errors(parser: PageParser) -> list[str]:
                 )
                 label = "surname" if author_name in AUTHOR_SURNAMES else "name"
                 errors.append(f"line {node.line}: author {label} in body prose: {author_name}")
-        if not _inside_proof(node, proof_blocks) and _STATISTIC_RE.search(node.value):
+        tour_length = (
+            "demo-length" in node.parent.attrs.get("class", "").split()
+            and any(element.attrs.get("id") == "demo" for element in _ancestors(node.parent))
+            and re.fullmatch(r"\s*\d+ steps · about \d+ minutes\s*", node.value)
+        )
+        if not tour_length and not _inside_proof(node, proof_blocks) and _STATISTIC_RE.search(node.value):
             excerpt = " ".join(node.value.split())
             if len(excerpt) > 80:
                 excerpt = excerpt[:77] + "..."
@@ -558,6 +563,28 @@ def _drawer_focus_errors(parser: PageParser, source: str) -> list[str]:
     return errors
 
 
+def _demo_entry_errors(parser: PageParser) -> list[str]:
+    cards = [element for element in parser.elements if element.attrs.get("id") == "demo"]
+    if len(cards) != 1 or cards[0].tag != "aside" or not any(
+        ancestor.tag == "header" and "hero" in ancestor.attrs.get("class", "").split()
+        for ancestor in _ancestors(cards[0].parent)
+    ):
+        return ["pitch requires one demo entry in the hero"]
+    card = cards[0]
+    links = [element for element in parser.elements if element.tag == "a"]
+    errors = []
+    if not any(link.attrs.get("href") == "#demo"
+               and any(ancestor.tag == "nav" for ancestor in _ancestors(link.parent))
+               for link in links):
+        errors.append("pitch navigation requires a link to the demo entry")
+    destinations = [link.attrs.get("href") for link in links
+                    if any(ancestor is card for ancestor in _ancestors(link.parent))]
+    if destinations != ["/platform/demo/student/start-week/index.html",
+                        "/platform/demo/faculty/plan-course/index.html"]:
+        errors.append("pitch demo links must lead directly to each path's first step")
+    return errors
+
+
 def _pitch_contract_errors(parser: PageParser, source: str) -> list[str]:
     """Verify the structure unique to the main Legal Practicum pitch."""
     errors: list[str] = []
@@ -592,6 +619,7 @@ def _pitch_contract_errors(parser: PageParser, source: str) -> list[str]:
                 f"line {numeral.line}: decorative layer numeral must be aria-hidden"
             )
 
+    errors.extend(_demo_entry_errors(parser))
     sections = [element for element in parser.elements if element.tag == "section"]
     summaries: list[str] = []
     if len(sections) != len(EXPECTED_SECTION_IDS):

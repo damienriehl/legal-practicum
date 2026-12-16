@@ -1,21 +1,29 @@
 /* Local-only record restoration, export and responsive print checks. */
 'use strict';
 const path=require('path'),fs=require('fs'),assert=require('node:assert/strict');
+const {serveSite}=require('../../tools/serve_built_site.js');
 const puppeteer=require(process.env.PUP_DIR||'/home/damienriehl/.npm/_npx/7d92d9a2d2ccc630/node_modules/puppeteer');
 (async()=>{
-  const browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||'/snap/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+  const userDataDir=fs.mkdtempSync(path.join('/tmp', `sonsteng-record-${process.pid}-`));
   // Snap Chromium has a private /tmp; keep uploads and downloads in a
   // directory that both Node and the browser can access.
   const testDir=fs.mkdtempSync(path.join(__dirname,'verify-tmp-'));
   const fixture=path.join(testDir,'fixture.json');
   const doc={schema_version:1,entries:[{date:'2026-10-05',matter_id:'m01',matter_title:'Synthetic matter',activity:'interview',scores:[{area:'rapport_opening',earned:7,possible:10}]}]};
   fs.writeFileSync(fixture,JSON.stringify(doc));
+  let browser,hosted;
   try{
+    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||'/snap/bin/chromium',headless:true,
+      args:['--no-sandbox','--disable-dev-shm-usage'],userDataDir});
+    hosted=await serveSite();
+    const pageUrl=hosted.base+'/platform/record/index.html';
     for(const width of [1280,390]){
       const page=await browser.newPage();await page.setViewport({width,height:900});
-      await page.evaluateOnNewDocument(()=>localStorage.removeItem('sonsteng-type-lg'));
+      await page.evaluateOnNewDocument(()=>{
+        if(window===window.top)localStorage.removeItem('sonsteng-type-lg');
+      });
       page.on('dialog',()=>{throw Error('Unexpected browser dialog');});
-      await page.goto('file://'+path.resolve(__dirname,'../../site/platform/record/index.html'));
+      await page.goto(pageUrl);
       await page.click('[data-record-mode="session"]');
       await page.click('details summary');
       const input=await page.$('#import-file');await input.uploadFile(fixture);
@@ -40,8 +48,24 @@ const puppeteer=require(process.env.PUP_DIR||'/home/damienriehl/.npm/_npx/7d92d9
       assert.equal(await page.$eval('#apply-import',e=>e.hidden),false,await page.$eval('#import-preview',e=>e.textContent));
       await page.click('#apply-import');
       assert.equal(await page.$$eval('#entries article',els=>els.length),1);
+      await page.goto(hosted.base+'/platform/demo/student/hours-record/index.html',{waitUntil:'load'});
+      const [,record]=page.mainFrame().childFrames();
+      await record.waitForSelector('#entries article',{visible:true});
+      assert.match(await record.$eval('.demo-sample',label=>label.innerText),/^sample · invented entries$/i);
+      assert.equal(await record.$eval('#disclosure',chooser=>chooser.getClientRects().length),0);
+      assert.equal(await record.$eval('#export-json',button=>button.disabled),true);
+      const sample=require('../../data/demo/halvard-sample.json').practice_record;
+      assert.deepEqual(await record.$$eval('#entries h3',nodes=>nodes.map(node=>node.textContent)),
+        sample.entries.map(entry=>entry.matter_title));
       await page.close();
     }
     console.log('PRACTICE RECORD SUMMARY 2/2 PASS');
-  }finally{await browser.close();fs.rmSync(testDir,{recursive:true,force:true});}
+  }finally{
+    try{if(browser)await browser.close();}
+    finally{
+      if(hosted)await new Promise(resolve=>hosted.server.close(resolve));
+      fs.rmSync(testDir,{recursive:true,force:true});
+      fs.rmSync(userDataDir,{recursive:true,force:true});
+    }
+  }
 })().catch(e=>{console.error(e);process.exitCode=1;});

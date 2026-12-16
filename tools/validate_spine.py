@@ -166,6 +166,7 @@ SCHEMA_FILES = {
     "day_zero_audit": "day-zero-audit.schema.json",
     "day_zero_holdouts": "day-zero-holdouts.schema.json",
     "assessment_instrument": "assessment-instrument.schema.json",
+    "demo_sample": "demo-sample.schema.json",
 }
 
 # Depth-floor minimums (docs/content-style-guide.md §3).
@@ -431,6 +432,7 @@ class World:
         self.page_copies: list[Loaded] = []
         self.day_zero_artifacts: list[Loaded] = []
         self.assessment_instruments: list[Loaded] = []
+        self.demo_samples: list[Loaded] = []
         self.matters: dict[str, MatterBundle] = {}
         self.meridian_reserved: set[str] = set()  # surnames of judges/counties/cities
         self.load_errors: list[tuple[Path, str]] = []
@@ -484,6 +486,14 @@ def discover(data_dir: Path, only_matter: str | None) -> World:
                 Loaded(assessment_path, obj, "assessment_instrument")
             )
 
+    sample_path = data_dir / "demo" / "halvard-sample.json"
+    if sample_path.exists():
+        obj, err = read_json(sample_path)
+        if err:
+            world.load_errors.append((sample_path, err))
+        else:
+            world.demo_samples.append(Loaded(sample_path, obj, "demo_sample"))
+
     # matter registry
     reg_path = data_dir / "matters" / "manifest.json"
     if reg_path.exists():
@@ -523,7 +533,7 @@ def discover(data_dir: Path, only_matter: str | None) -> World:
             if not fname.endswith(".json"):
                 continue
             fpath = rootp / fname
-            if fpath in (sm_path, reg_path, mer_path, assessment_path):
+            if fpath in (sm_path, reg_path, mer_path, assessment_path, sample_path):
                 continue
             if fpath.name in {"day-zero-anchor-audit.json", "day-zero-holdouts.json"}:
                 continue  # loaded explicitly above with their non-entity schema types
@@ -1179,6 +1189,7 @@ class Validator:
         loaded.extend(self.world.page_copies)
         loaded.extend(self.world.day_zero_artifacts)
         loaded.extend(self.world.assessment_instruments)
+        loaded.extend(self.world.demo_samples)
         for b in self.world.matters.values():
             loaded.extend([x for x in (b.matter, b.rubric, b.exercise, b.business) if x])
             if b.date_offsets:

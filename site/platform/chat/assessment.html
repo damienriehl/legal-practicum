@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Seven-point feedback — Legal Practicum</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f4efe4'/%3E%3Crect y='1' width='16' height='2' fill='%23a9822f'/%3E%3Crect y='12' width='16' height='1' fill='%23a9822f'/%3E%3Crect x='2' y='6' width='3' height='4' fill='%237c1e2b'/%3E%3C/svg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src *; img-src 'self' data:; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'">
+<meta name="sonsteng-api" content="https://sonsteng-chat.damienriehl.workers.dev">
+<meta name="turnstile-sitekey" content="0x4AAAAAAD4uPMN8eNwzYvAy">
+<meta name="sonsteng-turnstile-loader" content="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstileCallback&amp;render=explicit">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<script src="type-preference.js"></script>
+<script src="assessment.js"></script>
+<link rel="stylesheet" href="../assets/fonts.css">
+<link rel="stylesheet" href="../assets/theme.css">
+<link rel="stylesheet" href="../demo/tour.css">
+<style>
+  body.assessment-page { min-height: 0; }
+  .assessment, .assessment-chrome { padding-block: var(--sp-6); }
+  .assessment h2 { margin-block: var(--sp-6) var(--sp-3); }
+  .assessment-notice { color: var(--ink-soft); }
+  .assessment-comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+  .assessment-comparison > section { padding: var(--sp-6); }
+  .assessment-comparison ins { background: var(--green-wash); }
+  .assessment-comparison del { background: var(--claret-wash); }
+  .assessment-results { display: grid; gap: var(--sp-3); }
+  .assessment-results article { padding: var(--sp-6); }
+  .assessment-results article p:last-child { margin-bottom: 0; }
+  .assessment-observations { margin-block: var(--sp-3) 0; padding-left: var(--sp-6); }
+  .assessment-score { font-weight: 700; }
+  #rewrite { display: none; scroll-margin-top: var(--sp-16); }
+  .assessment-rewrite #rewrite, #rewrite:target { display: block; }
+  .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass { display: none; }
+  @media (max-width: 40rem) {
+    .assessment-comparison { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="assessment-page">
+  <header class="wrap chat-topbar assessment-chrome">
+    <a class="brand" href="../index.html">Legal Practicum</a>
+  </header>
+  <main class="wrap assessment" data-competence-score="4" data-redo-eligible-below="6">
+    <h1>Seven-point feedback</h1>
+    <p class="assessment-notice">The student work, scores, and class results are fictional.</p>
+    <p>This memo excerpt covers two of the seven assessment headings.</p>
+    <p>Assessment headings not shown in this excerpt</p>
+    <ul class="assessment-omitted"><li>Governing law</li><li>Suggested solutions</li><li>Theory and themes</li><li>Elements to prevail</li><li>Liabilities and remedies</li></ul>
+    <section id="rewrite">
+      <h2>Compare the memo excerpts</h2>
+      <div class="assessment-comparison">
+        <section class="card">
+          <h3>Original memo excerpt</h3>
+          <h4>Issues</h4><p><del>The traffic stop is at issue. The roadside tests and station breath test are also at issue. There is a license revocation issue.</del></p>
+<h4>Strengths and weaknesses of both sides</h4><p>State: The incident report describes the officer&#x27;s observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).</p><p>Defense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009).</p>
+        </section>
+        <section class="card">
+          <h3>Rewritten memo excerpt</h3>
+          <h4>Issues</h4><p><ins>What was the basis for the traffic stop? (Incident report, m05.exh.001; camera index, m05.exh.005.)</ins></p><p><ins>How were the roadside tests conducted? (Test worksheet, m05.exh.003.)</ins></p><p><ins>What does the station breath test show? (Breath-test record, m05.exh.002.)</ins></p><p><ins>What license revocation issue does the notice raise? (Attached notice, m05.exh.004.)</ins></p>
+<h4>Strengths and weaknesses of both sides</h4><p>State: The incident report describes the officer&#x27;s observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).</p><p>Defense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009).</p>
+        </section>
+      </div>
+      <h2>Feedback on the rewrite</h2>
+      <div class="assessment-results"><article class="card" data-heading-id="issues" aria-labelledby="revised-issues-label" aria-describedby="revised-issues-score revised-issues-rewrite"><header><h3 id="revised-issues-label">Issues</h3><p class="assessment-score" id="revised-issues-score">Score 6 out of 7</p><p>Competent</p><p id="revised-issues-rewrite">Rewrite closed.</p></header><ul class="assessment-observations"><li><p><strong>Evidence:</strong> How were the roadside tests conducted? (Test worksheet, m05.exh.003.)</p><p><strong>Feedback:</strong> Each topic is now a question with a record citation. The draft covers the stop, both kinds of testing, and the license issue.</p></li></ul></article>
+<article class="card" data-heading-id="strengths_and_weaknesses_both_sides" aria-labelledby="revised-strengths_and_weaknesses_both_sides-label" aria-describedby="revised-strengths_and_weaknesses_both_sides-score revised-strengths_and_weaknesses_both_sides-rewrite"><header><h3 id="revised-strengths_and_weaknesses_both_sides-label">Strengths and weaknesses of both sides</h3><p class="assessment-score" id="revised-strengths_and_weaknesses_both_sides-score">Score 6 out of 7</p><p>Competent</p><p id="revised-strengths_and_weaknesses_both_sides-rewrite">Rewrite closed.</p></header><ul class="assessment-observations"><li><p><strong>Evidence:</strong> The worksheet records snow on the shoulder (m05.exh.003).</p><p><strong>Feedback:</strong> The side labels and record citations remain clear and consistent.</p></li></ul></article></div>
+    </section>
+    <section id="first-pass">
+      <h2>First-pass feedback</h2>
+      <div class="assessment-results"><article class="card" data-heading-id="issues" aria-labelledby="first-issues-label" aria-describedby="first-issues-score first-issues-rewrite"><header><h3 id="first-issues-label">Issues</h3><p class="assessment-score" id="first-issues-score">Score 3 out of 7</p><p>Not yet competent</p><p id="first-issues-rewrite">You may submit a rewrite within one week.</p></header><ul class="assessment-observations"><li><p><strong>Evidence:</strong> The traffic stop is at issue.</p><p><strong>Feedback:</strong> You list the topics, but the reader has to guess what question each topic raises and where to look in the record.</p></li></ul></article>
+<article class="card" data-heading-id="strengths_and_weaknesses_both_sides" aria-labelledby="first-strengths_and_weaknesses_both_sides-label" aria-describedby="first-strengths_and_weaknesses_both_sides-score first-strengths_and_weaknesses_both_sides-rewrite"><header><h3 id="first-strengths_and_weaknesses_both_sides-label">Strengths and weaknesses of both sides</h3><p class="assessment-score" id="first-strengths_and_weaknesses_both_sides-score">Score 6 out of 7</p><p>Competent</p><p id="first-strengths_and_weaknesses_both_sides-rewrite">Rewrite closed.</p></header><ul class="assessment-observations"><li><p><strong>Evidence:</strong> The station record lists two breath samples (m05.exh.002).</p><p><strong>Feedback:</strong> The side labels make the section easy to scan. Each factual statement has a record citation.</p></li></ul></article></div>
+    </section>
+  </main>
+  <footer class="wrap mono assessment-chrome" aria-label="Licenses">
+    <a href="../about/content-license.html">CONTENT: CC BY 4.0</a> ·
+    <a href="../about/code-license.html">CODE: MIT</a>
+  </footer>
+</body>
+</html>

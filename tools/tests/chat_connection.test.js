@@ -189,3 +189,20 @@ test('sample and bypass never render an interactive widget', async () => {
     assert.equal(r.requests.length, cfg.sample ? 0 : 1);
   }
 });
+
+test('shared tour URLs open an ordinary interview outside its tour frame', () => {
+  const config = source.slice(source.indexOf('  var Q = new URLSearchParams'),
+    source.indexOf('  /* ---------- API base resolution chain'));
+  for (const [embedded, search, expectedSample] of [
+    [false, '?embed=1&sample=1&matter=m05', false],
+    [false, '?sample=1&matter=m05', true],
+    [true, '?embed=1&sample=1&matter=m05', true],
+  ]) {
+    const context = {URLSearchParams, location: {search}, document: {documentElement: {
+      classList: {contains: (name) => name === 'demo-embed' && embedded}
+    }}};
+    vm.runInNewContext(config, context);
+    assert.equal(context.embed, embedded);
+    assert.equal(context.cfg.sample, expectedSample);
+  }
+});

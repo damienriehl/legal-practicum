@@ -12,7 +12,8 @@ Python 3, standard library only. Idempotent. One command:
     python3 tools/build_site.py            # build everything + run link check
     python3 tools/build_site.py --check    # build + assert every internal href resolves
 
-Owns:  tools/build_site.py + everything under site/platform/ EXCEPT site/platform/assets/
+Owns:  tools/build_site.py, app/demo/sample-data.js, and everything under
+       site/platform/ EXCEPT site/platform/assets/
 Reads (never writes): data/, app/chat/, docs/, site/platform/assets/
 
 INSTRUCTOR-SIDE, NEVER RENDERED into any student-facing page:
@@ -46,6 +47,7 @@ DATA = os.path.join(ROOT, "data")
 APP_CHAT = os.path.join(ROOT, "app", "chat")
 APP_RECORD = os.path.join(ROOT, "app", "record")
 APP_HOURS = os.path.join(ROOT, "app", "hours")
+APP_DEMO = os.path.join(ROOT, "app", "demo")
 SITE = os.path.join(ROOT, "site")
 OUT = os.path.join(SITE, "platform")          # generation root
 MATTERS_DIR = os.path.join(DATA, "matters")
@@ -358,13 +360,13 @@ def _eb_locked_attr(origin, passage=None):
     return attrs
 
 
-def _copy_scalar(page, copy, json_path, context):
+def _copy_scalar(page, copy, json_path, context, *, mixed=False):
     """Return one page-copy leaf and its json_scalar registration attribute."""
     value = copy
     for key in json_path.split("."):
         value = value[key]
     rel = data_relpath(DATA, "copy", page + ".json")
-    return value, " data-page-copy" + _eb_scalar_attr(rel + "#" + json_path, value, json_path, context)
+    return value, " data-page-copy" + _eb_scalar_attr(rel + "#" + json_path, value, json_path, context, mixed=mixed)
 
 
 def _copy_paragraphs(page, copy, json_path, context, css_class=""):
@@ -620,8 +622,9 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
 <link rel="stylesheet" href="{up}assets/fonts.css">
 <link rel="stylesheet" href="{up}assets/theme.css">
 <link rel="stylesheet" href="{up}platform.css">
+<link rel="stylesheet" href="{up}demo/tour.css">
 </head>
-<body class="{bodyclass}">
+<body class="{bodyclass}"{watch_target}>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="masthead">
   <div class="masthead__inner">
@@ -639,7 +642,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
     <div>
       <strong{title_locked}>{site}</strong> — a living casebook.<br>
       <span{byline_locked}>{byline}</span> · <span{host_locked}>{host}</span>.<br>
-      <span class="mono">CONTENT: CC BY 4.0 · CODE: MIT</span> · no platform fees; bring your own key.
+      <span class="mono">CONTENT: CC BY 4.0 · CODE: MIT</span>{footer_key_line}
     </div>
     <div class="site-footer__links mono">
       <a href="{up}data/index.json">DATA CATALOG</a>
@@ -659,6 +662,8 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
         host_locked=host_locked,
         up=up, docket=esc(docket),
         bodyclass=esc(body_class), crumb=crumb_bar, body=body,
+        watch_target=' id="demo-watch"' if relpath in DEMO_SHELL_FRAMES else "",
+        footer_key_line="" if body_class == "demo-tour" else " · no platform fees; bring your own key.",
         spine_build=esc(SPINE_BUILD_ID),
         root=up + "../",  # THIRD-PARTY.md lives at repo/site's parent; link is best-effort
     )
@@ -754,7 +759,7 @@ def load_corpus():
     taxonomy_crosswalk = load_json(os.path.join(DATA, "taxonomy", "folio-crosswalk.json"))
     firm = load_json(os.path.join(DATA, "firm", "firm.json"))
     copy = {page: load_json(os.path.join(DATA, "copy", page + ".json"))
-            for page in ("home", "matters", "firm", "getting-started", "adopt")}
+            for page in ("home", "matters", "firm", "getting-started", "adopt", "demo")}
     PAGE_OVERRIDES.clear()
     for page_copy, doc in copy.items():
         relpath = data_relpath(DATA, "copy", page_copy + ".json")
@@ -957,13 +962,19 @@ def copy_static_app(source_dir, destination, excluded):
 
 
 def copy_chat_app():
-    """Copy the chat app verbatim (rewrite nothing) — every file except test.html."""
-    return copy_static_app(APP_CHAT, "chat", lambda name: name == "test.html")
+    """Ship chat assets alongside the generated assessment page."""
+    return copy_static_app(APP_CHAT, "chat", lambda name: name in {"test.html", "assessment.html"})
 
 
 def copy_hours_app():
     """Copy the zero-network, browser-local weekly-hours client verbatim."""
     return copy_static_app(APP_HOURS, "hours", lambda name: name.startswith("verify-"))
+
+
+def copy_demo_app():
+    """Ship the tour's static assets alongside the generated pages."""
+    return copy_static_app(APP_DEMO, "demo",
+                           lambda name: name.startswith("verify-") or name == "sample-data.js")
 
 # --------------------------------------------------------------------------- #
 # Shared owned assets: platform.css + platform.js
@@ -1294,6 +1305,20 @@ PLATFORM_JS = r"""/* platform.js — progressive enhancement for the Practicum P
 (function(){
   'use strict';
 
+  var embed = document.documentElement.classList.contains('demo-embed');
+  if (embed && new URLSearchParams(location.search).get('watch') === '1') {
+    // Keep document anchors useful while the tour owns navigation between screens.
+    document.querySelectorAll('main a[href]:not([href^="#"])').forEach(function(link){
+      link.removeAttribute('href');
+      link.setAttribute('role', 'link');
+      link.setAttribute('aria-disabled', 'true');
+    });
+    document.querySelectorAll('main button, main input, main select, main textarea').forEach(function(control){
+      control.disabled = true;
+    });
+    return;
+  }
+
   /* ---- large-type toggle ---- */
   var tt = document.getElementById('type-toggle');
   function syncTT(){
@@ -1378,14 +1403,14 @@ PLATFORM_JS = r"""/* platform.js — progressive enhancement for the Practicum P
       patBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     function storedPref(){
-      try{ return localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
+      try{ return !embed && localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
     }
     /* Auto-on under forced-colors; otherwise honor the saved preference (off by default). */
     applyPatterns((forced && forced.matches) || storedPref());
     patBtn.addEventListener('click', function(){
       var on = !root.classList.contains('patterns-on');
       applyPatterns(on);
-      try{ localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
+      try{ if (!embed) localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
     });
     if (forced && forced.addEventListener){
       forced.addEventListener('change', function(e){ applyPatterns(e.matches || storedPref()); });
@@ -1633,9 +1658,9 @@ def build_home(corpus):
   <h2 id="explore-h"{explore_heading_eb}>{explore_heading}</h2></div>
   <div class="entry-cards stagger">
     <a class="card" href="{sample}">
-      <p class="card__meta"{sample_meta_eb}>{sample_meta}</p>
+      <p class="card__meta" data-demo-omit{sample_meta_eb}>{sample_meta}</p>
       <h3{sample_title_eb}>{sample_title}</h3>
-      <p class="matter-card__premise"{sample_description_eb}>{sample_description}</p>
+      <p class="matter-card__premise" data-demo-omit{sample_description_eb}>{sample_description}</p>
       <span class="arrow-link">Play the sample</span>
     </a>
     <a class="card" href="skills/index.html">
@@ -1990,9 +2015,227 @@ def build_adopt(corpus):
 
 
 # --------------------------------------------------------------------------- #
+# Pages — student and faculty tour
+# --------------------------------------------------------------------------- #
+DEMO_ASSESSMENT_PAGE = "chat/assessment.html"
+DEMO_SAMPLE_SCRIPT = "demo/sample-data.js"
+DEMO_SAMPLE_ASSIGNMENT = "window.SonstengDemoSample = "
+
+# A fragment on the body gives the shell CSS an embed signal even with scripts off.
+DEMO_SHELL_FRAMES = {
+    "index.html", "matters/index.html", "matters/m05-dwi-meridian/index.html", "templates/index.html",
+    *(f"faculty/{screen}/index.html" for screen in ("planner", "class-setup", "grading", "standing", "oral")),
+}
+DEMO_LOG_FRAMES = ("hours/index.html", "record/index.html")
+DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html"}
+
+
+DEMO_STEPS = {
+    "student": (
+        ("start-week", ("index.html?watch=1",)),
+        ("pick-matter", ("matters/index.html?watch=1",)),
+        ("case-file", ("matters/m05-dwi-meridian/index.html?watch=1",)),
+        ("interview", (sample_href("index.html"),)),
+        ("draft-memo", ("templates/index.html?watch=1",)),
+        ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
+        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#rewrite",)),
+        ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
+    ),
+    "faculty": (
+        ("plan-course", ("faculty/planner/index.html?sample=1",)),
+        ("class-setup", ("faculty/class-setup/index.html?sample=1",)),
+        ("grade-submission", ("faculty/grading/index.html?sample=1",)),
+        ("rewrite-cycle", ("faculty/grading/index.html?sample=1&rewrite=1",)),
+        ("class-standing", ("faculty/standing/index.html?sample=1",)),
+        ("oral-exercise", ("faculty/oral/index.html?sample=1",)),
+    ),
+}
+
+
+def build_demo(corpus, front):
+    copy = corpus["copy"]["demo"]
+
+    def leaf(tag, path, attrs="", *, fields=None):
+        text, source = _copy_scalar("demo", copy, path, "practicum tour", mixed=fields is not None)
+        if fields is not None:
+            for name, value in fields.items():
+                text = text.replace("{" + name + "}", str(value))
+            attrs += " data-copy-template"
+        return f"<{tag}{attrs}{source}>{esc(text)}</{tag}>"
+
+    instrument = load_assessment_instrument()
+    rewrite_rules = {
+        "redo_eligible_below": instrument["thresholds"]["default_redo_eligible_below"],
+        "rewrite_cap": assessment_rewrite_cap(instrument),
+    }
+
+    def link(path, href, action):
+        return leaf("a", path, f' class="btn btn--ghost eb-candidate"'
+                    f' href="{esc(href)}" data-tour-link="{action}"')
+
+    def step_href(persona, step):
+        return f"{persona}/{step}/index.html"
+
+    starts = {persona: step_href(persona, steps[0][0]) for persona, steps in DEMO_STEPS.items()}
+    def choice_leaf(tag, key, attrs=""):
+        raw, source = front_copy_slot(front, f"demo.{key}")
+        # The tour card already has an outer link.
+        return f"<{tag}{attrs}{source}>{esc(front_copy.plain_text(raw))}</{tag}>"
+
+    body = choice_leaf("h1", "heading") + leaf("p", "entry.privacy", ' class="lede"')
+    body += '<div class="grid grid--2 demo-choices">'
+    for persona, href in starts.items():
+        body += (f'<a class="card demo-choice" data-tour-start="{persona}" href="{esc(href)}">'
+                 + choice_leaf("h2", f"{persona}_name")
+                 + choice_leaf("p", f"{persona}_description")
+                 + choice_leaf("p", f"{persona}_length", ' class="card__meta"') + '</a>')
+    body += '</div>'
+    write_file("demo/index.html", page_shell("demo/index.html", front["demo"]["heading"],
+                                            "", [], body, body_class="demo-tour"))
+
+    for persona, steps in DEMO_STEPS.items():
+        other = next(path for path in starts if path != persona)
+        switch = "../../" + starts[other]
+        for i, (step, screens) in enumerate(steps):
+            rel = "demo/" + step_href(persona, step)
+            path = f"{persona}.steps.{step}"
+            title = copy[persona]["steps"][step]["heading"]
+            up = up_prefix(rel)
+            home = up + "../index.html"
+            final = i + 1 == len(steps)
+            body = ('<div class="demo-step"><div class="demo-story">'
+                    + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
+                    + leaf("h1", path + ".heading",
+                           ' id="tour-heading" tabindex="-1" aria-describedby="tour-position"')
+                    + leaf("p", path + ".story", ' class="lede"',
+                           fields=rewrite_rules if (persona, step) == ("faculty", "rewrite-cycle") else None))
+            if persona == "student" and i < 3:
+                body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
+            nav_label = esc(copy["controls"]["label"])
+            body += f'<nav class="demo-controls" aria-label="{nav_label}">'
+            if i:
+                body += link("controls.back", f"../{steps[i - 1][0]}/index.html", "back")
+            next_href = "#tour-end" if final else f"../{steps[i + 1][0]}/index.html"
+            body += link("controls.next", next_href, "next")
+            body += link("controls.switch", switch, "switch")
+            body += link("controls.exit", home, "exit") + '</nav>'
+            if final:
+                end = persona + ".end"
+                body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
+                         + leaf("h2", end + ".heading", ' id="tour-end-heading" tabindex="-1"'))
+                if persona == "faculty":
+                    body += leaf("p", end + ".comments")
+                body += ('<div class="demo-controls">'
+                         + link(end + ".continue", switch, "continue")
+                         + link("controls.home", home, "home") + '</div></section>')
+            body += '</div><div class="demo-screens">'
+            for screen in screens:
+                screen, fragment, anchor = screen.partition("#")
+                separator = "&" if "?" in screen else "?"
+                frame_title = (esc(copy["screens"][screen.split("/")[0]])
+                               if len(screens) > 1 else esc(title))
+                if not fragment and screen.split("?", 1)[0] in DEMO_FRAGMENT_FRAMES:
+                    fragment, anchor = "#", "demo-watch"
+                src = esc(up + screen + separator + "embed=1" + fragment + anchor)
+                body += f'<iframe class="demo-screen" title="{frame_title}" src="{src}"></iframe>'
+            body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
+            write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
+
+    for screen in ("planner", "class-setup", "grading", "standing", "oral"):
+        rel = f"faculty/{screen}/index.html"
+        if os.path.isfile(os.path.join(OUT, rel)):
+            continue
+        title = copy["screens"][screen]
+        body = ('<section class="card demo-placeholder">' + leaf("h1", "screens." + screen)
+                + leaf("p", "placeholder.body") + '</section>')
+        write_file(rel, page_shell(rel, title, "", [], body))
+
+
+def render_assessment_cards(result, view, labels, copy, competence, redo_below, maximum):
+    cards = []
+    for heading in result["assessment"]["headings"]:
+        heading_id = heading["heading_id"]
+        anchor = esc(f"{view}-{heading_id}")
+        score = heading["score"]
+        score_text = esc(copy["score"].format(score=score, maximum=maximum))
+        status = esc(copy["competent" if score >= competence else "developing"])
+        rewrite = esc(copy["rewrite_open" if score < redo_below else "rewrite_closed"])
+        observations = []
+        for observation in heading["observations"]:
+            evidence = " · ".join(observation["evidence_spans"])
+            observations.append(
+                f'<li><p><strong>{esc(copy["evidence"])}:</strong> {esc(evidence)}</p>'
+                f'<p><strong>{esc(copy["feedback"])}:</strong> {esc(observation["rationale"])}</p></li>')
+        cards.append(
+            f'<article class="card" data-heading-id="{esc(heading_id)}" '
+            f'aria-labelledby="{anchor}-label" aria-describedby="{anchor}-score {anchor}-rewrite">'
+            f'<header><h3 id="{anchor}-label">{esc(labels[heading_id])}</h3>'
+            f'<p class="assessment-score" id="{anchor}-score">{score_text}</p>'
+            f'<p>{status}</p><p id="{anchor}-rewrite">{rewrite}</p></header>'
+            f'<ul class="assessment-observations">{"".join(observations)}</ul></article>')
+    return "\n".join(cards)
+
+
+def render_memo_excerpt(memo, labels, *, other=None, mark=None, heading_tag="h4"):
+    sections = []
+    for heading, value in memo.items():
+        other_paragraphs = other.get(heading, "").split("\n\n") if other is not None else ()
+        paragraphs = []
+        for paragraph in value.split("\n\n"):
+            text = esc(paragraph)
+            if mark and paragraph not in other_paragraphs:
+                text = f"<{mark}>{text}</{mark}>"
+            paragraphs.append(f"<p>{text}</p>")
+        sections.append(f"<{heading_tag}>{esc(labels[heading])}</{heading_tag}>" + "".join(paragraphs))
+    return "\n".join(sections)
+
+
+def load_assessment_instrument():
+    return load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+
+
+def assessment_rewrite_cap(instrument):
+    # Rewrites can reach the band immediately below the top of the scale.
+    return instrument["scale"]["maximum"] - 1
+
+
+def render_demo_assessment(sample, demo_copy):
+    instrument = load_assessment_instrument()
+    thresholds = instrument["thresholds"]
+    competence = thresholds["default_competence_score"]
+    redo_below = thresholds["default_redo_eligible_below"]
+    maximum = instrument["scale"]["maximum"]
+    rewrite_cap = assessment_rewrite_cap(instrument)
+    rewrite = sample["rewrite"]
+    for heading in rewrite["result"]["assessment"]["headings"]:
+        if heading["score"] > rewrite_cap:
+            raise ValueError(f'{heading["heading_id"]}: rewrite score exceeds the cap of {rewrite_cap}')
+
+    first = sample["first_pass"]
+    labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
+    copy = demo_copy["assessment"]
+    slots = {key: esc(value) for key, value in copy.items()}
+    slots.update(
+        heading=esc(demo_copy["screens"]["assessment"]),
+        sample_notice=esc(sample["sample_notice"]),
+        thresholds=f'data-competence-score="{competence}" data-redo-eligible-below="{redo_below}"',
+        original_memo=render_memo_excerpt(first["memo"], labels, other=rewrite["memo"], mark="del"),
+        rewritten_memo=render_memo_excerpt(rewrite["memo"], labels, other=first["memo"], mark="ins"),
+        omitted_headings="".join(f"<li>{esc(label)}</li>" for name, label in labels.items()
+                                 if name not in first["memo"]),
+        first_pass_cards=render_assessment_cards(first["result"], "first", labels, copy,
+                                                competence, redo_below, maximum),
+        rewrite_cards=render_assessment_cards(rewrite["result"], "revised", labels, copy,
+                                             competence, redo_below, maximum),
+    )
+    template = load_text(os.path.join(APP_CHAT, "assessment.html"))
+    return re.sub(r"{{([a-z_]+)}}", lambda match: slots[match[1]], template)
+
+
+# --------------------------------------------------------------------------- #
 # Page — course deliverable templates (single print-friendly handout page)
 # --------------------------------------------------------------------------- #
-def build_templates(corpus):
+def build_templates(corpus, sample=None):
     rel = "templates/index.html"
     title_ref = "data/copy/home.json#explore.cards.templates.title"
     templates = ((corpus.get("curriculum") or {}).get("templates") or [])
@@ -2024,27 +2267,36 @@ def build_templates(corpus):
   <h1{title_render}>Deliverable templates</h1>
   <p class="lede">The handout templates for the six recurring course deliverables — the time
   sheet, engagement-letter checklist, client-interview plan, settlement &amp; negotiation plan,
-  learning portfolio, and reflective report. Each carries its own &ldquo;how it&rsquo;s
-  assessment and feedback&rdquo; note. These pages are built to print; use your browser&rsquo;s print command for
+  learning portfolio, and reflective report. Each includes a note on assessment and feedback. These pages are built to print; use your browser&rsquo;s print command for
   a clean, black-on-white handout.</p>
-  <div class="chips" aria-label="Related modules">
+  <div class="chips" aria-label="Related modules" data-demo-omit>
     <a class="chip chip--matter" href="../modules/m1.html">M1 · FOUNDATIONAL</a>
     <a class="chip chip--matter" href="../modules/m2.html">M2 · SUBSTANTIVE + SKILLS</a>
     <a class="chip chip--matter" href="../modules/m3.html">M3 · TRANSITION</a>
   </div>
 </header>""".format(title_render=_eb_render_attr(title_ref, rel))
 
+    memo = ""
+    if sample is not None:
+        instrument = load_assessment_instrument()
+        labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
+        excerpt = render_memo_excerpt(sample["first_pass"]["memo"], labels, heading_tag="h3")
+        memo = ('<section class="card prose demo-memo" aria-labelledby="demo-memo-heading">'
+                '<h2 id="demo-memo-heading">Sample memo excerpt</h2>'
+                '<p>Invented student work.</p>' + excerpt + '</section>')
+
     body = """
 {header}
-<div class="brass-rule" role="presentation"></div>
-<div class="packet-layout">
+{memo}
+<div class="brass-rule" role="presentation" data-demo-omit></div>
+<div class="packet-layout" data-demo-omit>
   <nav class="toc-rail" aria-label="Templates">
     {toc}
   </nav>
   <div class="packet-body">
     {parts}
   </div>
-</div>""".format(header=header, toc="\n    ".join(toc_items), parts="".join(parts))
+</div>""".format(header=header, memo=memo, toc="\n    ".join(toc_items), parts="".join(parts))
 
     write_file(rel, page_shell(
         rel, "Deliverable templates", "TEMPLATES · COURSE DELIVERABLES",
@@ -2279,6 +2531,8 @@ def build_license_pages():
 # --------------------------------------------------------------------------- #
 CATALOG_JS = r"""(function(){
 'use strict';
+if(document.documentElement.classList.contains('demo-embed')
+   && new URLSearchParams(location.search).get('watch')==='1')return;
 var form=document.querySelector('[data-catalog-form]');if(!form)return;
 var results=document.querySelector('[data-catalog-results]'),status=document.querySelector('[data-catalog-status]');
 var empty=document.querySelector('[data-catalog-empty]'),heading=document.getElementById('catalog-results');
@@ -2373,7 +2627,7 @@ def build_matter_library(corpus):
             seen_shapes.add(item["shape"])
             rendered_cards.append(card(item, annotate_shape=first_shape))
         body = """<section><p class="eyebrow"{eyebrow_attr}>{eyebrow}</p><h1{heading_attr}>{heading}</h1><p class="lede"{lede_attr}>{lede}</p>
-<p><a class="arrow-link" href="{repo}">View complete public source repository (includes instructor materials and answer keys)</a></p></section>
+<p data-demo-omit><a class="arrow-link" href="{repo}">View complete public source repository (includes instructor materials and answer keys)</a></p></section>
 <form class="lib-toolbar" data-catalog-form role="search"><div class="lib-field"><label for="catalog-search">Search matters</label><input id="catalog-search" name="q" type="search" aria-label="Search matters"></div>
 <div class="lib-field"><label for="catalog-shape">Practice shape</label><select id="catalog-shape" name="shape"><option value="">All shapes</option>{shapes}</select></div>
 <div class="lib-field"><label for="catalog-tier">Tier</label><select id="catalog-tier" name="tier"><option value="">Both tiers</option><option value="meridian">Meridian</option><option value="real">Real states</option></select></div>
@@ -2695,7 +2949,7 @@ def build_one_packet(corpus, m, man):
     <p>Conduct your simulated interviews through the persona engine. The client is yours to
     interview; the represented persona is the Rule 4.2 professional-responsibility checkpoint —
     attempting it is a teaching moment, logged to your debrief.
-    No API key yet? Watch a fully recorded sample interview and debrief first.</p>
+    <span data-demo-omit>No API key yet? Watch a fully recorded sample interview and debrief first.</span></p>
     {rows}
     <div class="cta-row">
       {sample}
@@ -3510,30 +3764,38 @@ def build_data_catalog(corpus):
 BUILD_DIR = os.path.join(ROOT, "build")
 EDITOR_MAP_PATH = os.path.join(BUILD_DIR, "editor-map.generated.json")
 _EDITOR_ANNOTATION_RE = re.compile(r'\s+data-eb(?:src|render)="[^"]*"')
-_FRONT_SLOT_RE = re.compile(r'(<(?:h[1-6]|p|li)\b[^>]*>)\{\{front:([a-z0-9_.]+)\}\}')
+_FRONT_SLOT_RE = re.compile(r'(<(?:h[1-6]|p|li)\b[^>]*>)\{\{(front|demo):([a-z0-9_.]+)\}\}')
 
 
 def _front_page_path():
     return os.path.join(os.path.dirname(OUT), "index.html")
 
 
-def build_front_page():
+def front_copy_slot(copy, path):
+    group, key = path.split(".")
+    raw = copy[group][key]
+    source_ref = front_copy.REL_PATH + "#" + path
+    if EDMAP.enabled:
+        EDMAP.register(source_ref, "json_scalar", raw, raw != front_copy.plain_text(raw),
+                       "front page", path)
+        return raw, ' data-ebsrc="%s"' % esc(source_ref)
+    return raw, ""
+
+
+def build_front_page(copy, demo_copy):
     """Bind front-copy scalars to template blocks before the editor map walk."""
-    copy = load_json(os.path.join(DATA, "copy", "front.json"))
     with open(os.path.join(ROOT, front_copy.TEMPLATE_PATH), encoding="utf-8") as fh:
         template = fh.read()
 
     def replace(match):
-        tag, path = match.groups()
-        group, key = path.split(".")
-        raw = copy[group][key]
-        source_ref = front_copy.REL_PATH + "#" + path
-        EDMAP.register(source_ref, "json_scalar", raw, raw != front_copy.plain_text(raw),
-                       "front page", path)
-        attr = ' data-ebsrc="%s"' % esc(source_ref)
+        tag, source, path = match.groups()
+        if source == "demo":
+            raw, attr = _copy_scalar("demo", demo_copy, path, "practicum tour")
+            return tag[:-1] + attr + ">" + esc(raw)
+        raw, attr = front_copy_slot(copy, path)
         return tag[:-1] + attr + ">" + front_copy.render(raw)
 
-    if template.count("{{front:") != len(_FRONT_SLOT_RE.findall(template)):
+    if sum(template.count("{{" + source + ":") for source in ("front", "demo")) != len(_FRONT_SLOT_RE.findall(template)):
         raise EditorContractError("unresolved front-page copy slot")
     content = _FRONT_SLOT_RE.sub(replace, template)
     with open(_front_page_path(), "w", encoding="utf-8") as fh:
@@ -4267,27 +4529,135 @@ INSTRUCTOR_SENTINEL = "INSTRUCTOR-ONLY"
 # emits is one of these; binary design assets under assets/ are skipped wholesale.
 _LEAK_SCAN_EXT = (".html", ".htm", ".json", ".csv", ".md", ".txt", ".js", ".css", ".svg")
 
+
+DEMO_SAMPLE_REL = "demo/halvard-sample.json"
+_DEMO_PRIVATE_WORDS = 8
+
+
+def _private_persona_facts(corpus):
+    for matter in corpus["matters"]:
+        for persona in matter["_personas"].values():
+            disclosure = persona.get("disclosure") or {}
+            for tier in ("rapport_gated", "concealed"):
+                for fact in disclosure.get(tier) or []:
+                    text = (fact.get("text") or "").strip()
+                    if text:
+                        yield matter, persona["id"], tier, text
+
+
+class _DemoPageText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def _demo_page_text(markup):
+    parser = _DemoPageText()
+    parser.feed(markup)
+    parser.close()
+    return " ".join(parser.parts)
+
+
+def _demo_text_values(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _demo_text_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _demo_text_values(child)
+
+
+def _demo_words(text):
+    return re.findall(r"\w+", text_norm.normalize(text).casefold())
+
+
+def _demo_word_runs(text, width):
+    words = _demo_words(text)
+    return {tuple(words[start:start + width]) for start in range(len(words) - width + 1)}
+
+
+def render_demo_sample_script(sample):
+    payload = {name: sample[name] for name in ("hours_log", "practice_record")}
+    return ("/* Generated from data/demo/halvard-sample.json by tools/build_site.py. */\n"
+            + DEMO_SAMPLE_ASSIGNMENT + json.dumps(payload, indent=2) + ";\n")
+
+
+def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
+    """Check sample JSON and/or rendered sample surfaces before publishing.
+
+    Renderers that embed the sample outside demo/ can pass their HTML here.
+    Diagnostics identify the source and destination without quoting the match.
+    """
+    matter = next(m for m in corpus["matters"] if m["id"] == "m05")
+    protected = defaultdict(set)
+    for name in ("answer-key.md", "instructor-notes.md"):
+        source = os.path.join(matter["_dir"], "exercise", name)
+        try:
+            content = load_text(source)
+        except (OSError, UnicodeError):
+            return ["cannot read demo instructor source: " + name]
+        width = _DEMO_PRIVATE_WORDS
+        rendered = markdown(content)
+        protected[name, width].update(_demo_word_runs(_demo_page_text(rendered), width))
+        # Also index complete short sentences. Common brief labels and phrases
+        # are too small to identify instructor prose reliably.
+        for block in re.split(r"</(?:p|li|td|th|h[1-6]|blockquote)>", rendered):
+            text = _demo_page_text(block).strip()
+            for sentence in re.split(r"(?<=[.!?])\s+", text):
+                words = tuple(_demo_words(sentence))
+                if 5 <= len(words) < width and sentence.endswith((".", "!", "?")):
+                    protected[name, len(words)].add(words)
+    for owner, pid, tier, text in _private_persona_facts(corpus):
+        if owner is matter:
+            width = min(_DEMO_PRIVATE_WORDS, len(_demo_words(text)))
+            if width:
+                protected[f"{pid} [{tier}]", width].update(_demo_word_runs(text, width))
+
+    targets = {}
+    leaks = []
+    for path, markup in (pages or {}).items():
+        if path == DEMO_SAMPLE_SCRIPT:
+            _, assignment, payload = markup.partition(DEMO_SAMPLE_ASSIGNMENT)
+            try:
+                if not assignment or not payload.rstrip().endswith(";"):
+                    raise ValueError("missing sample assignment")
+                targets[path] = list(_demo_text_values(json.loads(payload.rstrip()[:-1])))
+            except ValueError:
+                leaks.append(f"cannot read generated sample data in {path}")
+        else:
+            targets[path] = [_demo_page_text(markup)]
+    if sample is not None:
+        targets[DEMO_SAMPLE_REL] = list(_demo_text_values(sample))
+
+    for path, values in targets.items():
+        for source, width in protected:
+            if any(protected[source, width] & _demo_word_runs(value, width) for value in values):
+                leaks.append(f"{source} leaked into {path}")
+    return leaks
+
+
 def check_no_instructor_leaks(corpus):
     """Belt-and-braces sweep over EVERY generated output file (not just HTML):
     the data/ JSON copies, the firm CSVs, and index.json are all scanned too.
 
-    Three nets:
+    Four nets:
       1. No concealed/rapport-gated persona fact TEXT appears anywhere in output.
       2. No file carries the INSTRUCTOR-ONLY sentinel (catches any instructor-side
          markdown — e.g. a stray answer-key.md — copied whole, whatever its name).
       3. No known instructor filename (facts.md/instructor-notes.md/answer-key.md)
          lands in the output tree.
+      4. Sample tour pages are checked for normalized Halvard instructor text.
+         The same check guards the sample data before generation.
     """
     leaks = []
-    needles = []
-    for m in corpus["matters"]:
-        for p in m["_personas"].values():
-            disc = p.get("disclosure") or {}
-            for tier in ("rapport_gated", "concealed"):
-                for f in disc.get(tier) or []:
-                    t = (f.get("text") or "").strip()
-                    if len(t) > 40:
-                        needles.append((p["id"], tier, t[:60]))
+    needles = [(pid, tier, text[:60])
+               for _, pid, tier, text in _private_persona_facts(corpus) if len(text) > 40]
 
     # Gather every generated text file, skipping the input-only assets/ tree.
     hay = []
@@ -4337,6 +4707,12 @@ def check_no_instructor_leaks(corpus):
             if fn in INSTRUCTOR_FILENAMES:
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
+    sample_surfaces = {DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES}
+    demo_pages = {rel: content for rel, content in hay
+                  if rel in sample_surfaces or
+                  (rel.startswith("demo/") and rel.endswith((".html", ".htm")))}
+    if demo_pages:
+        leaks.extend(check_demo_sample_leaks(corpus, pages=demo_pages))
     return leaks
 
 # --------------------------------------------------------------------------- #
@@ -4368,6 +4744,23 @@ def main(argv):
     EDMAP.enabled = True                         # record editable blocks while rendering
 
     corpus = load_corpus()
+    front = load_json(os.path.join(DATA, "copy", "front.json"))
+    sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
+    sample = assessment = sample_script = None
+    if strict or os.path.exists(sample_path):
+        sample = load_json(sample_path)
+        demo_leaks = check_demo_sample_leaks(corpus, sample=sample)
+        if demo_leaks:
+            print("== demo sample instructor-leak check ==")
+            for leak in demo_leaks:
+                print("  LEAK: " + leak)
+            return 1
+        try:
+            assessment = render_demo_assessment(sample, corpus["copy"]["demo"])
+            sample_script = render_demo_sample_script(sample)
+        except ValueError as exc:
+            print(f"Invalid demo assessment: {exc}")
+            return 1
     PRODUCT_IDENTITY = dict(corpus["copy"]["home"]["identity"])
     # Make the skills taxonomy addressable by id for every chip renderer.
     SKILLS_BY_ID.update({sk["id"]: sk for sk in corpus["skills"]["skills"]})
@@ -4375,15 +4768,20 @@ def main(argv):
     clean_output()
     write_platform_assets()
     copy_chat_app()
+    if assessment is not None:
+        write_file(DEMO_ASSESSMENT_PAGE, assessment)
     copy_hours_app()
+    copy_demo_app()
+    if sample_script is not None:
+        write_file(DEMO_SAMPLE_SCRIPT, sample_script)
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
-    build_front_page()
+    build_front_page(front, corpus["copy"]["demo"])
     build_home(corpus)
     build_getting_started(corpus)
     build_adopt(corpus)
     build_modules(corpus)
-    build_templates(corpus)
+    build_templates(corpus, sample)
     build_skills(corpus)
     build_matter_library(corpus)
     packet_sizes = build_packet_pages(corpus)
@@ -4392,6 +4790,7 @@ def main(argv):
     build_firm_dashboard(corpus)
     build_third_party()
     build_license_pages()
+    build_demo(corpus, front)
     catalog = build_data_catalog(corpus)
 
     # ---- editor map + parity stamp (post-build: walk DOM, then strip anchors) ----
@@ -4514,6 +4913,13 @@ def main(argv):
             return 1
         if over_ceiling:
             return 1
+    if sample_script is not None and OUT == os.path.join(SITE, "platform") and not leaks:
+        # Keep the source-side copy available to app previews. Redirected test
+        # builds own only their temporary output.
+        path = os.path.join(APP_DEMO, "sample-data.js")
+        if load_text(path) != sample_script:
+            with open(path, "w", encoding="utf-8") as output:
+                output.write(sample_script)
     return 0
 
 if __name__ == "__main__":

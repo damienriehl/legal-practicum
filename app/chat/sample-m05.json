@@ -1,5 +1,4 @@
 {
-  "_comment": "SCRIPTED SAMPLE consultation for the keyless demo (?sample=1). Hand-authored, pedagogically-worked replay of a client interview with Devon R. Halvard (m05). This is NOT a live AI transcript and is NOT student data — it is a fixed recording played back turn-by-turn by chat.js so the platform can be experienced before any API key exists. Every fact spoken by the client anchors to data/matters/m05-dwi-meridian/facts.md and the persona's disclosure tiers in personas/halvard.json. The client is played distressed-and-guarded per the persona: he minimizes, holds back what embarrasses him, and opens up only as trust is earned on screen. The concealed whiskey-shot fact (m05.fact.008) is never revealed; two revealed-if-asked topics and one rapport-gated fact are deliberately left un-elicited so the debrief has honest misses to teach from.",
   "schema_version": "1.0.0",
   "matter_id": "m05",
   "persona_id": "m05.per.halvard",

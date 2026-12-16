@@ -37,6 +37,7 @@
      to render the managed widget. One widget covers DEV + PROD hostnames, so the
      same sitekey works in both environments. -->
 <meta name="turnstile-sitekey" content="0x4AAAAAAD4uPMN8eNwzYvAy">
+<meta name="sonsteng-turnstile-loader" content="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstileCallback&amp;render=explicit">
 
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
@@ -45,8 +46,9 @@
 <script src="type-preference.js"></script>
 <link rel="stylesheet" href="../assets/fonts.css">
 <link rel="stylesheet" href="../assets/theme.css">
+<link rel="stylesheet" href="../demo/tour.css">
 </head>
-<body>
+<body id="demo-watch">
   <!-- chat.js builds the entire consultation room into this root (createElement/textContent only). -->
   <div id="chat-root" data-mode="live"></div>
   <noscript>
@@ -58,10 +60,6 @@
     <a href="../about/content-license.html">CONTENT: CC BY 4.0</a> ·
     <a href="../about/code-license.html">CODE: MIT</a>
   </footer>
-  <!-- Turnstile bot-gate: explicit render so chat.js controls the widget and
-       reads its token before minting a session. onload fires window.
-       onloadTurnstileCallback (defined in chat.js). async+defer: non-blocking. -->
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstileCallback&render=explicit" async defer></script>
   <script src="../record/record-core.js"></script>
 <script src="../record/record-storage.js"></script>
 <script src="byok.js"></script>

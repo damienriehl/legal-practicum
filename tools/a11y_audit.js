@@ -24,13 +24,15 @@
      LANDMARKS + LANG   <html lang>, a main landmark, a page title.
 
    Run:  DISPLAY=:0 node tools/a11y_audit.js [url ...]
-   With no arguments it sweeps the local built site over file://, including
-   the editor overlay on non-interactive platform pages in both type modes.
+   With no arguments it sweeps the local built site in both type modes.
+   The tour uses a loopback server so the parent can initialize its frames.
+   Other pages use file:// and include the editor overlay where applicable.
    Exit code is 1 if any FAIL-level finding survives, so it can gate a build.
    Accepted WARN policy is recorded in docs/uat/accessibility-conformance.md.
    ============================================================================ */
 const path = require('path');
 const fs = require('fs');
+const {serveSite} = require('./serve_built_site.js');
 
 function loadPuppeteer() {
   const candidates = [
@@ -46,12 +48,10 @@ function loadPuppeteer() {
   throw new Error('Puppeteer unavailable (set PUP_DIR or install puppeteer)');
 }
 
-const puppeteer = loadPuppeteer();
-
 const REPO = path.resolve(__dirname, '..');
 const SITE = path.join(REPO, 'site', 'platform');
 const MATRIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'platform_browser_matrix.json'), 'utf8'));
-const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path);
+const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path).concat(MATRIX.tourSteps);
 const PITCH = 'file://' + path.join(REPO, 'site', 'index.html');
 const EDITOR_HARNESS = 'file://' + path.join(REPO, 'app', 'editor', 'test-harness.html');
 const EDITOR_CSS = path.join(REPO, 'app', 'editor', 'editor.css');
@@ -106,6 +106,23 @@ const AUDIT = function (focusTarget) {
     const v = el.getAttribute('data-a11y');
     return v === 'essential-size' || v === 'equivalent-table';
   }
+  // A pointer press anywhere on a label activates its native checkbox or
+  // radio, so the label's box is part of that control's target (WCAG 2.5.8
+  // measures the region that responds, not the glyph). Disabled controls keep
+  // the same geometry. Other controls are measured by their own box.
+  function targetRect(el) {
+    const own = el.getBoundingClientRect();
+    if (el.tagName !== 'INPUT' || !['checkbox', 'radio'].includes(el.type)) return own;
+    const boxes = [own];
+    for (const item of el.labels || []) {
+      if (!visible(item) || getComputedStyle(item).pointerEvents === 'none') continue;
+      for (const box of item.getClientRects()) boxes.push(box);
+    }
+    // Each box must itself be pressable; take the largest single one so two
+    // small boxes far apart cannot add up to a pass.
+    return boxes.reduce((best, box) =>
+      Math.min(box.width, box.height) > Math.min(best.width, best.height) ? box : best);
+  }
   function visible(el) {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
@@ -128,10 +145,7 @@ const AUDIT = function (focusTarget) {
     const id = el.getAttribute('aria-labelledby');
     if (id) { const t = document.getElementById(id); if (t) bits.push((t.textContent || '').trim()); }
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
-      if (el.id) {
-        const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-        if (l) bits.push((l.textContent || '').trim());
-      }
+      for (const label of el.labels || []) bits.push((label.textContent || '').trim());
       bits.push(el.getAttribute('placeholder'));
     }
     return bits.filter(Boolean).join(' ').trim();
@@ -201,7 +215,7 @@ const AUDIT = function (focusTarget) {
     if (!visible(el)) return;
     const name = label(el);
     if (!name) add('FAIL', 'accessible-name', 'interactive control announces nothing', where(el));
-    const r = el.getBoundingClientRect();
+    const r = targetRect(el);
     const inline = el.tagName === 'A' && getComputedStyle(el).display.indexOf('inline') === 0;
     if (sizeException(el)) {
       exceptions++;
@@ -249,86 +263,148 @@ const AUDIT = function (focusTarget) {
   return findings;
 };
 
-(async () => {
+async function auditTourFrames(page, mode) {
+  const screens = await page.$$('iframe.demo-screen');
+  if (!screens.length) throw new Error('tour step is missing its framed screen');
+  const results = [];
+  for (const screen of screens) {
+    const frame = await screen.contentFrame();
+    if (!frame) throw new Error('tour screen has no frame document');
+    await frame.waitForFunction((large) =>
+      document.documentElement.classList.contains('demo-embed') &&
+      document.documentElement.classList.contains('type-lg') === large, {}, mode === 'large');
+    if (new URL(frame.url(), 'http://localhost').pathname.endsWith('/chat/index.html')) {
+      await frame.waitForSelector('.sample-banner__controls button:not(:disabled)', {visible: true});
+    }
+    await frame.evaluate(() => document.fonts.ready.then(() => true));
+    results.push({url: frame.url(), findings: await frame.evaluate(AUDIT)});
+  }
+  return results;
+}
+
+module.exports = {AUDIT, auditTourFrames};
+
+if (require.main === module) (async () => {
+  const puppeteer = loadPuppeteer();
   const args = process.argv.slice(2);
   const explicitTargets = args.length > 0;
-  const targets = explicitTargets ? args
-    : DEFAULT_PAGES.map((p) => 'file://' + path.join(SITE, p)).concat([PITCH, EDITOR_HARNESS]);
   const browser = await puppeteer.launch({
     headless: process.env.HEADFUL !== '1' && process.env.HEADLESS !== '0', args: ['--no-sandbox', '--window-size=1280,900'],
     executablePath: process.env.CHROME_BIN || process.env.CHROMIUM_PATH || '/snap/bin/chromium', defaultViewport: { width: 1280, height: 900 },
     userDataDir: path.join('/tmp', `sonsteng-a11y-${process.pid}`),
   });
-  let fails = 0, warns = 0;
-  const report = [];
-  const cases = targets.flatMap((url) => {
-    if (explicitTargets || url === PITCH) return [{url, mode:'baseline'}];
-    return MATRIX.typeModes.flatMap((mode) => {
-      const baseline = {url, mode};
-      return url === EDITOR_HARNESS
-        ? [baseline, {url: url + '?scenario=auto_apply_paused', mode, warnBanner:true}]
-        : [baseline, {url, mode, overlay:true}];
-    });
-  });
-  for (const {url, mode, overlay, warnBanner} of cases) {
-    const page = await browser.newPage();
-    try {
-      await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
-      await page.evaluateOnNewDocument((large) => localStorage.setItem('sonsteng-type-lg', large ? '1' : '0'), mode === 'large');
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
-      if (warnBanner) {
-        await page.waitForSelector('.editor-banner--warn .editor-banner__tag', {visible:true});
-      }
-      if (overlay) {
-        // Mirror installLockedPassages on real page surfaces, including the footer.
-        await page.evaluate((css) => {
-          // HeadInjector prepends editor CSS, so site styles win cascade ties.
-          const style = document.createElement('style');
-          style.textContent = css;
-          document.head.prepend(style);
-          document.querySelectorAll('[data-eb-locked]').forEach((el) => {
-            el.classList.add('eb--locked');
-            el.setAttribute('role', 'button');
-            el.setAttribute('tabindex', '0');
-          });
-        }, fs.readFileSync(EDITOR_CSS, 'utf8'));
-      }
-      await page.evaluate(() => document.fonts ? document.fonts.ready : Promise.resolve());
-      const largeActive = await page.evaluate(() => document.documentElement.classList.contains('type-lg'));
-      if (largeActive !== (mode === 'large')) {
-        throw new Error(`type mode mismatch: expected ${mode}, class type-lg=${largeActive}`);
-      }
-      const findings = await page.evaluate(AUDIT);
-      if (overlay) {
-        // Establish keyboard modality before focusing each locked value.
-        await page.keyboard.press('Tab');
-        for (const locked of await page.$$('[data-eb-locked]')) {
-          await locked.focus();
-          findings.push(...await page.evaluate(AUDIT, locked));
-        }
-      }
-      const f = findings.filter((x) => x.level === 'FAIL');
-      const w = findings.filter((x) => x.level === 'WARN');
-      // NOTE-level entries are reasoned exceptions, printed but never counted.
-      fails += f.length; warns += w.length;
-      const short = url.replace('file://' + SITE + '/', '').replace(/^https?:\/\//, '');
-      report.push({ url: short, mode, overlay: !!overlay, warnBanner: !!warnBanner, findings });
-      console.log(`\n=== ${short} [${mode}${overlay ? ', editor-overlay' : ''}${warnBanner ? ', editor-warn' : ''}] — ${f.length} FAIL, ${w.length} WARN`);
-      const shown = new Set();
-      findings.forEach((x) => {
-        const k = x.check + '|' + x.detail;
-        if (shown.has(k)) return;
-        shown.add(k);
-        console.log(`  ${x.level}  ${x.check}: ${x.detail}${x.sample ? '  [' + x.sample + ']' : ''}`);
-      });
-    } catch (e) {
-      console.log(`\n=== ${url} — ERROR ${e.message}`);
-      fails++;
+  let hosted;
+  try {
+    const targets = explicitTargets ? args
+      : DEFAULT_PAGES.map((p) => 'file://' + path.join(SITE, p)).concat([PITCH, EDITOR_HARNESS]);
+    const tourSteps = new Set(MATRIX.tourSteps);
+    const isTourStep = (url) => {
+      const address = new URL(url);
+      const route = address.protocol === 'file:'
+        ? path.relative(SITE, decodeURIComponent(address.pathname))
+        : address.pathname.replace(/^\/platform\//, '');
+      return tourSteps.has(route);
+    };
+    if (targets.some((url) => url.startsWith('file:') && isTourStep(url))) {
+      hosted = await serveSite();
     }
-    await page.close();
+    let fails = 0, warns = 0;
+    let frameCount = 0;
+    const report = [];
+    const cases = targets.flatMap((url) => {
+      if (isTourStep(url)) {
+        if (url.startsWith('file:')) {
+          const route = path.relative(SITE, decodeURIComponent(new URL(url).pathname));
+          url = hosted.base + '/platform/' + route;
+        }
+        return MATRIX.typeModes.flatMap((mode) => {
+          const baseline = {url, mode, tour: true};
+          return explicitTargets ? [baseline] : [baseline, {...baseline, overlay: true}];
+        });
+      }
+      if (explicitTargets || url === PITCH) return [{url, mode:'baseline'}];
+      return MATRIX.typeModes.flatMap((mode) => {
+        const baseline = {url, mode};
+        return url === EDITOR_HARNESS
+          ? [baseline, {url: url + '?scenario=auto_apply_paused', mode, warnBanner:true}]
+          : [baseline, {...baseline, overlay: true}];
+      });
+    });
+    for (const {url, mode, tour, overlay, warnBanner} of cases) {
+      const page = await browser.newPage();
+      try {
+        await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+        await page.evaluateOnNewDocument((large) => {
+          if (window === window.top) localStorage.setItem('sonsteng-type-lg', large ? '1' : '0');
+        }, mode === 'large');
+        await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
+        if (warnBanner) {
+          await page.waitForSelector('.editor-banner--warn .editor-banner__tag', {visible:true});
+        }
+        if (overlay) {
+          // Mirror installLockedPassages on real page surfaces, including the footer.
+          await page.evaluate((css) => {
+            // HeadInjector prepends editor CSS, so site styles win cascade ties.
+            const style = document.createElement('style');
+            style.textContent = css;
+            document.head.prepend(style);
+            document.querySelectorAll('[data-eb-locked]').forEach((el) => {
+              el.classList.add('eb--locked');
+              el.setAttribute('role', 'button');
+              el.setAttribute('tabindex', '0');
+            });
+          }, fs.readFileSync(EDITOR_CSS, 'utf8'));
+        }
+        await page.evaluate(() => document.fonts ? document.fonts.ready : Promise.resolve());
+        const largeActive = await page.evaluate(() => document.documentElement.classList.contains('type-lg'));
+        if (largeActive !== (mode === 'large')) {
+          throw new Error(`type mode mismatch: expected ${mode}, class type-lg=${largeActive}`);
+        }
+        const findings = await page.evaluate(AUDIT);
+        if (overlay) {
+          // Establish keyboard modality before focusing each locked value.
+          await page.keyboard.press('Tab');
+          for (const locked of await page.$$('[data-eb-locked]')) {
+            await locked.focus();
+            findings.push(...await page.evaluate(AUDIT, locked));
+          }
+        }
+        const frames = tour ? await auditTourFrames(page, mode) : [];
+        frameCount += frames.length;
+        for (const frame of frames) {
+          findings.push(...frame.findings.map((finding) => ({...finding, frame: frame.url})));
+        }
+        const f = findings.filter((x) => x.level === 'FAIL');
+        const w = findings.filter((x) => x.level === 'WARN');
+        // NOTE-level entries are reasoned exceptions, printed but never counted.
+        fails += f.length; warns += w.length;
+        const short = url.replace('file://' + SITE + '/', '').replace(/^https?:\/\//, '');
+        report.push({ url: short, mode, overlay: !!overlay, warnBanner: !!warnBanner, findings });
+        console.log(`\n=== ${short} [${mode}${overlay ? ', editor-overlay' : ''}${warnBanner ? ', editor-warn' : ''}] — ${f.length} FAIL, ${w.length} WARN`);
+        const shown = new Set();
+        findings.forEach((x) => {
+          const k = [x.frame, x.check, x.detail].join('|');
+          if (shown.has(k)) return;
+          shown.add(k);
+          console.log(`  ${x.level}  ${x.frame ? x.frame + ' ' : ''}${x.check}: ${x.detail}${x.sample ? '  [' + x.sample + ']' : ''}`);
+        });
+      } catch (e) {
+        console.log(`\n=== ${url} — ERROR ${e.message}`);
+        fails++;
+      }
+      await page.close();
+    }
+    console.log(`\n===== A11Y AUDIT: ${fails} FAIL, ${warns} WARN across ${cases.length} page/mode case(s) and ${frameCount} frame audits =====`);
+    fs.writeFileSync(path.join(REPO, 'build', 'a11y-audit.json'), JSON.stringify(report, null, 2));
+    process.exitCode = fails ? 1 : 0;
+  } finally {
+    try {
+      await browser.close();
+    } finally {
+      if (hosted) await new Promise((resolve) => hosted.server.close(resolve));
+    }
   }
-  console.log(`\n===== A11Y AUDIT: ${fails} FAIL, ${warns} WARN across ${cases.length} page/mode case(s) =====`);
-  fs.writeFileSync(path.join(REPO, 'build', 'a11y-audit.json'), JSON.stringify(report, null, 2));
-  await browser.close();
-  process.exit(fails ? 1 : 0);
-})();
+})().catch((error) => {
+  console.error('A11Y AUDIT ERROR:', error.message);
+  process.exitCode = 1;
+});

@@ -1,12 +1,16 @@
 (function () {
   'use strict';
   var H=window.HoursLog, KEY='sonsteng.weekly-hours.v1', mode='memory', store=null, selectedStore=null, state=null, documents=[], futureRaw=null, touchedWeeks=new Set();
+  var embed=document.documentElement.classList.contains('demo-embed');
+  var query=new URLSearchParams(location.search), sampleMode=embed&&query.get('sample')==='1';
+  var watch=sampleMode&&query.get('watch')==='1';
   function $(id){return document.getElementById(id);} function announce(s){$('announcer').textContent='';setTimeout(function(){$('announcer').textContent=s;},0);}
   function iso(d){return d.toISOString().slice(0,10);} function monday(d){var x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x;}
   function blank(start){var end=new Date(start);end.setDate(end.getDate()+6);return {schema_version:1,learner_id:'',offering_id:'',week:{start:iso(start),end:iso(end)},entries:[],contribution_log:[]};}
   function id(prefix){return prefix+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);}
   function probe(backing){try{var k=KEY+'.probe';backing.setItem(k,'1');backing.removeItem(k);return true;}catch(e){return false;}}
-  function choose(which){mode=which;selectedStore=which==='persistent'?window.localStorage:window.sessionStorage;store=selectedStore;if(!probe(store)){mode='memory';store=null;$('storage-status').textContent='Browser storage is unavailable. Your draft remains in memory: export it before closing this tab.';announce('Storage unavailable. Export-only mode active.');}else $('storage-status').textContent=which==='persistent'?'Autosave: persistent on this device.':'Autosave: this tab only.';$('disclosure').hidden=true;$('editor').hidden=false;load();}
+  function choose(which){mode=which;selectedStore=which==='persistent'?window.localStorage:window.sessionStorage;store=selectedStore;if(!probe(store)){mode='memory';store=null;$('storage-status').textContent='Browser storage is unavailable. Your draft remains in memory: export it before closing this tab.';announce('Storage unavailable. Export-only mode active.');}else $('storage-status').textContent=which==='persistent'?'Autosave: persistent on this device.':'Autosave: this tab only.';openEditor();}
+  function openEditor(){$('disclosure').hidden=true;$('editor').hidden=false;load();}
   function load(){var raw=null,active='';try{raw=store&&store.getItem(KEY);}catch(e){} if(raw){var read=H.readEnvelope(raw);if(read.status==='ok'){documents=read.envelope.documents;documents.forEach(function(d){if(d.learner_id||d.offering_id||d.entries.length||d.contribution_log.length)touchedWeeks.add(d.week.start);});active=read.envelope.active_week_start;}else{futureRaw=read.raw;$('export-raw').hidden=false;state=blank(monday(new Date()));$('storage-status').textContent=read.status==='future'?'Newer saved data was found and byte-preserved. This client will not overwrite it; export the raw record or clear after confirmation.':'Malformed saved data was quarantined and will not be overwritten. Export raw data or reset.';announce('Saved data quarantined.');}} if(!state){state=documents.find(function(d){return d.week&&d.week.start===active;})||blank(monday(new Date()));}render();}
   function el(tag,text,cls){var n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
   function field(label,value,type,onchange){var l=el('label',label),x=document.createElement(type==='textarea'?'textarea':'input');if(type&&type!=='textarea')x.type=type;x.value=value==null?'':value;x.addEventListener('input',function(){onchange(type==='number'?Number(x.value):type==='checkbox'?x.checked:x.value);save();});if(type==='checkbox'){x.checked=!!value;x.value='';}l.appendChild(x);return l;}
@@ -17,7 +21,28 @@
   function download(name,text,type){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href);},0);announce(name+' exported.');}
   function exportJSON(){var d=validDocument();if(d)download('weekly-hours-'+d.week.start+'.json',JSON.stringify(d,null,2)+'\n','application/json');}
   function shift(days){save(false);var d=new Date(state.week.start+'T12:00:00');d.setDate(d.getDate()+days);var start=iso(d),identity=[state.learner_id,state.offering_id],existing=documents.find(function(x){return x.week&&x.week.start===start;});state=existing||blank(d);if(!existing){state.learner_id=identity[0];state.offering_id=identity[1];}render();save(false);announce('Week changed to '+state.week.start+'.');}
-  document.querySelectorAll('[data-mode]').forEach(function(b){b.addEventListener('click',function(){choose(b.getAttribute('data-mode'));});});
+  if(sampleMode){
+    $('disclosure').hidden=true;
+    state=window.SonstengDemoSample?.hours_log;
+    if(!state){
+      $('sample-unavailable').hidden=false;
+      return;
+    }
+    documents=[state];
+    document.querySelector('.demo-sample').hidden=false;
+    openEditor();
+    if(watch){
+      var editor=$('editor');
+      editor.querySelectorAll('button, input, textarea').forEach(function(control){control.disabled=true;});
+      editor.querySelector('details').hidden=true;
+      $('validation').hidden=true;
+      return;
+    }
+  }else if(embed){
+    openEditor();
+  }else{
+    document.querySelectorAll('[data-mode]').forEach(function(b){b.addEventListener('click',function(){choose(b.getAttribute('data-mode'));});});
+  }
   $('learner-id').addEventListener('input',function(){state.learner_id=this.value;save();});$('offering-id').addEventListener('input',function(){state.offering_id=this.value;save();});
   $('previous-week').addEventListener('click',function(){shift(-7);});$('next-week').addEventListener('click',function(){shift(7);});
   $('add-entry').addEventListener('click',function(){state.entries.push({id:id('entry'),date:state.week.start,project:'',matter:'',activity:'',worked_hours:0,billable_hours:0,class_time:false,narrative:''});render();save();});

@@ -9,12 +9,14 @@
 <link rel="stylesheet" href="../assets/theme.css">
 <link rel="stylesheet" href="../platform.css">
 <link rel="stylesheet" href="hours.css">
+<link rel="stylesheet" href="../demo/tour.css">
 <script src="../assets/type-preference.js"></script>
 <script src="../platform.js" defer></script>
 <script src="hours-core.js" defer></script>
+<script src="../demo/sample-data.js" defer></script>
 <script src="hours.js" defer></script>
 </head>
-<body>
+<body id="demo-watch">
 <a class="skip-link" href="#main">Skip to hours log</a>
 <header class="masthead">
   <div class="masthead__inner">
@@ -24,9 +26,11 @@
   </div>
 </header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../index.html">Home</a><span class="sep" aria-hidden="true">/</span><span>Hours</span></nav>
-<main id="main" class="wrap hours-app" tabindex="-1">
+<main id="main" class="wrap hours-app demo-app" tabindex="-1">
   <h1>Weekly hours log</h1>
   <p class="lede">Record the time you worked and the time you could bill. The gap is part of the lesson.</p>
+  <p class="eyebrow demo-sample" hidden>Sample · invented entries</p>
+  <p id="sample-unavailable" role="status" hidden>Sample entries are unavailable.</p>
   <section id="disclosure" class="notice" aria-labelledby="privacy-title">
     <h2 id="privacy-title">Choose where this browser keeps your records</h2>
     <p>Hours records are sensitive educational data. They are never sent to this site or a server. Persistent mode stores them on this device until you clear them; do not use it on a shared device.</p>

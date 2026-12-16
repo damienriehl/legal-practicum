@@ -22,6 +22,7 @@
 
   /* ---------- config (query params + <meta>) ------------------------------- */
   var Q = new URLSearchParams(location.search);
+  var embed = document.documentElement.classList.contains('demo-embed');
   function meta(name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.content : ''; }
   var cfg = {
     matter_id: Q.get('matter') || '',
@@ -33,7 +34,7 @@
     represented: Q.get('represented') === '1',
     bypass: Q.get('bypass') || '',           // forwarded on /session ONLY; never logged/rendered
     apiParam: Q.get('api') || '',
-    sample: Q.get('sample') === '1'          // scripted-replay demo: no API, no key, no session
+    sample: embed || (Q.get('embed') !== '1' && Q.get('sample') === '1')
   };
 
   /* ---------- API base resolution chain ------------------------------------
@@ -46,12 +47,14 @@
     if (mt) return mt.replace(/\/+$/, '');
     return '/api';
   }
-  if (cfg.apiParam) { try { localStorage.setItem('sonsteng_api', cfg.apiParam.replace(/\/+$/, '')); } catch (e) {} }
+  if (!embed && cfg.apiParam) { try { localStorage.setItem('sonsteng_api', cfg.apiParam.replace(/\/+$/, '')); } catch (e) {} }
 
   /* ---------- storage: probe-write with in-memory fallback ----------------- */
   function makeStore(backing) {
     var mem = {}, live = false;
-    try { var k = '__ss_probe__'; backing.setItem(k, '1'); backing.removeItem(k); live = true; } catch (e) { live = false; }
+    if (backing) {
+      try { var k = '__ss_probe__'; backing.setItem(k, '1'); backing.removeItem(k); live = true; } catch (e) { live = false; }
+    }
     return {
       live: live,
       get: function (k) { try { return live ? backing.getItem(k) : (k in mem ? mem[k] : null); } catch (e) { return (k in mem ? mem[k] : null); } },
@@ -59,8 +62,8 @@
       del: function (k) { try { if (live) backing.removeItem(k); else delete mem[k]; } catch (e) { delete mem[k]; } }
     };
   }
-  var SS = makeStore(window.sessionStorage);   // per-tab: session + transcript
-  var LS = makeStore(window.localStorage);     // cross-tab: type-lg pref, api
+  var SS = makeStore(embed ? null : window.sessionStorage);   // per-tab: session + transcript
+  var LS = makeStore(embed ? null : window.localStorage);     // cross-tab: type-lg pref, api
 
   var K_SESS = 'sonsteng_sess';
   var K_TURNS = 'sonsteng_turns';
@@ -233,7 +236,7 @@
     '.chat-topbar .segmented-toggle button{min-height:44px;display:inline-flex;align-items:center}',
     '.chat-head h1{font-size:var(--fs-xl);margin:var(--sp-3) 0 var(--sp-2)}',
     '.chat-head .who{font-family:var(--font-body);color:var(--ink-soft);margin:0}',
-    '.chat-head .who .role{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-left:.5em}',
+    '.chat-head .who .role{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint-text);margin-left:.5em}',
     '.turn-counter{font-variant-numeric:tabular-nums}',
     '.stream{margin:var(--sp-8) 0 0}',
     '.msg{margin:var(--sp-6) 0;display:flex;flex-direction:column}',
@@ -290,7 +293,7 @@
     '.sample-banner__tag{font-style:normal;font-weight:700}',
     '.sample-banner__note{font-family:var(--font-body);font-style:italic;color:var(--ink-soft);font-size:var(--fs-sm);margin:var(--sp-2) 0 var(--sp-3);max-width:62ch}',
     '.sample-banner__controls{display:flex;gap:var(--sp-3);align-items:center;flex-wrap:wrap}',
-    '.sample-banner__status{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-left:auto}',
+    '.sample-banner__status{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint-text);margin-left:auto}',
     '.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}'
   ].join('\n');
 
@@ -336,7 +339,7 @@
     top.appendChild(tg);
     wrap.appendChild(top);
     refs.typeStd = bStd; refs.typeLg = bLg;
-    if (/^\.\.\/matters\/[a-z0-9-]+\/$/.test(cfg.packet)) {
+    if (!embed && /^\.\.\/matters\/[a-z0-9-]+\/$/.test(cfg.packet)) {
       var back = el('a', 'label', '← Back to the matter'); back.href = cfg.packet;
       wrap.appendChild(back);
     }
@@ -422,9 +425,12 @@
 
     /* export card */
     var exp = el('div', 'export card');
+    exp.hidden = embed && cfg.sample;
     exp.appendChild(el('div', 'export__meta', 'TRANSCRIPT · BROWSER-ONLY'));
     exp.appendChild(el('h2', null, 'Take your transcript with you'));
-    exp.appendChild(el('p', null, 'Your conversation lives only in this browser tab. Copy or download it before you close the window.'));
+    exp.appendChild(el('p', null, embed && cfg.sample
+      ? 'Copy or download this sample transcript before you leave.'
+      : 'Your conversation lives only in this browser tab. Copy or download it before you close the window.'));
     var erow = el('div', 'tools__row');
     var copyBtn = el('button', 'btn btn--ghost', 'Copy transcript'); copyBtn.type = 'button';
     var dlBtn = el('button', 'btn btn--ghost', 'Download .md'); dlBtn.type = 'button';
@@ -433,7 +439,7 @@
     var copyStatus = el('p', 'export__meta'); copyStatus.setAttribute('aria-live', 'polite'); copyStatus.style.marginTop = 'var(--sp-3)';
     exp.appendChild(copyStatus);
     tools.appendChild(exp);
-    refs.copyBtn = copyBtn; refs.dlBtn = dlBtn; refs.copyStatus = copyStatus;
+    refs.exportCard = exp; refs.copyBtn = copyBtn; refs.dlBtn = dlBtn; refs.copyStatus = copyStatus;
 
     /* mount point for debrief view */
     var debriefMount = el('div'); debriefMount.id = 'debrief-mount';
@@ -442,6 +448,7 @@
 
     /* privacy note (always visible, expandable) */
     var priv = el('details', 'privacy'); priv.open = false;
+    priv.hidden = embed;
     var sum = el('summary', null, 'Privacy & how this works');
     priv.appendChild(sum);
     priv.appendChild(el('p', null, 'Transcripts are never stored on our servers — they live only in this browser tab (they survive a refresh but not closing the tab). Your conversation is processed through Anthropic’s API to generate the client’s replies, subject to Anthropic’s data-retention policy. Our server logs metadata only (salted-hashed IP, token counts, timestamps) — never message content and never the URL.'));
@@ -1036,6 +1043,7 @@
       var lab = el('label', 'sr-only', 'Your reflection'); lab.setAttribute('for', 'reflect-input');
       rf.appendChild(lab);
       var rta = el('textarea'); rta.id = 'reflect-input';
+      if (embed) rta.setAttribute('autocomplete', 'off');
       rta.setAttribute('placeholder', 'Write your reflection here — it will be included when you copy or download your transcript.');
       rf.appendChild(rta);
       refs.reflect = rta;
@@ -1229,7 +1237,8 @@
     // Strip live-only affordances; the composer is a labeled dead-end in a replay.
     if (refs.chambers) { refs.chambers.remove(); refs.chambers = null; }
     disableInput();
-    refs.input.setAttribute('placeholder', 'This is a replay — add a key to interview the client yourself');
+    if (embed) refs.form.hidden = true;
+    else refs.input.setAttribute('placeholder', 'This is a replay — add a key to interview the client yourself');
     refs.input.value = '';
     // the live "Prepare debrief" button would call the API — the replay renders its own
     if (refs.debriefBtn) refs.debriefBtn.style.display = 'none';
@@ -1259,11 +1268,13 @@
     b.setAttribute('aria-label', 'Scripted sample controls');
 
     var label = el('div', 'sample-banner__label');
-    label.appendChild(el('span', 'sample-banner__tag', 'SCRIPTED SAMPLE'));
-    label.appendChild(el('span', null, 'a recorded consultation, not a live AI client'));
+    label.appendChild(el('span', 'sample-banner__tag', embed ? 'Sample · recorded' : 'SCRIPTED SAMPLE'));
+    if (!embed) label.appendChild(el('span', null, 'a recorded consultation, not a live AI client'));
     b.appendChild(label);
-    b.appendChild(el('p', 'sample-banner__note',
-      'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live. To interview the client yourself, add your own API key.'));
+    var note = embed
+      ? 'This recorded interview shows a fictional consultation with ' + cfg.client + '.'
+      : 'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live. To interview the client yourself, add your own API key.';
+    b.appendChild(el('p', 'sample-banner__note', note));
 
     var ctr = el('div', 'sample-banner__controls');
     var playBtn = el('button', 'btn', 'Play sample ▸'); playBtn.type = 'button'; playBtn.disabled = true;
@@ -1271,9 +1282,16 @@
     var status = el('span', 'sample-banner__status'); status.setAttribute('aria-live', 'polite'); status.textContent = 'LOADING…';
     ctr.appendChild(playBtn); ctr.appendChild(skipBtn); ctr.appendChild(status);
     b.appendChild(ctr);
+    if (embed) {
+      var back = el('a', 'link', 'Back to the tour');
+      back.href = '../demo/student/interview/index.html';
+      back.target = '_top';
+      b.appendChild(back);
+    }
 
-    // pin the banner directly above the composer
-    refs.form.parentNode.insertBefore(b, refs.form);
+    // Put the controls before the transcript when the frame grows with playback.
+    var before = embed ? refs.stream : refs.form;
+    before.parentNode.insertBefore(b, before);
     sampleRefs = { banner: b, playBtn: playBtn, skipBtn: skipBtn, status: status };
 
     playBtn.addEventListener('click', function () { play.playing ? pauseSample() : playSample(); });
@@ -1359,13 +1377,22 @@
     sampleRefs.playBtn.textContent = 'Replay finished';
     sampleRefs.skipBtn.disabled = true;
     sampleRefs.status.textContent = 'COMPLETE · ' + pad2(sample.turns.length) + ' / ' + pad2(sample.turns.length);
-    stageDirection('[End of the scripted sample. Below is the debrief this interview would earn — add your own key to conduct one yourself.]');
+    var end = '[End of the scripted sample. Below is the debrief this interview would earn';
+    stageDirection(end + (embed ? '.]' : ' — add your own key to conduct one yourself.]'));
+    refs.exportCard.hidden = false;
     if (sample.scorecard) renderDebrief(sample.scorecard);
   }
 
   function boot() {
     injectStyle();
     build();
+    var challenge = meta('sonsteng-turnstile-loader');
+    if (!embed && challenge) {
+      var loader = document.createElement('script');
+      loader.src = challenge;
+      loader.async = true;
+      document.head.appendChild(loader);
+    }
     if (window.SonstengTypePreference) {
       window.SonstengTypePreference.subscribe(syncTypeControls);
     } else {

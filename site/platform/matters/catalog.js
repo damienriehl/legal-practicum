@@ -1,5 +1,7 @@
 (function(){
 'use strict';
+if(document.documentElement.classList.contains('demo-embed')
+   && new URLSearchParams(location.search).get('watch')==='1')return;
 var form=document.querySelector('[data-catalog-form]');if(!form)return;
 var results=document.querySelector('[data-catalog-results]'),status=document.querySelector('[data-catalog-status]');
 var empty=document.querySelector('[data-catalog-empty]'),heading=document.getElementById('catalog-results');

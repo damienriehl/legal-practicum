@@ -1,0 +1,370 @@
+{
+  "schema_version": "1.0.0",
+  "matter_id": "m05",
+  "sample_notice": "The student work, scores, and class results are fictional.",
+  "student": {
+    "id": "sample-01",
+    "name": "Tavren Quillfen"
+  },
+  "first_pass": {
+    "memo": {
+      "issues": "The traffic stop is at issue. The roadside tests and station breath test are also at issue. There is a license revocation issue.",
+      "strengths_and_weaknesses_both_sides": "State: The incident report describes the officer's observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).\n\nDefense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009)."
+    },
+    "result": {
+      "assessment": {
+        "schema_version": "1.0.0",
+        "assessment_use": "formative",
+        "summative_eligible": false,
+        "summative_blockers": [
+          "human_human_calibration",
+          "provider_terms_review"
+        ],
+        "assurance": "reduced_assurance",
+        "instrument": {
+          "id": "memo-seven-heading-1-7",
+          "version": "1.1.0",
+          "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
+        },
+        "providers": [
+          {
+            "grader_id": "grader-1",
+            "provider": "sample",
+            "model": "scripted",
+            "mode": "sample"
+          }
+        ],
+        "headings": [
+          {
+            "heading_id": "issues",
+            "score": 3,
+            "median_score": 3,
+            "observed_min": 3,
+            "observed_max": 3,
+            "spread": 0,
+            "adjudication": {
+              "triggered": false
+            },
+            "observations": [
+              {
+                "grader_id": "grader-1",
+                "provider": "sample",
+                "model": "scripted",
+                "mode": "sample",
+                "score": 3,
+                "evidence_spans": [
+                  "The traffic stop is at issue."
+                ],
+                "rationale": "You list the topics, but the reader has to guess what question each topic raises and where to look in the record."
+              }
+            ]
+          },
+          {
+            "heading_id": "strengths_and_weaknesses_both_sides",
+            "score": 6,
+            "median_score": 6,
+            "observed_min": 6,
+            "observed_max": 6,
+            "spread": 0,
+            "adjudication": {
+              "triggered": false
+            },
+            "observations": [
+              {
+                "grader_id": "grader-1",
+                "provider": "sample",
+                "model": "scripted",
+                "mode": "sample",
+                "score": 6,
+                "evidence_spans": [
+                  "The station record lists two breath samples (m05.exh.002)."
+                ],
+                "rationale": "The side labels make the section easy to scan. Each factual statement has a record citation."
+              }
+            ]
+          }
+        ]
+      },
+      "assessment_audit_id": "sample-assessment-1"
+    }
+  },
+  "rewrite": {
+    "memo": {
+      "issues": "What was the basis for the traffic stop? (Incident report, m05.exh.001; camera index, m05.exh.005.)\n\nHow were the roadside tests conducted? (Test worksheet, m05.exh.003.)\n\nWhat does the station breath test show? (Breath-test record, m05.exh.002.)\n\nWhat license revocation issue does the notice raise? (Attached notice, m05.exh.004.)",
+      "strengths_and_weaknesses_both_sides": "State: The incident report describes the officer's observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).\n\nDefense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009)."
+    },
+    "result": {
+      "assessment": {
+        "schema_version": "1.0.0",
+        "assessment_use": "formative",
+        "summative_eligible": false,
+        "summative_blockers": [
+          "human_human_calibration",
+          "provider_terms_review"
+        ],
+        "assurance": "reduced_assurance",
+        "instrument": {
+          "id": "memo-seven-heading-1-7",
+          "version": "1.1.0",
+          "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
+        },
+        "providers": [
+          {
+            "grader_id": "grader-1",
+            "provider": "sample",
+            "model": "scripted",
+            "mode": "sample"
+          }
+        ],
+        "headings": [
+          {
+            "heading_id": "issues",
+            "score": 6,
+            "median_score": 6,
+            "observed_min": 6,
+            "observed_max": 6,
+            "spread": 0,
+            "adjudication": {
+              "triggered": false
+            },
+            "observations": [
+              {
+                "grader_id": "grader-1",
+                "provider": "sample",
+                "model": "scripted",
+                "mode": "sample",
+                "score": 6,
+                "evidence_spans": [
+                  "How were the roadside tests conducted? (Test worksheet, m05.exh.003.)"
+                ],
+                "rationale": "Each topic is now a question with a record citation. The draft covers the stop, both kinds of testing, and the license issue."
+              }
+            ]
+          },
+          {
+            "heading_id": "strengths_and_weaknesses_both_sides",
+            "score": 6,
+            "median_score": 6,
+            "observed_min": 6,
+            "observed_max": 6,
+            "spread": 0,
+            "adjudication": {
+              "triggered": false
+            },
+            "observations": [
+              {
+                "grader_id": "grader-1",
+                "provider": "sample",
+                "model": "scripted",
+                "mode": "sample",
+                "score": 6,
+                "evidence_spans": [
+                  "The worksheet records snow on the shoulder (m05.exh.003)."
+                ],
+                "rationale": "The side labels and record citations remain clear and consistent."
+              }
+            ]
+          }
+        ]
+      },
+      "assessment_audit_id": "sample-assessment-2"
+    }
+  },
+  "hours_log": {
+    "schema_version": 1,
+    "learner_id": "sample-01",
+    "offering_id": "practicum-sample",
+    "week": {
+      "start": "2026-10-05",
+      "end": "2026-10-11"
+    },
+    "entries": [
+      {
+        "id": "sample-hours-1",
+        "date": "2026-10-05",
+        "project": "Legal Practicum",
+        "matter": "Halvard DWI",
+        "activity": "Client interview",
+        "worked_hours": 1,
+        "billable_hours": 0.5,
+        "class_time": true,
+        "narrative": "Prepared questions and interviewed the simulated client."
+      },
+      {
+        "id": "sample-hours-2",
+        "date": "2026-10-07",
+        "project": "Legal Practicum",
+        "matter": "Halvard DWI",
+        "activity": "Case analysis",
+        "worked_hours": 2,
+        "billable_hours": 1.5,
+        "class_time": false,
+        "narrative": "Reviewed the packet and drafted the memo excerpt."
+      },
+      {
+        "id": "sample-hours-3",
+        "date": "2026-10-09",
+        "project": "Legal Practicum",
+        "matter": "Halvard DWI",
+        "activity": "Revision",
+        "worked_hours": 1,
+        "billable_hours": 0.5,
+        "class_time": false,
+        "narrative": "Used the feedback to reorder the issues and identify next steps."
+      }
+    ],
+    "contribution_log": [
+      {
+        "id": "sample-contribution-1",
+        "deliverable_id": "sample-halvard-memo",
+        "deliverable_title": "Halvard memo excerpt",
+        "contribution_date": "2026-10-09",
+        "contribution_type": "Revision",
+        "description": "Reframed the issues and checked them against the exhibits.",
+        "related_entry_ids": [
+          "sample-hours-2",
+          "sample-hours-3"
+        ]
+      }
+    ]
+  },
+  "practice_record": {
+    "schema_version": 1,
+    "entries": [
+      {
+        "date": "2026-10-05",
+        "matter_id": "m05",
+        "matter_title": "Halvard DWI",
+        "activity": "interview",
+        "scores": [
+          {
+            "area": "rapport_opening",
+            "earned": 8,
+            "possible": 10
+          },
+          {
+            "area": "listening_t_funnel",
+            "earned": 7,
+            "possible": 10
+          },
+          {
+            "area": "understanding_goals",
+            "earned": 8,
+            "possible": 10
+          },
+          {
+            "area": "explanation_next_steps",
+            "earned": 6,
+            "possible": 10
+          },
+          {
+            "area": "overall_confidence",
+            "earned": 8,
+            "possible": 10
+          },
+          {
+            "area": "ethics",
+            "earned": 1,
+            "possible": 2
+          }
+        ]
+      },
+      {
+        "date": "2026-10-07",
+        "matter_id": "m05",
+        "matter_title": "Halvard DWI",
+        "activity": "written critique",
+        "scores": [
+          {
+            "area": "total",
+            "earned": 9,
+            "possible": 14
+          }
+        ]
+      },
+      {
+        "date": "2026-10-09",
+        "matter_id": "m05",
+        "matter_title": "Halvard DWI",
+        "activity": "written critique",
+        "scores": [
+          {
+            "area": "total",
+            "earned": 12,
+            "possible": 14
+          }
+        ]
+      }
+    ]
+  },
+  "class_standing": {
+    "points_possible": 100,
+    "rows": [
+      {
+        "id": "sample-01",
+        "name": "Tavren Quillfen",
+        "points": 88
+      },
+      {
+        "id": "sample-02",
+        "points": 94
+      },
+      {
+        "id": "sample-03",
+        "points": 91
+      },
+      {
+        "id": "sample-04",
+        "points": 85
+      },
+      {
+        "id": "sample-05",
+        "points": 83
+      },
+      {
+        "id": "sample-06",
+        "points": 79
+      },
+      {
+        "id": "sample-07",
+        "points": 92
+      },
+      {
+        "id": "sample-08",
+        "points": 86
+      },
+      {
+        "id": "sample-09",
+        "points": 81
+      },
+      {
+        "id": "sample-10",
+        "points": 76
+      },
+      {
+        "id": "sample-11",
+        "points": 89
+      },
+      {
+        "id": "sample-12",
+        "points": 84
+      }
+    ]
+  },
+  "oral_assessment": {
+    "student_id": "sample-01",
+    "exercise": "Halvard court trial",
+    "sections": {
+      "opening_statement": 6,
+      "direct_examination": 6,
+      "cross_examination": 6,
+      "redirect_or_rebuttal": 5,
+      "evidentiary_objections": 5,
+      "closing_argument": 6,
+      "courtroom_delivery": 6
+    },
+    "point_total": 40,
+    "letter_grade": "B",
+    "critique": "The opening previewed the exhibits you actually used. On direct, you gave the witness room to describe the shoulder. Your cross got a clear concession about the footing. On redirect, ask one question that clears up the point raised on cross. When you object, state the ground before explaining it. In closing you returned to the exhibits and kept a steady pace."
+  }
+}

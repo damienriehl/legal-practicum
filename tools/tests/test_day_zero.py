@@ -659,3 +659,24 @@ def test_governed_cli_count_mismatch_fails_before_outputs(tmp_path, monkeypatch)
         day_zero.main()
     assert not audit.exists()
     assert not holdouts.exists()
+
+
+def test_line_wrapped_raw_date_stays_unclassified_after_approval(tmp_path, monkeypatch):
+    templates = tmp_path / "data/curriculum/templates"
+    templates.mkdir(parents=True)
+    worksheet = templates / "worksheet.md"
+    worksheet.write_text("Example dated January 20, 2031.\n")
+    initial = day_zero.convert_corpus(tmp_path)
+    row, = initial.unclassified
+    locator = day_zero_locator.durable_locator(tmp_path, dict(row, key="approved test date"))
+    approved = dict(row, locator=locator, reason="outside_per_matter_anchor_model")
+    monkeypatch.setattr(day_zero, "_approved_materialization", lambda repo: ([], [approved], None))
+    worksheet.write_text(worksheet.read_text() + "New example dated January\n 21, 2031.\n")
+
+    result = day_zero.convert_corpus(tmp_path)
+    assert result.full_date_holdouts == 1
+    assert [item["literal"] for item in result.unclassified] == ["January\n 21, 2031"]
+
+    monkeypatch.setattr(day_zero, "_approved_materialization", lambda repo: ([], [approved], 0))
+    with pytest.raises(RuntimeError, match="unclassified=1"):
+        day_zero.convert_corpus(tmp_path)

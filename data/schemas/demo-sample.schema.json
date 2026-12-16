@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://legalpracticum.example/schemas/demo-sample.schema.json",
+  "title": "Fictional Halvard demo sample",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "matter_id", "sample_notice", "student", "first_pass", "rewrite", "hours_log", "practice_record", "class_standing", "oral_assessment"],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "matter_id": {"const": "m05"},
+    "sample_notice": {"$ref": "#/$defs/text"},
+    "student": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"}
+      }
+    },
+    "first_pass": {"$ref": "#/$defs/submission"},
+    "rewrite": {"$ref": "#/$defs/submission"},
+    "hours_log": {"$ref": "#/$defs/hoursLog"},
+    "practice_record": {"$ref": "#/$defs/practiceRecord"},
+    "class_standing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["points_possible", "rows"],
+      "properties": {
+        "points_possible": {"const": 100},
+        "rows": {
+          "type": "array",
+          "minItems": 12,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "points"],
+            "properties": {
+              "id": {"$ref": "#/$defs/text"},
+              "name": {"$ref": "#/$defs/text"},
+              "points": {"type": "integer", "minimum": 0, "maximum": 100}
+            }
+          },
+          "contains": {"required": ["name"]},
+          "minContains": 1,
+          "maxContains": 1
+        }
+      }
+    },
+    "oral_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["student_id", "exercise", "sections", "point_total", "letter_grade", "critique"],
+      "properties": {
+        "student_id": {"$ref": "#/$defs/text"},
+        "exercise": {"$ref": "#/$defs/text"},
+        "sections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["opening_statement", "direct_examination", "cross_examination", "redirect_or_rebuttal", "evidentiary_objections", "closing_argument", "courtroom_delivery"],
+          "properties": {
+            "opening_statement": {"$ref": "#/$defs/score"},
+            "direct_examination": {"$ref": "#/$defs/score"},
+            "cross_examination": {"$ref": "#/$defs/score"},
+            "redirect_or_rebuttal": {"$ref": "#/$defs/score"},
+            "evidentiary_objections": {"$ref": "#/$defs/score"},
+            "closing_argument": {"$ref": "#/$defs/score"},
+            "courtroom_delivery": {"$ref": "#/$defs/score"}
+          }
+        },
+        "point_total": {"type": "integer", "minimum": 7, "maximum": 49},
+        "letter_grade": {"type": "string", "pattern": "^[A-F][+-]?$"},
+        "critique": {"$ref": "#/$defs/text"}
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "date": {"type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "score": {"type": "integer", "minimum": 1, "maximum": 7},
+    "submission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["memo", "result"],
+      "properties": {
+        "memo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["issues", "strengths_and_weaknesses_both_sides"],
+          "properties": {
+            "issues": {"$ref": "#/$defs/text"},
+            "strengths_and_weaknesses_both_sides": {"$ref": "#/$defs/text"}
+          }
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assessment", "assessment_audit_id"],
+          "properties": {
+            "assessment": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["schema_version", "assessment_use", "summative_eligible", "summative_blockers", "assurance", "instrument", "providers", "headings"],
+              "properties": {
+                "schema_version": {"const": "1.0.0"},
+                "assessment_use": {"const": "formative"},
+                "summative_eligible": {"const": false},
+                "summative_blockers": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+                "assurance": {"const": "reduced_assurance"},
+                "instrument": {"type": "object", "required": ["id", "version", "content_hash"]},
+                "providers": {
+                  "type": "array", "minItems": 1, "maxItems": 1,
+                  "items": {"type": "object", "required": ["grader_id", "provider", "model", "mode"]}
+                },
+                "headings": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {"$ref": "#/$defs/headingResult"},
+                  "allOf": [
+                    {"contains": {"properties": {"heading_id": {"const": "issues"}}}},
+                    {"contains": {"properties": {"heading_id": {"const": "strengths_and_weaknesses_both_sides"}}}}
+                  ]
+                }
+              }
+            },
+            "assessment_audit_id": {"type": "string", "pattern": "^sample-assessment-"}
+          }
+        }
+      }
+    },
+    "headingResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["heading_id", "score", "median_score", "observed_min", "observed_max", "spread", "adjudication", "observations"],
+      "properties": {
+        "heading_id": {"$ref": "#/$defs/text"},
+        "score": {"$ref": "#/$defs/score"},
+        "median_score": {"$ref": "#/$defs/score"},
+        "observed_min": {"$ref": "#/$defs/score"},
+        "observed_max": {"$ref": "#/$defs/score"},
+        "spread": {"const": 0},
+        "adjudication": {"const": {"triggered": false}},
+        "observations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["grader_id", "provider", "model", "mode", "score", "evidence_spans", "rationale"],
+            "properties": {
+              "grader_id": {"$ref": "#/$defs/text"},
+              "provider": {"const": "sample"},
+              "model": {"const": "scripted"},
+              "mode": {"const": "sample"},
+              "score": {"$ref": "#/$defs/score"},
+              "evidence_spans": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+              "rationale": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+    "hoursLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "learner_id", "offering_id", "week", "entries", "contribution_log"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "learner_id": {"$ref": "#/$defs/text"},
+        "offering_id": {"$ref": "#/$defs/text"},
+        "week": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {"start": {"$ref": "#/$defs/date"}, "end": {"$ref": "#/$defs/date"}}
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "date", "project", "matter", "activity", "worked_hours", "billable_hours", "class_time", "narrative"],
+            "properties": {
+              "id": {"$ref": "#/$defs/text"},
+              "date": {"$ref": "#/$defs/date"},
+              "project": {"$ref": "#/$defs/text"},
+              "matter": {"type": "string"},
+              "activity": {"$ref": "#/$defs/text"},
+              "worked_hours": {"type": "number", "minimum": 0, "maximum": 168},
+              "billable_hours": {"type": "number", "minimum": 0, "maximum": 168},
+              "class_time": {"type": "boolean"},
+              "narrative": {"type": "string"}
+            }
+          }
+        },
+        "contribution_log": {
+          "type": "array",
+          "items": {"type": "object", "required": ["id", "deliverable_id", "deliverable_title", "contribution_date", "contribution_type", "description"]}
+        }
+      }
+    },
+    "practiceRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "entries"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date", "matter_id", "matter_title", "activity", "scores"],
+            "properties": {
+              "date": {"$ref": "#/$defs/date"},
+              "matter_id": {"const": "m05"},
+              "matter_title": {"$ref": "#/$defs/text"},
+              "activity": {"enum": ["interview", "written critique"]},
+              "scores": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["area", "earned", "possible"],
+                  "properties": {
+                    "area": {"$ref": "#/$defs/text"},
+                    "earned": {"type": "number"},
+                    "possible": {"type": "number", "minimum": 0}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

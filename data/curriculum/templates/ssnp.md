@@ -16,7 +16,7 @@ List what the client actually needs, ranked. Separate the **legal** interests (m
 The mirror of section 2, inferred from the file and the interview. Note what you do not yet know — a gap here is a question for the room. {#b:b27fcaff}
 
 ### 4. BATNA — Best Alternative to a Negotiated Agreement {#b:7dc24e23}
-State your client's BATNA plainly: what happens if no deal is reached? Trial? A contested hearing? Walking away? Estimate its value and its cost honestly. Then estimate the *other side's* BATNA. The party with the stronger alternatives,  holds the leverage; naming both keeps you from settling out of fear or holding out from pride. {#b:773bd360}
+State your client's BATNA plainly: what happens if no deal is reached? Trial? A contested hearing? Walking away? Estimate its value and its cost honestly. Then estimate the *other side's* BATNA. The party with the stronger alternatives holds the leverage; naming both keeps you from settling out of fear or holding out from pride. {#b:773bd360}
 
 ### 5. Targets and reservation point {#b:328e8e34}
 
