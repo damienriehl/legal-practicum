@@ -46,8 +46,6 @@ function loadPuppeteer() {
   throw new Error('Puppeteer unavailable (set PUP_DIR or install puppeteer)');
 }
 
-const puppeteer = loadPuppeteer();
-
 const REPO = path.resolve(__dirname, '..');
 const SITE = path.join(REPO, 'site', 'platform');
 const MATRIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'platform_browser_matrix.json'), 'utf8'));
@@ -249,7 +247,10 @@ const AUDIT = function (focusTarget) {
   return findings;
 };
 
-(async () => {
+module.exports = {AUDIT};
+
+if (require.main === module) (async () => {
+  const puppeteer = loadPuppeteer();
   const args = process.argv.slice(2);
   const explicitTargets = args.length > 0;
   const targets = explicitTargets ? args

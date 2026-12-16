@@ -306,3 +306,92 @@ def test_long_exercise_letter_grade_governs_only_mapped_rubrics():
     instrument = json.loads(Path(ROOT, "data", "curriculum", "assessment-instrument.json").read_text())
     assert instrument["content"]["presentation"]["score_4_label"] == "competent"
     assert instrument["content"]["presentation"]["letter_grade_translation"] == "prohibited"
+
+
+def assessment_cards(markup):
+    cards = {}
+    for attributes, body in re.findall(r"<article\b([^>]*)>(.*?)</article>", markup, re.S):
+        heading_id = re.search(r'data-heading-id="([^"]+)"', attributes)
+        if heading_id:
+            cards[heading_id[1]] = (attributes, body)
+    return cards
+
+
+def test_feedback_sample_renders_with_accessible_scores_and_rewrite_status():
+    import build_site as bs
+
+    tmp, site, _ = build_fresh_site("assessment-language-")
+    try:
+        page = Path(site, "chat", "assessment.html").read_text()
+        assert "demo-placeholder" not in page
+        rewrite, first_pass = page.split('<section id="first-pass"', 1)
+        sample = bs.load_json(Path(ROOT, "data", "demo", "halvard-sample.json"))
+        assert page.count(sample["sample_notice"]) == 1
+        assert "https://challenges.cloudflare.com" in page
+        assert "try this step" not in page.lower()
+        assert "bring your own key" not in page.lower()
+        for version, markup in (("first_pass", first_pass), ("rewrite", rewrite)):
+            cards = assessment_cards(markup)
+            headings = sample[version]["result"]["assessment"]["headings"]
+            assert set(cards) == {heading["heading_id"] for heading in headings}
+            for heading in headings:
+                attributes, body = cards[heading["heading_id"]]
+                label = re.search(r'aria-labelledby="([^"]+)"', attributes)
+                description = re.search(r'aria-describedby="([^"]+)"', attributes)
+                assert label and f'id="{label[1]}"' in body
+                assert description
+                score_id, status_id = description[1].split()
+                score = heading["score"]
+                assert re.search(fr'id="{score_id}"[^>]*>Score {score} out of 7<', body)
+                expected = ("You may submit a rewrite within one week." if score == 3
+                            else "Rewrite closed.")
+                assert re.search(fr'id="{status_id}"[^>]*>{re.escape(expected)}<', body)
+                for observation in heading["observations"]:
+                    assert bs.esc(observation["rationale"]) in body
+        assert "<ins>" in page and "<del>" in page
+        assert forbidden_educational_grading(reader_copy(page)[0]) is None
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_feedback_threshold_edits_change_the_rendered_status(monkeypatch):
+    import build_site as bs
+
+    content_path = Path(ROOT, "data", "curriculum", "assessment-instrument.json")
+    instrument = bs.load_json(content_path)
+    thresholds = instrument["content"]["thresholds"]
+    thresholds.update(default_competence_score=3, default_redo_eligible_below=3)
+    load = bs.load_json
+
+    def read(path):
+        return instrument if Path(path) == content_path else load(path)
+
+    monkeypatch.setattr(bs, "load_json", read)
+    sample = bs.load_json(Path(ROOT, "data", "demo", "halvard-sample.json"))
+    copy = bs.load_json(Path(ROOT, "data", "copy", "demo.json"))
+    page = bs.render_demo_assessment(sample, copy)
+    assert 'data-competence-score="3"' in page
+    assert 'data-redo-eligible-below="3"' in page
+    _, issues = assessment_cards(page.split('<section id="first-pass"', 1)[1])["issues"]
+    assert "Competent" in issues and "Not yet competent" not in issues
+    assert "Rewrite closed." in issues and "within one week" not in issues
+
+
+def test_feedback_build_rejects_a_rewrite_score_above_the_cap(monkeypatch, capsys):
+    import build_site as bs
+
+    sample_path = Path(ROOT, "data", "demo", "halvard-sample.json")
+    sample = bs.load_json(sample_path)
+    sample["rewrite"]["result"]["assessment"]["headings"][0]["score"] = 7
+    load = bs.load_json
+
+    def read(path):
+        return sample if Path(path) == sample_path else load(path)
+
+    def before_output():
+        raise AssertionError("The rewrite cap must be checked before writing output")
+
+    monkeypatch.setattr(bs, "load_json", read)
+    monkeypatch.setattr(bs, "clean_output", before_output)
+    assert bs.main(["--check"]) == 1
+    assert "rewrite score" in capsys.readouterr().out.lower()

@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import apply_suggestions as apply
 import build_site as site
+import verify_pitch
 from fresh_site_build import build_fresh_site
 
 
@@ -41,6 +42,9 @@ def test_generated_front_preserves_public_bytes_and_maps_prose():
      "New front-page copy with &lt;b&gt;literal&lt;/b&gt; &amp; data-ebsrc=&quot;quotes&quot;."),
     ("gains.leadership", "Leadership. Build on what your faculty already teach.",
      "<b>Leadership.</b> Build on what your faculty already teach."),
+    ("demo.student_description", "Follow the student through the Halvard matter.",
+     "Follow the student through the Halvard matter."),
+    ("demo.faculty_preview", "Faculty screens are ready.", "Faculty screens are ready."),
 ])
 def test_accepted_front_scalar_flows_through_apply_and_rebuild(
         tmp_path, monkeypatch, path, proposed, rendered):
@@ -66,9 +70,46 @@ def test_accepted_front_scalar_flows_through_apply_and_rebuild(
     try:
         html = (Path(out).parent / "index.html").read_text(encoding="utf-8")
         assert rendered in html
+        if path == "demo.student_description":
+            assert rendered in (Path(out) / "demo" / "index.html").read_text()
         assert ' data-ebsrc="' not in html
         updated = next(block for block in after["pages"][FRONT] if block["source_ref"] == ref)
         assert updated["index"] == block["index"]
         assert updated["original_hash"] != block["original_hash"]
     finally:
         shutil.rmtree(second)
+
+
+
+def test_front_demo_links_and_editable_shared_copy():
+    tmp, out, bundle = build_fresh_site()
+    try:
+        page = Path(out).parent / "index.html"
+        parser = verify_pitch._parse(page)
+        demo = next(element for element in parser.elements if element.attrs.get("id") == "demo")
+        assert demo.tag == "aside"
+        assert any(element.tag == "header" and "hero" in element.attrs.get("class", "").split()
+                   for element in verify_pitch._ancestors(demo.parent))
+        nav = [element for element in parser.elements if element.tag == "a"
+               and element.attrs.get("href") == "#demo"
+               and any(parent.tag == "nav" for parent in verify_pitch._ancestors(element.parent))]
+        assert len(nav) == 1
+        assert verify_pitch._descendant_text(nav[0]).strip() == "Try the demo"
+        paths = {"student": "student/start-week", "faculty": "faculty/plan-course"}
+        front = {block["source_ref"]: block for block in bundle["pages"][FRONT]}
+        tour = {block["source_ref"]: block for block in bundle["pages"]["demo/index.html"]}
+        for persona, path in paths.items():
+            destination = f"/platform/demo/{path}/index.html"
+            assert destination in {element.attrs.get("href") for element in parser.elements
+                                   if element.tag == "a" and any(parent is demo for parent in
+                                       verify_pitch._ancestors(element.parent))}
+            assert (Path(out) / "demo" / path / "index.html").is_file()
+            for field in ("name", "description", "length"):
+                ref = f"{RELPATH}#demo.{persona}_{field}"
+                assert front[ref]["kind"] == tour[ref]["kind"] == "json_scalar"
+                assert front[ref]["original_hash"] == tour[ref]["original_hash"]
+        assert front[f"{RELPATH}#demo.heading"]["original_text"] == "Try the demo"
+        assert "placeholder" in front[f"{RELPATH}#demo.faculty_preview"]["original_text"].lower()
+        assert not verify_pitch._demo_entry_errors(parser)
+    finally:
+        shutil.rmtree(tmp)

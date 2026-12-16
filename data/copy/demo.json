@@ -1,6 +1,5 @@
 {
   "entry": {
-    "heading": "Try the demo",
     "privacy": "The demo keeps nothing you type after you leave. If you choose to send a comment, the site keeps that comment."
   },
   "controls": {
@@ -28,9 +27,6 @@
     "body": "This screen is still in development. Use the tour links to continue."
   },
   "student": {
-    "name": "Student",
-    "description": "Follow the Halvard matter from the first week to the practice record.",
-    "length": "8 steps · about 6 minutes",
     "steps": {
       "start-week": {
         "heading": "Start the week",
@@ -65,7 +61,7 @@
       "rewrite": {
         "heading": "Rewrite and resubmit",
         "position": "Student step 7 of 8",
-        "story": "The following week, the student rewrites the issues section and submits it again. Comparing the two drafts shows what changed and how the new version scored."
+        "story": "Within one week, the student rewrites the issues section and submits it again. The excerpts show which paragraphs changed, and the feedback below shows the new scores."
       },
       "hours-record": {
         "heading": "Log hours and review the practice record",
@@ -79,9 +75,6 @@
     }
   },
   "faculty": {
-    "name": "Faculty",
-    "description": "See how a teacher plans, grades, and evaluates practice on the same matter.",
-    "length": "6 steps · about 4 minutes",
     "steps": {
       "plan-course": {
         "heading": "Plan the course",
@@ -119,5 +112,24 @@
       "continue": "Start the Student path",
       "comments": "A comment form is planned for this tour."
     }
+  },
+  "assessment": {
+    "page_title": "Seven-point feedback — Legal Practicum",
+    "brand": "Legal Practicum",
+    "first_pass": "First-pass feedback",
+    "comparison": "Compare the memo excerpts",
+    "original": "Original memo excerpt",
+    "rewrite": "Rewritten memo excerpt",
+    "rewrite_feedback": "Feedback on the rewrite",
+    "score": "Score {score} out of {maximum}",
+    "competent": "Competent",
+    "developing": "Not yet competent",
+    "rewrite_open": "You may submit a rewrite within one week.",
+    "rewrite_closed": "Rewrite closed.",
+    "evidence": "Evidence",
+    "feedback": "Feedback",
+    "licenses": "Licenses",
+    "content_license": "CONTENT: CC BY 4.0",
+    "code_license": "CODE: MIT"
   }
 }

@@ -959,8 +959,8 @@ def copy_static_app(source_dir, destination, excluded):
 
 
 def copy_chat_app():
-    """Copy the chat app verbatim (rewrite nothing) — every file except test.html."""
-    return copy_static_app(APP_CHAT, "chat", lambda name: name == "test.html")
+    """Ship chat assets alongside the generated assessment page."""
+    return copy_static_app(APP_CHAT, "chat", lambda name: name in {"test.html", "assessment.html"})
 
 
 def copy_hours_app():
@@ -2013,6 +2013,9 @@ def build_adopt(corpus):
 # --------------------------------------------------------------------------- #
 # Pages — student and faculty tour
 # --------------------------------------------------------------------------- #
+DEMO_ASSESSMENT_PAGE = "chat/assessment.html"
+
+
 DEMO_STEPS = {
     "student": (
         ("start-week", ("index.html?watch=1",)),
@@ -2020,8 +2023,8 @@ DEMO_STEPS = {
         ("case-file", ("matters/m05-dwi-meridian/index.html?watch=1",)),
         ("interview", (sample_href("index.html"),)),
         ("draft-memo", ("templates/index.html?watch=1",)),
-        ("feedback", ("chat/assessment.html?sample=1",)),
-        ("rewrite", ("chat/assessment.html?sample=1&rewrite=1",)),
+        ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
+        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#rewrite",)),
         ("hours-record", ("hours/index.html", "record/index.html")),
     ),
     "faculty": (
@@ -2035,7 +2038,7 @@ DEMO_STEPS = {
 }
 
 
-def build_demo(corpus):
+def build_demo(corpus, front):
     copy = corpus["copy"]["demo"]
 
     def leaf(tag, path, attrs=""):
@@ -2050,15 +2053,20 @@ def build_demo(corpus):
         return f"{persona}/{step}/index.html"
 
     starts = {persona: step_href(persona, steps[0][0]) for persona, steps in DEMO_STEPS.items()}
-    body = leaf("h1", "entry.heading") + leaf("p", "entry.privacy", ' class="lede"')
+    def choice_leaf(tag, key, attrs=""):
+        raw, source = front_copy_slot(front, f"demo.{key}")
+        # The tour card already has an outer link.
+        return f"<{tag}{attrs}{source}>{esc(front_copy.plain_text(raw))}</{tag}>"
+
+    body = choice_leaf("h1", "heading") + leaf("p", "entry.privacy", ' class="lede"')
     body += '<div class="grid grid--2 demo-choices">'
     for persona, href in starts.items():
         body += (f'<a class="card demo-choice" data-tour-start="{persona}" href="{esc(href)}">'
-                 + leaf("h2", f"{persona}.name")
-                 + leaf("p", f"{persona}.description")
-                 + leaf("p", f"{persona}.length", ' class="card__meta"') + '</a>')
+                 + choice_leaf("h2", f"{persona}_name")
+                 + choice_leaf("p", f"{persona}_description")
+                 + choice_leaf("p", f"{persona}_length", ' class="card__meta"') + '</a>')
     body += '</div>'
-    write_file("demo/index.html", page_shell("demo/index.html", copy["entry"]["heading"],
+    write_file("demo/index.html", page_shell("demo/index.html", front["demo"]["heading"],
                                             "", [], body, body_class="demo-tour"))
 
     for persona, steps in DEMO_STEPS.items():
@@ -2097,24 +2105,94 @@ def build_demo(corpus):
                          + link("controls.home", home, "home") + '</div></section>')
             body += '</div><div class="demo-screens">'
             for screen in screens:
+                screen, fragment, anchor = screen.partition("#")
                 separator = "&" if "?" in screen else "?"
                 frame_title = (esc(copy["screens"][screen.split("/")[0]])
                                if len(screens) > 1 else esc(title))
-                src = esc(up + screen + separator + "embed=1")
+                src = esc(up + screen + separator + "embed=1" + fragment + anchor)
                 body += f'<iframe class="demo-screen" title="{frame_title}" src="{src}"></iframe>'
             body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 
-    placeholders = {"chat/assessment.html": "assessment"}
     for screen in ("planner", "class-setup", "grading", "standing", "oral"):
-        placeholders[f"faculty/{screen}/index.html"] = screen
-    for rel, screen in placeholders.items():
+        rel = f"faculty/{screen}/index.html"
         if os.path.isfile(os.path.join(OUT, rel)):
             continue
         title = copy["screens"][screen]
         body = ('<section class="card demo-placeholder">' + leaf("h1", "screens." + screen)
                 + leaf("p", "placeholder.body") + '</section>')
         write_file(rel, page_shell(rel, title, "", [], body))
+
+
+def render_assessment_cards(result, view, labels, copy, competence, redo_below, maximum):
+    cards = []
+    for heading in result["assessment"]["headings"]:
+        heading_id = heading["heading_id"]
+        anchor = esc(f"{view}-{heading_id}")
+        score = heading["score"]
+        score_text = esc(copy["score"].format(score=score, maximum=maximum))
+        status = esc(copy["competent" if score >= competence else "developing"])
+        rewrite = esc(copy["rewrite_open" if score < redo_below else "rewrite_closed"])
+        observations = []
+        for observation in heading["observations"]:
+            evidence = " · ".join(observation["evidence_spans"])
+            observations.append(
+                f'<li><p><strong>{esc(copy["evidence"])}:</strong> {esc(evidence)}</p>'
+                f'<p><strong>{esc(copy["feedback"])}:</strong> {esc(observation["rationale"])}</p></li>')
+        cards.append(
+            f'<article class="card" data-heading-id="{esc(heading_id)}" '
+            f'aria-labelledby="{anchor}-label" aria-describedby="{anchor}-score {anchor}-rewrite">'
+            f'<header><h3 id="{anchor}-label">{esc(labels[heading_id])}</h3>'
+            f'<p class="assessment-score" id="{anchor}-score">{score_text}</p>'
+            f'<p>{status}</p><p id="{anchor}-rewrite">{rewrite}</p></header>'
+            f'<ul class="assessment-observations">{"".join(observations)}</ul></article>')
+    return "\n".join(cards)
+
+
+def render_memo_excerpt(memo, other, labels, mark):
+    sections = []
+    for heading, value in memo.items():
+        other_paragraphs = other.get(heading, "").split("\n\n")
+        paragraphs = []
+        for paragraph in value.split("\n\n"):
+            text = esc(paragraph)
+            if paragraph not in other_paragraphs:
+                text = f"<{mark}>{text}</{mark}>"
+            paragraphs.append(f"<p>{text}</p>")
+        sections.append(f"<h4>{esc(labels[heading])}</h4>" + "".join(paragraphs))
+    return "\n".join(sections)
+
+
+def render_demo_assessment(sample, demo_copy):
+    instrument = load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+    thresholds = instrument["thresholds"]
+    competence = thresholds["default_competence_score"]
+    redo_below = thresholds["default_redo_eligible_below"]
+    maximum = instrument["scale"]["maximum"]
+    # Rewrites can reach the band immediately below the top of the scale.
+    rewrite_cap = maximum - 1
+    rewrite = sample["rewrite"]
+    for heading in rewrite["result"]["assessment"]["headings"]:
+        if heading["score"] > rewrite_cap:
+            raise ValueError(f'{heading["heading_id"]}: rewrite score exceeds the cap of {rewrite_cap}')
+
+    first = sample["first_pass"]
+    labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
+    copy = demo_copy["assessment"]
+    slots = {key: esc(value) for key, value in copy.items()}
+    slots.update(
+        heading=esc(demo_copy["screens"]["assessment"]),
+        sample_notice=esc(sample["sample_notice"]),
+        thresholds=f'data-competence-score="{competence}" data-redo-eligible-below="{redo_below}"',
+        original_memo=render_memo_excerpt(first["memo"], rewrite["memo"], labels, "del"),
+        rewritten_memo=render_memo_excerpt(rewrite["memo"], first["memo"], labels, "ins"),
+        first_pass_cards=render_assessment_cards(first["result"], "first", labels, copy,
+                                                competence, redo_below, maximum),
+        rewrite_cards=render_assessment_cards(rewrite["result"], "revised", labels, copy,
+                                             competence, redo_below, maximum),
+    )
+    template = load_text(os.path.join(APP_CHAT, "assessment.html"))
+    return re.sub(r"{{([a-z_]+)}}", lambda match: slots[match[1]], template)
 
 
 # --------------------------------------------------------------------------- #
@@ -3647,20 +3725,25 @@ def _front_page_path():
     return os.path.join(os.path.dirname(OUT), "index.html")
 
 
-def build_front_page():
+def front_copy_slot(copy, path):
+    group, key = path.split(".")
+    raw = copy[group][key]
+    source_ref = front_copy.REL_PATH + "#" + path
+    if EDMAP.enabled:
+        EDMAP.register(source_ref, "json_scalar", raw, raw != front_copy.plain_text(raw),
+                       "front page", path)
+        return raw, ' data-ebsrc="%s"' % esc(source_ref)
+    return raw, ""
+
+
+def build_front_page(copy):
     """Bind front-copy scalars to template blocks before the editor map walk."""
-    copy = load_json(os.path.join(DATA, "copy", "front.json"))
     with open(os.path.join(ROOT, front_copy.TEMPLATE_PATH), encoding="utf-8") as fh:
         template = fh.read()
 
     def replace(match):
         tag, path = match.groups()
-        group, key = path.split(".")
-        raw = copy[group][key]
-        source_ref = front_copy.REL_PATH + "#" + path
-        EDMAP.register(source_ref, "json_scalar", raw, raw != front_copy.plain_text(raw),
-                       "front page", path)
-        attr = ' data-ebsrc="%s"' % esc(source_ref)
+        raw, attr = front_copy_slot(copy, path)
         return tag[:-1] + attr + ">" + front_copy.render(raw)
 
     if template.count("{{front:") != len(_FRONT_SLOT_RE.findall(template)):
@@ -4546,7 +4629,8 @@ def check_no_instructor_leaks(corpus):
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
     demo_pages = {rel: content for rel, content in hay
-                  if rel.startswith("demo/") and rel.endswith((".html", ".htm"))}
+                  if rel == DEMO_ASSESSMENT_PAGE or
+                  (rel.startswith("demo/") and rel.endswith((".html", ".htm")))}
     if demo_pages:
         leaks.extend(check_demo_sample_leaks(corpus, pages=demo_pages))
     return leaks
@@ -4580,7 +4664,9 @@ def main(argv):
     EDMAP.enabled = True                         # record editable blocks while rendering
 
     corpus = load_corpus()
+    front = load_json(os.path.join(DATA, "copy", "front.json"))
     sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
+    assessment = None
     if strict or os.path.exists(sample_path):
         sample = load_json(sample_path)
         demo_leaks = check_demo_sample_leaks(corpus, sample=sample)
@@ -4589,6 +4675,11 @@ def main(argv):
             for leak in demo_leaks:
                 print("  LEAK: " + leak)
             return 1
+        try:
+            assessment = render_demo_assessment(sample, corpus["copy"]["demo"])
+        except ValueError as exc:
+            print(f"Invalid demo assessment: {exc}")
+            return 1
     PRODUCT_IDENTITY = dict(corpus["copy"]["home"]["identity"])
     # Make the skills taxonomy addressable by id for every chip renderer.
     SKILLS_BY_ID.update({sk["id"]: sk for sk in corpus["skills"]["skills"]})
@@ -4596,11 +4687,13 @@ def main(argv):
     clean_output()
     write_platform_assets()
     copy_chat_app()
+    if assessment is not None:
+        write_file(DEMO_ASSESSMENT_PAGE, assessment)
     copy_hours_app()
     copy_demo_app()
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
-    build_front_page()
+    build_front_page(front)
     build_home(corpus)
     build_getting_started(corpus)
     build_adopt(corpus)
@@ -4614,7 +4707,7 @@ def main(argv):
     build_firm_dashboard(corpus)
     build_third_party()
     build_license_pages()
-    build_demo(corpus)
+    build_demo(corpus, front)
     catalog = build_data_catalog(corpus)
 
     # ---- editor map + parity stamp (post-build: walk DOM, then strip anchors) ----

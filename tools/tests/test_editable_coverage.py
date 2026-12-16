@@ -36,7 +36,6 @@ import shutil
 import sys
 import tempfile
 import unittest
-from html import unescape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -45,6 +44,7 @@ sys.path.insert(0, TOOLS)
 
 import text_norm          # noqa: E402
 import build_site         # noqa: E402
+import front_copy         # noqa: E402
 from fresh_site_build import build_fresh_site  # noqa: E402
 
 COMMITTED_MAP = os.path.join(REPO, "build", "editor-map.generated.json")
@@ -300,8 +300,8 @@ class NewCoverageTest(unittest.TestCase):
         for page, b in _new_coverage_blocks(self.bundle):
             with self.subTest(page=page, ref=b["source_ref"]):
                 original = b["original_text"]
-                if page == "front.html":
-                    original = unescape(re.sub(r"<[^>]+>", "", original))
+                if b["source_ref"].startswith(front_copy.REL_PATH + "#"):
+                    original = front_copy.plain_text(original)
                 self.assertEqual(b["original_hash"], text_norm.norm_hash(original))
 
 

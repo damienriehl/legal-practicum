@@ -61,6 +61,7 @@ nav .wrap{display:flex;align-items:center;justify-content:space-between;height:6
 .navlinks{display:flex;gap:15px;font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;font-family:'Fraunces',serif;font-weight:600}
 .navlinks a{display:inline-block;color:var(--ink-soft);text-decoration:none;white-space:nowrap;line-height:1.2;padding:.35rem 0;transition:color .2s}
 .navlinks a:hover{color:var(--claret)}
+.nav-demo{display:inline-flex;align-items:center;min-height:44px;color:var(--claret);white-space:nowrap;font:700 .8rem 'Fraunces',serif}
 @media(max-width:960px){.navlinks{display:none}}
 
 /* ---------- HERO ---------- */
@@ -79,6 +80,20 @@ header.hero{padding:clamp(56px,10vh,120px) 0 clamp(40px,7vh,80px);position:relat
 .seal{position:absolute;right:clamp(16px,4vw,48px);top:clamp(40px,8vh,90px);width:clamp(96px,13vw,168px);height:clamp(96px,13vw,168px);opacity:.9;animation:spin 90s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:720px){.seal{display:none}}
+
+.hero-demo{scroll-margin-top:76px;margin-top:20px;padding:18px 20px;background:var(--paper-2);border:1px solid var(--line);border-left:4px solid var(--claret);border-radius:4px;max-width:48rem}
+.hero-demo h2{font-size:1.4rem}
+.hero-demo h3{font-size:1.12rem}
+.hero-demo h3 a{display:inline-flex;align-items:center;min-height:44px}
+.demo-paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
+.demo-paths p{color:var(--ink-soft);font-size:.94rem;line-height:1.35}
+.demo-paths .demo-length,.demo-paths .demo-preview{font-size:.83rem;margin-top:4px}
+@media(max-width:560px){
+  header.hero{padding-top:32px}
+  .hero .kicker{margin-bottom:16px}
+  .hero-demo{padding:14px 16px}
+  .demo-paths{grid-template-columns:1fr}
+}
 
 /* reveal */
 .reveal{opacity:0;transform:translateY(26px);transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1)}
@@ -288,6 +303,7 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
     <a href="#react">React</a>
     <a href="cost-per-credit.html">Cost</a>
   </div>
+  <a class="nav-demo" href="#demo"><p>Try the demo</p></a>
 </div></nav>
 
 <main id="main" tabindex="-1">
@@ -307,6 +323,22 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
   </svg>
   <div class="kicker"><span class="eyebrow">Est. 2026</span><hr class="rule"></div>
   <h1>Good in theory.<br>Better in practice.<br><span class="em">Practice ready.</span></h1>
+  <aside class="hero-demo" id="demo" aria-labelledby="demo-title">
+    <h2 id="demo-title">Try the demo</h2>
+    <div class="demo-paths">
+      <div>
+        <h3><a href="/platform/demo/student/start-week/index.html">Student</a></h3>
+        <p>Follow the Halvard matter from the first week to the practice record.</p>
+        <p class="demo-length">8 steps · about 6 minutes</p>
+      </div>
+      <div>
+        <h3><a href="/platform/demo/faculty/plan-course/index.html">Faculty</a></h3>
+        <p>See how a teacher plans, assesses student work, and evaluates practice on the same matter.</p>
+        <p class="demo-length">6 steps · about 4 minutes</p>
+        <p class="demo-preview">Preview · These screens are placeholders.</p>
+      </div>
+    </div>
+  </aside>
   <p class="lede">Your organization can be a leader in innovative legal education and professional development, helping individuals become practice-ready, not simply knowledge-ready. The Legal Practicum integrates legal theory, substantive knowledge, and practical experience with the ethical and effective use of ever-evolving technology.</p>
   <p>Knowledge. Skills. The effective, appropriate use of evolving technology.</p>
   <p>Training the next generation of lawyers as trusted legal advisors.</p>

@@ -170,3 +170,14 @@ def test_memo_feedback_quotes_its_own_version():
             for observation in heading["observations"]:
                 assert all(span in memo for span in observation["evidence_spans"])
     assert scores == [[3, 6], [6, 6]]
+
+
+def test_output_sweep_checks_feedback_page_for_private_canary(corpus, monkeypatch, tmp_path):
+    monkeypatch.setattr(build_site, "OUT", str(tmp_path / "platform"))
+    canary = private_canary(corpus, "answer-key.md")
+    page = "chat/assessment.html"
+    markup = "<p>" + " ".join(f"<em>{html.escape(word)}</em>" for word in canary.swapcase().split()) + "</p>"
+    build_site.write_file(page, markup)
+    leaks = build_site.check_no_instructor_leaks(corpus)
+    if not any(page in leak and "answer-key.md" in leak for leak in leaks):
+        pytest.fail("The output sweep missed the feedback page's private canary")

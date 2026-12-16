@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{page_title}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f4efe4'/%3E%3Crect y='1' width='16' height='2' fill='%23a9822f'/%3E%3Crect y='12' width='16' height='1' fill='%23a9822f'/%3E%3Crect x='2' y='6' width='3' height='4' fill='%237c1e2b'/%3E%3C/svg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src *; img-src 'self' data:; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'">
+<meta name="sonsteng-api" content="https://sonsteng-chat.damienriehl.workers.dev">
+<meta name="turnstile-sitekey" content="0x4AAAAAAD4uPMN8eNwzYvAy">
+<meta name="sonsteng-turnstile-loader" content="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstileCallback&amp;render=explicit">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<script src="type-preference.js"></script>
+<script src="assessment.js"></script>
+<link rel="stylesheet" href="../assets/fonts.css">
+<link rel="stylesheet" href="../assets/theme.css">
+<link rel="stylesheet" href="../demo/tour.css">
+<style>
+  body.assessment-page { min-height: 0; }
+  .assessment, .assessment-chrome { padding-block: var(--sp-6); }
+  .assessment h2 { margin-block: var(--sp-6) var(--sp-3); }
+  .assessment-notice { color: var(--ink-soft); }
+  .assessment-comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+  .assessment-comparison > section { padding: var(--sp-6); }
+  .assessment-comparison ins { background: var(--green-wash); }
+  .assessment-comparison del { background: var(--claret-wash); }
+  .assessment-results { display: grid; gap: var(--sp-3); }
+  .assessment-results article { padding: var(--sp-6); }
+  .assessment-results article p:last-child { margin-bottom: 0; }
+  .assessment-observations { margin-block: var(--sp-3) 0; padding-left: var(--sp-6); }
+  .assessment-score { font-weight: 700; }
+  #rewrite { display: none; scroll-margin-top: var(--sp-16); }
+  .assessment-rewrite #rewrite, #rewrite:target { display: block; }
+  .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass { display: none; }
+  @media (max-width: 40rem) {
+    .assessment-comparison { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="assessment-page">
+  <header class="wrap chat-topbar assessment-chrome">
+    <a class="brand" href="../index.html">{{brand}}</a>
+  </header>
+  <main class="wrap assessment" {{thresholds}}>
+    <h1>{{heading}}</h1>
+    <p class="assessment-notice">{{sample_notice}}</p>
+    <section id="rewrite">
+      <h2>{{comparison}}</h2>
+      <div class="assessment-comparison">
+        <section class="card">
+          <h3>{{original}}</h3>
+          {{original_memo}}
+        </section>
+        <section class="card">
+          <h3>{{rewrite}}</h3>
+          {{rewritten_memo}}
+        </section>
+      </div>
+      <h2>{{rewrite_feedback}}</h2>
+      <div class="assessment-results">{{rewrite_cards}}</div>
+    </section>
+    <section id="first-pass">
+      <h2>{{first_pass}}</h2>
+      <div class="assessment-results">{{first_pass_cards}}</div>
+    </section>
+  </main>
+  <footer class="wrap mono assessment-chrome" aria-label="{{licenses}}">
+    <a href="../about/content-license.html">{{content_license}}</a> ·
+    <a href="../about/code-license.html">{{code_license}}</a>
+  </footer>
+</body>
+</html>

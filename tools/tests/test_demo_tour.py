@@ -109,8 +109,15 @@ def test_step_screens_exist_and_use_embed_queries(built_tour):
                 assert screen.is_file()
                 destinations.append(os.path.relpath(screen, site))
             assert tuple(destinations) == screens
-            if path == "faculty" or step in ("feedback", "rewrite"):
+            if path == "faculty":
                 assert all("demo-placeholder" in (site / name).read_text() for name in screens)
+            if step in ("feedback", "rewrite"):
+                assert "demo-placeholder" not in (site / screens[0]).read_text()
+                address = urlsplit(frames[0]["src"])
+                query = parse_qs(address.query)
+                assert query["sample"] == ["1"]
+                if step == "rewrite":
+                    assert query["rewrite"] == ["1"] and address.fragment == "rewrite"
             if step == "interview":
                 assert parse_qs(urlsplit(frames[0]["src"]).query)["sample"] == ["1"]
 

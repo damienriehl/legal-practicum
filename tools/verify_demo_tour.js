@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const SITE = path.resolve(__dirname, '..', 'site');
 const MATRIX = require('./platform_browser_matrix.json');
+const {AUDIT} = require('./a11y_audit.js');
 const ENTRY = '/platform/demo/index.html';
 const DIRECT = '/platform/demo/faculty/class-setup/index.html';
 const FINAL = '/platform/demo/student/hours-record/index.html';
@@ -181,7 +182,7 @@ async function watch(page, base) {
   const skip = '.sample-banner__controls button:nth-child(2)';
   await interview.waitForSelector(skip + ':not(:disabled)');
   await interview.click(skip);
-  await interview.waitForFunction(() => /COMPLETE/.test(document.querySelector('.sample-banner__status').textContent));
+  await interview.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
   await checkScreenLayout(page);
 }
 
@@ -245,6 +246,57 @@ async function memory(page, base) {
   }
 }
 
+async function assessmentSteps(page, base) {
+  for (const width of [390, 1280]) {
+    await page.setViewport({width, height: 900});
+    for (const enabled of [true, false]) {
+      await page.setJavaScriptEnabled(enabled);
+      for (const [step, active] of [['feedback', 'first-pass'], ['rewrite', 'rewrite']]) {
+        await go(page, `${base}/platform/demo/student/${step}/index.html`);
+        const iframe = await page.$('.demo-screen');
+        const frame = await iframe.contentFrame();
+        await frame.waitForSelector(`#${active} [data-heading-id="issues"]`, {visible: true});
+        const status = await frame.$eval(`#${active} [data-heading-id="issues"]`, (card) => card.innerText);
+        assert.match(status, step === 'rewrite' ? /score 6 out of 7/i : /within one week/i);
+        assert.equal(await page.$eval('main', (main) => /try this step/i.test(main.innerText)), false);
+        assert(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        if (enabled) {
+          await checkScreenLayout(page);
+          await frame.evaluate(() => document.fonts.ready.then(() => true));
+          const failures = (await frame.evaluate(AUDIT)).filter(({level}) => level === 'FAIL');
+          assert.deepEqual(failures, [], `${step} at ${width}px failed the accessibility audit`);
+        }
+      }
+    }
+  }
+}
+
+async function homeEntry(page, base) {
+  for (const [width, height] of [[390, 844], [1280, 900]]) {
+    await page.setViewport({width, height});
+    await go(page, base + '/index.html');
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    const nav = 'nav a[href="#demo"]';
+    assert.match(await page.$eval(nav, (link) => link.innerText), /^try the demo$/i);
+    assert(await page.$eval('#demo', (card) => {
+      const box = card.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight
+        && box.bottom < document.querySelector('#already h2').getBoundingClientRect().top
+        && document.documentElement.scrollWidth <= innerWidth + 1;
+    }), `demo card must fit before the first section heading at ${width}px`);
+    assert.match(await page.$eval('#demo', (card) => card.innerText), /preview[\s\S]*placeholder/i);
+    await page.screenshot({path: path.join(SITE, '..', 'build', `demo-home-${width}.png`)});
+    await follow(page, nav);
+    for (const [persona, step] of [['student', 'start-week'], ['faculty', 'plan-course']]) {
+      const destination = `/platform/demo/${persona}/${step}/index.html`;
+      await follow(page, `#demo a[href="${destination}"]`);
+      assert.equal(new URL(page.url()).pathname, destination);
+      await checkScreenLayout(page);
+      await go(page, base + '/index.html');
+    }
+  }
+}
+
 async function run() {
   assert(MATRIX.pages.some(({family, path}) => family === 'demo' && '/platform/' + path === ENTRY));
   assert.equal(new Set(MATRIX.tourSteps).size, 14, 'browser matrix must cover all tour steps');
@@ -302,6 +354,8 @@ async function run() {
     await check('direct link, keyboard focus and path switch', keyboard);
     await check('plain links and end card without JavaScript', withoutScripts);
     await check('static Watch controls and recorded interview playback', watch);
+    await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);
+    await check('home entry, direct path links, and screenshots at 390 and 1280 pixels', homeEntry);
     await check('memory-only apps and standalone storage choosers', memory);
   } finally {
     try {

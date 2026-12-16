@@ -16,6 +16,7 @@ TEMPLATE_PATH = "tools/front-page.template.html"
 _LINKS = (
     "brochure.html", "cost-per-credit.html", "firms.html", "/platform/skills/",
     "/platform/modules/m1.html", "/platform/getting-started/",
+    "/platform/demo/student/start-week/index.html", "/platform/demo/faculty/plan-course/index.html",
     "/platform/about/code-license.html", "/platform/about/content-license.html",
     "https://creativecommons.org/licenses/by/4.0/",
 )

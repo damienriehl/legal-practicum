@@ -7,6 +7,16 @@
     "brochure": "<a href=\"brochure.html\">Get the two-page brochure</a>",
     "byline": "<b>John&nbsp;Sonsteng</b> and <b>Damien&nbsp;Riehl</b>, with <b>Roger&nbsp;Haydock</b>, Contributing Author; <b>Abby&nbsp;Breit</b>, Executive Editor; and <b>Elise&nbsp;Carlson</b> and <b>Mary&nbsp;Skinner&nbsp;Nadeau</b> , Editors · Hosted by Damien Riehl · content CC BY 4.0 · code MIT"
   },
+  "demo": {
+    "heading": "Try the demo",
+    "student_name": "<a href=\"/platform/demo/student/start-week/index.html\">Student</a>",
+    "student_description": "Follow the Halvard matter from the first week to the practice record.",
+    "student_length": "8 steps · about 6 minutes",
+    "faculty_name": "<a href=\"/platform/demo/faculty/plan-course/index.html\">Faculty</a>",
+    "faculty_description": "See how a teacher plans, assesses student work, and evaluates practice on the same matter.",
+    "faculty_length": "6 steps · about 4 minutes",
+    "faculty_preview": "Preview · These screens are placeholders."
+  },
   "already": {
     "title": "You already teach this way",
     "lead": "Your faculty already teach students by having them do the work.",
