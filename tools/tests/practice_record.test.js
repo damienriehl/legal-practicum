@@ -87,7 +87,9 @@ test('choose file, preview and apply restores records; stale reads cannot be app
   const session={get:()=>saved,status:()=>'',clear(){saved={schema_version:1,entries:[]};},write(doc){saved=doc;writes++;}};
   const window={PracticeRecord:R,PracticeRecordStorage:{choices(root,fn){fn(session);}}};
   class Reader {constructor(){readers.push(this);}readAsText(){} }
-  vm.runInNewContext(fs.readFileSync(require.resolve('../../app/record/record.js'),'utf8'),{window,document:{getElementById:node,createElement:()=>new Element()},FileReader:Reader});
+  const document={getElementById:node,createElement:()=>new Element(),documentElement:{classList:{contains:()=>false}}};
+  const source=fs.readFileSync(require.resolve('../../app/record/record.js'),'utf8');
+  vm.runInNewContext(source,{window,document,FileReader:Reader});
   const doc=JSON.stringify({schema_version:1,entries:[entry()]});
   node('import-file').files=[{size:doc.length}];
   node('preview-import').click();
@@ -111,6 +113,18 @@ test('choose file, preview and apply restores records; stale reads cannot be app
   assert.deepEqual(saved,JSON.parse(doc));assert.equal(writes,1);
   assert.equal(node('apply-import').hidden,true);
   assert.equal(node('import-preview').textContent,'Practice record restored.');
+
+  nodes.clear();
+  saved={schema_version:1,entries:[]};
+  document.documentElement.classList.contains=name=>name==='demo-embed';
+  window.PracticeRecordStorage={
+    open(mode){assert.equal(mode,'memory');return session;},
+    choices(){assert.fail('Opened the storage chooser in embed mode');}
+  };
+  vm.runInNewContext(source,{window,document,FileReader:Reader});
+  assert.equal(node('disclosure').hidden,true);
+  assert.equal(node('record').hidden,false);
+  assert.equal(node('entries').children.length,0);
 });
 test('milestones follow dates, compare matching scales and keep breadth independent', () => {
   const early=entry('m01','interview',7,'2026-10-04');

@@ -316,6 +316,7 @@ if [ "$WANT_BROWSER" = "1" ]; then
     run "Publisher authorization client"         run_node tools/verify_publisher_client.mjs
     run "platform print matrix"                  run_node tools/verify_platform_layout.js --print
     run "interview + critique matrix"            run_node tools/verify_chat_critique.js
+    run "student and faculty demo tour"          run_node tools/verify_demo_tour.js
     run "cost-per-credit interactions"           run_node tools/verify_cost_per_credit.js
     run "cost-per-credit accessibility"          run_node tools/a11y_audit.js "file://$ROOT/site/cost-per-credit.html"
     run "brochure and firms layout + Letter print" run_node tools/verify_brochure_firms.js

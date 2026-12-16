@@ -51,7 +51,7 @@ const puppeteer = loadPuppeteer();
 const REPO = path.resolve(__dirname, '..');
 const SITE = path.join(REPO, 'site', 'platform');
 const MATRIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'platform_browser_matrix.json'), 'utf8'));
-const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path);
+const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path).concat(MATRIX.tourSteps);
 const PITCH = 'file://' + path.join(REPO, 'site', 'index.html');
 const EDITOR_HARNESS = 'file://' + path.join(REPO, 'app', 'editor', 'test-harness.html');
 const EDITOR_CSS = path.join(REPO, 'app', 'editor', 'editor.css');

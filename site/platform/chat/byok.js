@@ -18,6 +18,8 @@
 (function () {
   'use strict';
 
+  if (document.documentElement.classList.contains('demo-embed') && document.getElementById('chat-root')) return;
+
   var LS_KEY = 'sonsteng_byok';
 
   /* localStorage probe-write with in-memory fallback (private mode throws) */

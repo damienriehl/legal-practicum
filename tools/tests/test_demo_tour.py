@@ -1,0 +1,132 @@
+"""The public tour's generated routes, navigation, and editable story."""
+
+from collections import defaultdict
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fresh_site_build import build_fresh_site
+
+
+STUDENT = ("start-week", "pick-matter", "case-file", "interview", "draft-memo",
+           "feedback", "rewrite", "hours-record")
+FACULTY = ("plan-course", "class-setup", "grade-submission", "rewrite-cycle",
+           "class-standing", "oral-exercise")
+PATHS = {"student": STUDENT, "faculty": FACULTY}
+SCREENS = {
+    "student": (
+        ("index.html",), ("matters/index.html",),
+        ("matters/m05-dwi-meridian/index.html",), ("chat/index.html",),
+        ("templates/index.html",), ("chat/assessment.html",),
+        ("chat/assessment.html",), ("hours/index.html", "record/index.html"),
+    ),
+    "faculty": (
+        ("faculty/planner/index.html",), ("faculty/class-setup/index.html",),
+        ("faculty/grading/index.html",), ("faculty/grading/index.html",),
+        ("faculty/standing/index.html",), ("faculty/oral/index.html",),
+    ),
+}
+
+
+class Tags(HTMLParser):
+    def __init__(self, file):
+        super().__init__()
+        self.tags = defaultdict(list)
+        self.feed(file.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        self.tags[tag].append(dict(attrs))
+
+
+@pytest.fixture(scope="module")
+def built_tour():
+    tmp, site_out, bundle = build_fresh_site("demo-tour-")
+    try:
+        yield Path(site_out), bundle
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_tour_has_one_entry_and_fourteen_independent_step_pages(built_tour):
+    site, _ = built_tour
+    expected = {"index.html"} | {
+        f"{path}/{step}/index.html" for path, steps in PATHS.items() for step in steps
+    }
+    assert {p.relative_to(site / "demo").as_posix()
+            for p in (site / "demo").rglob("*.html")} == expected
+    matrix_path = Path(__file__).resolve().parents[1] / "platform_browser_matrix.json"
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    assert sorted(matrix["tourSteps"]) == sorted("demo/" + step for step in expected - {"index.html"})
+
+
+def test_plain_links_walk_both_paths_and_reach_the_end_cards(built_tour):
+    site, _ = built_tour
+    root = site / "demo"
+    entry = Tags(root / "index.html")
+    starts = {a.get("href") for a in entry.tags["a"]}
+    for path, steps in PATHS.items():
+        other = next(name for name in PATHS if name != path)
+        switch = f"../../{other}/{PATHS[other][0]}/index.html"
+        assert f"{path}/{steps[0]}/index.html" in starts
+        for i, step in enumerate(steps):
+            page = Tags(root / path / step / "index.html")
+            links = {a["data-tour-link"]: a["href"] for a in page.tags["a"] if "data-tour-link" in a}
+            if i:
+                assert links["back"] == f"../{steps[i - 1]}/index.html"
+            else:
+                assert "back" not in links
+            if i + 1 < len(steps):
+                assert links["next"] == f"../{steps[i + 1]}/index.html"
+            else:
+                assert links["next"] == "#tour-end"
+                assert any(tag.get("id") == "tour-end" for tag in page.tags["section"])
+                assert links["continue"] == switch
+                assert links["home"] == links["exit"]
+            assert links["switch"] == switch
+            assert (root / path / step / links["exit"]).resolve() == (site.parent / "index.html")
+
+
+def test_step_screens_exist_and_use_embed_queries(built_tour):
+    site, _ = built_tour
+    for path, steps in PATHS.items():
+        for step, screens in zip(steps, SCREENS[path]):
+            directory = site / "demo" / path / step
+            frames = Tags(directory / "index.html").tags["iframe"]
+            destinations = []
+            for frame in frames:
+                assert frame.get("title")
+                address = urlsplit(frame["src"])
+                assert not address.scheme and not address.netloc
+                assert parse_qs(address.query)["embed"] == ["1"]
+                screen = (directory / address.path).resolve()
+                assert screen.is_file()
+                destinations.append(os.path.relpath(screen, site))
+            assert tuple(destinations) == screens
+            if path == "faculty" or step in ("feedback", "rewrite"):
+                assert all("demo-placeholder" in (site / name).read_text() for name in screens)
+            if step == "interview":
+                assert parse_qs(urlsplit(frames[0]["src"]).query)["sample"] == ["1"]
+
+
+def test_story_position_and_controls_are_named_copy_leaves(built_tour):
+    _, bundle = built_tour
+    for path, steps in PATHS.items():
+        for i, step in enumerate(steps):
+            page = f"demo/{path}/{step}/index.html"
+            blocks = [block for block in bundle["pages"][page]
+                      if block["source_ref"].startswith("data/copy/demo.json#")]
+            refs = {block["json_path"] for block in blocks}
+            expected = {f"{path}.steps.{step}.{name}" for name in ("heading", "position", "story")}
+            expected |= {"controls.next", "controls.switch", "controls.exit"}
+            if i:
+                expected.add("controls.back")
+            assert expected <= refs
+            assert all(block["kind"] == "json_scalar" and "[" not in block["json_path"]
+                       for block in blocks)

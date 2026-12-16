@@ -22,6 +22,7 @@
 
   /* ---------- config (query params + <meta>) ------------------------------- */
   var Q = new URLSearchParams(location.search);
+  var embed = Q.get('embed') === '1';
   function meta(name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.content : ''; }
   var cfg = {
     matter_id: Q.get('matter') || '',
@@ -33,7 +34,7 @@
     represented: Q.get('represented') === '1',
     bypass: Q.get('bypass') || '',           // forwarded on /session ONLY; never logged/rendered
     apiParam: Q.get('api') || '',
-    sample: Q.get('sample') === '1'          // scripted-replay demo: no API, no key, no session
+    sample: embed || Q.get('sample') === '1' // embedded interviews use the scripted replay
   };
 
   /* ---------- API base resolution chain ------------------------------------
@@ -46,12 +47,14 @@
     if (mt) return mt.replace(/\/+$/, '');
     return '/api';
   }
-  if (cfg.apiParam) { try { localStorage.setItem('sonsteng_api', cfg.apiParam.replace(/\/+$/, '')); } catch (e) {} }
+  if (!embed && cfg.apiParam) { try { localStorage.setItem('sonsteng_api', cfg.apiParam.replace(/\/+$/, '')); } catch (e) {} }
 
   /* ---------- storage: probe-write with in-memory fallback ----------------- */
   function makeStore(backing) {
     var mem = {}, live = false;
-    try { var k = '__ss_probe__'; backing.setItem(k, '1'); backing.removeItem(k); live = true; } catch (e) { live = false; }
+    if (backing) {
+      try { var k = '__ss_probe__'; backing.setItem(k, '1'); backing.removeItem(k); live = true; } catch (e) { live = false; }
+    }
     return {
       live: live,
       get: function (k) { try { return live ? backing.getItem(k) : (k in mem ? mem[k] : null); } catch (e) { return (k in mem ? mem[k] : null); } },
@@ -59,8 +62,8 @@
       del: function (k) { try { if (live) backing.removeItem(k); else delete mem[k]; } catch (e) { delete mem[k]; } }
     };
   }
-  var SS = makeStore(window.sessionStorage);   // per-tab: session + transcript
-  var LS = makeStore(window.localStorage);     // cross-tab: type-lg pref, api
+  var SS = makeStore(embed ? null : window.sessionStorage);   // per-tab: session + transcript
+  var LS = makeStore(embed ? null : window.localStorage);     // cross-tab: type-lg pref, api
 
   var K_SESS = 'sonsteng_sess';
   var K_TURNS = 'sonsteng_turns';
@@ -336,7 +339,7 @@
     top.appendChild(tg);
     wrap.appendChild(top);
     refs.typeStd = bStd; refs.typeLg = bLg;
-    if (/^\.\.\/matters\/[a-z0-9-]+\/$/.test(cfg.packet)) {
+    if (!embed && /^\.\.\/matters\/[a-z0-9-]+\/$/.test(cfg.packet)) {
       var back = el('a', 'label', '← Back to the matter'); back.href = cfg.packet;
       wrap.appendChild(back);
     }
@@ -442,6 +445,7 @@
 
     /* privacy note (always visible, expandable) */
     var priv = el('details', 'privacy'); priv.open = false;
+    priv.hidden = embed;
     var sum = el('summary', null, 'Privacy & how this works');
     priv.appendChild(sum);
     priv.appendChild(el('p', null, 'Transcripts are never stored on our servers — they live only in this browser tab (they survive a refresh but not closing the tab). Your conversation is processed through Anthropic’s API to generate the client’s replies, subject to Anthropic’s data-retention policy. Our server logs metadata only (salted-hashed IP, token counts, timestamps) — never message content and never the URL.'));
@@ -1036,6 +1040,7 @@
       var lab = el('label', 'sr-only', 'Your reflection'); lab.setAttribute('for', 'reflect-input');
       rf.appendChild(lab);
       var rta = el('textarea'); rta.id = 'reflect-input';
+      if (embed) rta.setAttribute('autocomplete', 'off');
       rta.setAttribute('placeholder', 'Write your reflection here — it will be included when you copy or download your transcript.');
       rf.appendChild(rta);
       refs.reflect = rta;
@@ -1229,7 +1234,8 @@
     // Strip live-only affordances; the composer is a labeled dead-end in a replay.
     if (refs.chambers) { refs.chambers.remove(); refs.chambers = null; }
     disableInput();
-    refs.input.setAttribute('placeholder', 'This is a replay — add a key to interview the client yourself');
+    if (embed) refs.form.hidden = true;
+    else refs.input.setAttribute('placeholder', 'This is a replay — add a key to interview the client yourself');
     refs.input.value = '';
     // the live "Prepare debrief" button would call the API — the replay renders its own
     if (refs.debriefBtn) refs.debriefBtn.style.display = 'none';
@@ -1262,8 +1268,9 @@
     label.appendChild(el('span', 'sample-banner__tag', 'SCRIPTED SAMPLE'));
     label.appendChild(el('span', null, 'a recorded consultation, not a live AI client'));
     b.appendChild(label);
-    b.appendChild(el('p', 'sample-banner__note',
-      'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live. To interview the client yourself, add your own API key.'));
+    var note = 'This is a fixed, hand-authored recording of a client interview, played back for you. Nothing here is generated live.';
+    if (!embed) note += ' To interview the client yourself, add your own API key.';
+    b.appendChild(el('p', 'sample-banner__note', note));
 
     var ctr = el('div', 'sample-banner__controls');
     var playBtn = el('button', 'btn', 'Play sample ▸'); playBtn.type = 'button'; playBtn.disabled = true;
@@ -1272,8 +1279,9 @@
     ctr.appendChild(playBtn); ctr.appendChild(skipBtn); ctr.appendChild(status);
     b.appendChild(ctr);
 
-    // pin the banner directly above the composer
-    refs.form.parentNode.insertBefore(b, refs.form);
+    // Put the controls before the transcript when the frame grows with playback.
+    var before = embed ? refs.stream : refs.form;
+    before.parentNode.insertBefore(b, before);
     sampleRefs = { banner: b, playBtn: playBtn, skipBtn: skipBtn, status: status };
 
     playBtn.addEventListener('click', function () { play.playing ? pauseSample() : playSample(); });
@@ -1359,13 +1367,21 @@
     sampleRefs.playBtn.textContent = 'Replay finished';
     sampleRefs.skipBtn.disabled = true;
     sampleRefs.status.textContent = 'COMPLETE · ' + pad2(sample.turns.length) + ' / ' + pad2(sample.turns.length);
-    stageDirection('[End of the scripted sample. Below is the debrief this interview would earn — add your own key to conduct one yourself.]');
+    var end = '[End of the scripted sample. Below is the debrief this interview would earn';
+    stageDirection(end + (embed ? '.]' : ' — add your own key to conduct one yourself.]'));
     if (sample.scorecard) renderDebrief(sample.scorecard);
   }
 
   function boot() {
     injectStyle();
     build();
+    var challenge = meta('sonsteng-turnstile-loader');
+    if (!embed && challenge) {
+      var loader = document.createElement('script');
+      loader.src = challenge;
+      loader.async = true;
+      document.head.appendChild(loader);
+    }
     if (window.SonstengTypePreference) {
       window.SonstengTypePreference.subscribe(syncTypeControls);
     } else {

@@ -23,12 +23,14 @@ const records = new Map();
 const storage = {getItem: key => records.get(key) || null, setItem: (key, value) => records.set(key, value), removeItem: key => records.delete(key)};
 let downloads = 0;
 const document = {
+  documentElement: {classList: {contains: () => false}},
   getElementById: node, querySelectorAll: () => [mode],
   createElement: () => new Element(), body: new Element(),
 };
 const context = {document, window: {HoursLog: H, sessionStorage: storage, confirm: () => true},
   setTimeout: fn => fn(), Blob, URL: {createObjectURL: () => { downloads++; return 'blob:synthetic'; }, revokeObjectURL: () => {}}};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../app/hours/hours.js'), 'utf8'), context);
+const source = fs.readFileSync(path.join(__dirname, '../../app/hours/hours.js'), 'utf8');
+vm.runInNewContext(source, context);
 mode.click();
 assert.equal(node('validation').textContent, '');
 node('next-week').click();
@@ -66,3 +68,19 @@ assert.equal(node('validation').className, '');
 node('previous-week').click();
 assert.equal(node('validation').textContent, 'Ready to export.');
 console.log('PASS hours validation timing, recovery, navigation, clear, and export guards');
+
+nodes.clear();
+document.documentElement.classList.contains = name => name === 'demo-embed';
+const savedRecords = [...records];
+Object.defineProperty(context.window, 'sessionStorage', {get() { assert.fail('Opened session storage in embed mode'); }});
+Object.defineProperty(context.window, 'localStorage', {get() { assert.fail('Opened local storage in embed mode'); }});
+vm.runInNewContext(source, context);
+assert.equal(node('disclosure').hidden, true);
+assert.equal(node('editor').hidden, false);
+assert.equal(node('learner-id').value, '');
+node('learner-id').input('temporary learner');
+assert.deepEqual([...records], savedRecords);
+nodes.clear();
+vm.runInNewContext(source, context);
+assert.equal(node('learner-id').value, '');
+console.log('PASS hours embed opens with fresh in-memory state');

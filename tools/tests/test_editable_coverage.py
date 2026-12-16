@@ -133,6 +133,9 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["getting-started/index.html"]), 13)
         self.assertEqual(len(self.pages["matters/index.html"]), 13)
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
+        self.assertEqual(len(self.pages["demo/index.html"]), 8)
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 7)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 11)
 
     def test_restored_home_leaves_are_shared_candidates(self):
         restored_refs = {

@@ -2,6 +2,20 @@
 (function(){
   'use strict';
 
+  var embed = document.documentElement.classList.contains('demo-embed');
+  if (embed && new URLSearchParams(location.search).get('watch') === '1') {
+    // Keep document anchors useful while the tour owns navigation between screens.
+    document.querySelectorAll('main a[href]:not([href^="#"])').forEach(function(link){
+      link.removeAttribute('href');
+      link.setAttribute('role', 'link');
+      link.setAttribute('aria-disabled', 'true');
+    });
+    document.querySelectorAll('main button, main input, main select, main textarea').forEach(function(control){
+      control.disabled = true;
+    });
+    return;
+  }
+
   /* ---- large-type toggle ---- */
   var tt = document.getElementById('type-toggle');
   function syncTT(){
@@ -86,14 +100,14 @@
       patBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     function storedPref(){
-      try{ return localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
+      try{ return !embed && localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
     }
     /* Auto-on under forced-colors; otherwise honor the saved preference (off by default). */
     applyPatterns((forced && forced.matches) || storedPref());
     patBtn.addEventListener('click', function(){
       var on = !root.classList.contains('patterns-on');
       applyPatterns(on);
-      try{ localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
+      try{ if (!embed) localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
     });
     if (forced && forced.addEventListener){
       forced.addEventListener('change', function(e){ applyPatterns(e.matches || storedPref()); });

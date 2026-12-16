@@ -5,6 +5,8 @@
   var CANONICAL_KEY = 'sonsteng-type-lg';
   var LEGACY_KEY = 'sonsteng_type_lg';
   var listeners = [];
+  var embed = new URLSearchParams(location.search).get('embed') === '1';
+  document.documentElement.classList.toggle('demo-embed', embed);
 
   function readAndMigrate() {
     var canonical = null;
@@ -30,19 +32,27 @@
 
   function set(enabled) {
     enabled = !!enabled;
-    try {
-      localStorage.setItem(CANONICAL_KEY, enabled ? '1' : '0');
-      localStorage.removeItem(LEGACY_KEY);
-    } catch (e) {}
+    if (!embed) {
+      try {
+        localStorage.setItem(CANONICAL_KEY, enabled ? '1' : '0');
+        localStorage.removeItem(LEGACY_KEY);
+      } catch (e) {}
+    }
     return apply(enabled, true);
   }
 
-  apply(readAndMigrate(), false);
-  window.addEventListener('storage', function (event) {
-    if (event.key === CANONICAL_KEY || event.key === LEGACY_KEY || event.key === null) {
-      apply(readAndMigrate(), true);
-    }
-  });
+  if (embed) {
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) location.reload();
+    });
+  } else {
+    apply(readAndMigrate(), false);
+    window.addEventListener('storage', function (event) {
+      if (event.key === CANONICAL_KEY || event.key === LEGACY_KEY || event.key === null) {
+        apply(readAndMigrate(), true);
+      }
+    });
+  }
 
   window.SonstengTypePreference = {
     get: function () { return document.documentElement.classList.contains('type-lg'); },

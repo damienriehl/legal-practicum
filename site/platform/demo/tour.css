@@ -1,0 +1,112 @@
+/* Tour layout and shared presentation for the screens inside its frames. */
+.demo-embed body,
+.demo-embed .home-cover {
+  min-height: 0;
+}
+
+.demo-embed .masthead,
+.demo-embed .breadcrumb,
+.demo-embed .chat-topbar,
+.demo-embed body > footer,
+.demo-embed [data-demo-omit],
+.demo-embed .composer[hidden] {
+  display: none;
+}
+
+.demo-embed .sample-banner {
+  position: static;
+}
+
+.demo-embed a[aria-disabled="true"] {
+  cursor: default;
+}
+
+.demo-embed .tablewrap .ledger {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.demo-embed .tablewrap .ledger :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.demo-embed .hours-app .totals {
+  flex-wrap: wrap;
+}
+
+.demo-choices {
+  margin-top: var(--sp-8);
+}
+
+.demo-choice.card {
+  display: block;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.demo-choice h2 {
+  color: var(--claret-strong);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+/* A sticky masthead would cover the end card when its link scrolls it to the top. */
+.demo-tour .masthead {
+  position: static;
+}
+
+.demo-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--sp-8);
+  align-items: start;
+}
+
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-6);
+}
+
+.demo-controls a {
+  min-height: 44px;
+  justify-content: center;
+  text-align: center;
+}
+
+.demo-controls a:focus-visible {
+  outline: var(--rule-bold) solid var(--claret-strong);
+  outline-offset: 2px;
+}
+
+.demo-screens {
+  display: grid;
+  gap: var(--sp-6);
+}
+
+.demo-screen {
+  display: block;
+  width: 100%;
+  height: 38rem;
+  border: 0;
+  border-radius: var(--radius);
+  outline: var(--rule) solid var(--line);
+}
+
+.demo-end {
+  display: none;
+  margin-top: var(--sp-8);
+  scroll-margin-top: var(--sp-4);
+}
+
+.demo-end:target {
+  display: block;
+}
+
+@media (max-width: 56rem) {
+  .demo-step {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

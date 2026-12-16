@@ -1,0 +1,123 @@
+{
+  "entry": {
+    "heading": "Try the demo",
+    "privacy": "The demo keeps nothing you type after you leave. If you choose to send a comment, the site keeps that comment."
+  },
+  "controls": {
+    "label": "Tour navigation",
+    "back": "Back",
+    "next": "Next",
+    "switch": "Switch path",
+    "exit": "Exit",
+    "home": "Return to the home page"
+  },
+  "watch": {
+    "sample": "Sample"
+  },
+  "screens": {
+    "hours": "Weekly hours log",
+    "record": "Practice record",
+    "assessment": "Seven-point feedback",
+    "planner": "Course planner",
+    "class-setup": "Class setup",
+    "grading": "Grading and rewrites",
+    "standing": "Class standing",
+    "oral": "Oral scoring"
+  },
+  "placeholder": {
+    "body": "This screen is still in development. Use the tour links to continue."
+  },
+  "student": {
+    "name": "Student",
+    "description": "Follow the Halvard matter from the first week to the practice record.",
+    "length": "8 steps · about 6 minutes",
+    "steps": {
+      "start-week": {
+        "heading": "Start the week",
+        "position": "Student step 1 of 8",
+        "story": "In the first weeks, the student opens the practicum and sees how the semester is organized. The course modules put each assignment in context."
+      },
+      "pick-matter": {
+        "heading": "Pick the matter",
+        "position": "Student step 2 of 8",
+        "story": "Early in the term, the student finds State of Meridian v. Halvard in the matter library. The library shows what kinds of cases students can practice on."
+      },
+      "case-file": {
+        "heading": "Read the case file",
+        "position": "Student step 3 of 8",
+        "story": "Before meeting the client, the student reads the Halvard packet. The reports and exhibits give the student a record to work from and questions to ask."
+      },
+      "interview": {
+        "heading": "Interview the client",
+        "position": "Student step 4 of 8",
+        "story": "After reading the packet, the student interviews Halvard to hear the client’s account. Press Play sample to see how the questions and answers unfold."
+      },
+      "draft-memo": {
+        "heading": "Draft the memo",
+        "position": "Student step 5 of 8",
+        "story": "After the interview, the student drafts a memo. A reader needs to see the questions the memo addresses and find the parts of the record it cites."
+      },
+      "feedback": {
+        "heading": "Get feedback",
+        "position": "Student step 6 of 8",
+        "story": "After the first submission, the student reads comments under each assessment heading. The seven-point scores show where the draft meets the course standard and where there is room to revise."
+      },
+      "rewrite": {
+        "heading": "Rewrite and resubmit",
+        "position": "Student step 7 of 8",
+        "story": "The following week, the student rewrites the issues section and submits it again. Comparing the two drafts shows what changed and how the new version scored."
+      },
+      "hours-record": {
+        "heading": "Log hours and review the practice record",
+        "position": "Student step 8 of 8",
+        "story": "During the semester, the student logs hours each week. Near the end, the student reviews recorded activities and scores to see what they practiced."
+      }
+    },
+    "end": {
+      "heading": "You’ve finished the Student path.",
+      "continue": "Start the Faculty path"
+    }
+  },
+  "faculty": {
+    "name": "Faculty",
+    "description": "See how a teacher plans, grades, and evaluates practice on the same matter.",
+    "length": "6 steps · about 4 minutes",
+    "steps": {
+      "plan-course": {
+        "heading": "Plan the course",
+        "position": "Faculty step 1 of 6",
+        "story": "Before the semester, the teacher chooses a subject and a matter that fits it. The teacher can plan a short exercise or use one client across the term."
+      },
+      "class-setup": {
+        "heading": "Set up the class",
+        "position": "Faculty step 2 of 6",
+        "story": "At the start of the semester, the teacher sets aside class time and pairs students in two-person firms. Partners serve as each other’s witnesses so each student gets practice."
+      },
+      "grade-submission": {
+        "heading": "Grade a submission",
+        "position": "Faculty step 3 of 6",
+        "story": "After the first memo comes in, the teacher reads the sample submission next to draft feedback. The teacher can score each heading on the seven-point scale."
+      },
+      "rewrite-cycle": {
+        "heading": "Run the rewrite cycle",
+        "position": "Faculty step 4 of 6",
+        "story": "After grading, the teacher gives the student one week to revise any heading scored below six. The teacher scores the returned work, with six as the highest rewrite score."
+      },
+      "class-standing": {
+        "heading": "Show class standing",
+        "position": "Faculty step 5 of 6",
+        "story": "After scores are recorded, the teacher can show a student where they stand. The student sees their own name and results, with the other results listed without names."
+      },
+      "oral-exercise": {
+        "heading": "Judge an oral exercise",
+        "position": "Faculty step 6 of 6",
+        "story": "Late in the semester, a volunteer judge scores a sample trial performance. The form records scores for seven parts of the exercise and gives the judge a place to explain them."
+      }
+    },
+    "end": {
+      "heading": "You’ve finished the Faculty path.",
+      "continue": "Start the Student path",
+      "comments": "A comment form is planned for this tour."
+    }
+  }
+}

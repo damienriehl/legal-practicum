@@ -41,6 +41,42 @@
       ]
     },
     {
+      "id": "demo-tour-student-keyboard",
+      "story": "US-9-01",
+      "persona": "A9",
+      "viewports": ["desktop", "phone", "zoom200"],
+      "binding": "steps",
+      "steps": [
+        {"op": "goto", "path": "/platform/demo/"},
+        {"op": "focus", "selector": "[data-tour-start='student']"},
+        {"op": "press", "key": "Enter"},
+        {"op": "waitFor", "url": "/platform/demo/student/start-week/index.html"},
+        {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2},
+        {"op": "press", "key": "Tab"},
+        {"op": "assert", "kind": "focusOn", "selector": "[data-tour-link='next']", "check": 2},
+        {"op": "assert", "kind": "a11yRole", "selector": "[data-tour-link='next']", "expected": "link", "check": 2},
+        {"op": "press", "key": "Enter"},
+        {"op": "waitFor", "url": "/platform/demo/student/pick-matter/index.html"},
+        {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2}
+      ]
+    },
+    {
+      "id": "demo-tour-faculty-direct-link",
+      "story": "US-9-01",
+      "persona": "A9",
+      "viewports": ["desktop", "phone"],
+      "binding": "steps",
+      "steps": [
+        {"op": "goto", "path": "/platform/demo/faculty/class-setup/"},
+        {"op": "assert", "kind": "text", "selector": "#tour-heading", "text": "Set up the class", "check": 2},
+        {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2},
+        {"op": "focus", "selector": "[data-tour-link='switch']"},
+        {"op": "press", "key": "Enter"},
+        {"op": "waitFor", "url": "/platform/demo/student/start-week/index.html"},
+        {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2}
+      ]
+    },
+    {
       "id": "student-matter-packet",
       "story": "US-2-03",
       "persona": "A2",

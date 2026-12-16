@@ -11,7 +11,12 @@
     milestones.forEach(function(m){$('milestones').appendChild(el('li',m.text));});
     doc.entries.forEach(function(e){var a=el('article','');a.appendChild(el('h3',e.matter_title));a.appendChild(el('p',e.date+' · '+e.matter_id.toUpperCase()+' · '+e.activity));var scores=el('ul','');e.scores.forEach(function(s){scores.appendChild(el('li',scoreName(s.area) + ': '+s.earned+' / '+s.possible));});a.appendChild(scores);$('entries').appendChild(a);});status(session.status());
   }
-  S.choices($('storage-choices'),function(chosen){session=chosen;$('disclosure').hidden=true;$('record').hidden=false;render();$('main').focus();});
+  function showRecord(chosen){session=chosen;$('disclosure').hidden=true;$('record').hidden=false;render();}
+  if(document.documentElement.classList.contains('demo-embed')){
+    showRecord(S.open('memory'));
+  }else{
+    S.choices($('storage-choices'),function(chosen){showRecord(chosen);$('main').focus();});
+  }
   $('export-json').addEventListener('click',function(){S.download('practice-record.json',JSON.stringify(session.get(),null,2)+'\n','application/json');status('Practice record exported as JSON.');});
   $('export-csv').addEventListener('click',function(){S.download('practice-record.csv',R.toCSV(session.get()),'text/csv');status('Practice record exported as CSV.');});
   $('print').addEventListener('click',function(){window.print();});

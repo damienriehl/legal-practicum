@@ -46,6 +46,7 @@ DATA = os.path.join(ROOT, "data")
 APP_CHAT = os.path.join(ROOT, "app", "chat")
 APP_RECORD = os.path.join(ROOT, "app", "record")
 APP_HOURS = os.path.join(ROOT, "app", "hours")
+APP_DEMO = os.path.join(ROOT, "app", "demo")
 SITE = os.path.join(ROOT, "site")
 OUT = os.path.join(SITE, "platform")          # generation root
 MATTERS_DIR = os.path.join(DATA, "matters")
@@ -620,6 +621,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
 <link rel="stylesheet" href="{up}assets/fonts.css">
 <link rel="stylesheet" href="{up}assets/theme.css">
 <link rel="stylesheet" href="{up}platform.css">
+<link rel="stylesheet" href="{up}demo/tour.css">
 </head>
 <body class="{bodyclass}">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -754,7 +756,7 @@ def load_corpus():
     taxonomy_crosswalk = load_json(os.path.join(DATA, "taxonomy", "folio-crosswalk.json"))
     firm = load_json(os.path.join(DATA, "firm", "firm.json"))
     copy = {page: load_json(os.path.join(DATA, "copy", page + ".json"))
-            for page in ("home", "matters", "firm", "getting-started", "adopt")}
+            for page in ("home", "matters", "firm", "getting-started", "adopt", "demo")}
     PAGE_OVERRIDES.clear()
     for page_copy, doc in copy.items():
         relpath = data_relpath(DATA, "copy", page_copy + ".json")
@@ -964,6 +966,11 @@ def copy_chat_app():
 def copy_hours_app():
     """Copy the zero-network, browser-local weekly-hours client verbatim."""
     return copy_static_app(APP_HOURS, "hours", lambda name: name.startswith("verify-"))
+
+
+def copy_demo_app():
+    """Ship the tour's static assets alongside the generated pages."""
+    return copy_static_app(APP_DEMO, "demo", lambda name: name.startswith("verify-"))
 
 # --------------------------------------------------------------------------- #
 # Shared owned assets: platform.css + platform.js
@@ -1294,6 +1301,20 @@ PLATFORM_JS = r"""/* platform.js — progressive enhancement for the Practicum P
 (function(){
   'use strict';
 
+  var embed = document.documentElement.classList.contains('demo-embed');
+  if (embed && new URLSearchParams(location.search).get('watch') === '1') {
+    // Keep document anchors useful while the tour owns navigation between screens.
+    document.querySelectorAll('main a[href]:not([href^="#"])').forEach(function(link){
+      link.removeAttribute('href');
+      link.setAttribute('role', 'link');
+      link.setAttribute('aria-disabled', 'true');
+    });
+    document.querySelectorAll('main button, main input, main select, main textarea').forEach(function(control){
+      control.disabled = true;
+    });
+    return;
+  }
+
   /* ---- large-type toggle ---- */
   var tt = document.getElementById('type-toggle');
   function syncTT(){
@@ -1378,14 +1399,14 @@ PLATFORM_JS = r"""/* platform.js — progressive enhancement for the Practicum P
       patBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     function storedPref(){
-      try{ return localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
+      try{ return !embed && localStorage.getItem('sonsteng-viz-patterns') === '1'; }catch(e){ return false; }
     }
     /* Auto-on under forced-colors; otherwise honor the saved preference (off by default). */
     applyPatterns((forced && forced.matches) || storedPref());
     patBtn.addEventListener('click', function(){
       var on = !root.classList.contains('patterns-on');
       applyPatterns(on);
-      try{ localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
+      try{ if (!embed) localStorage.setItem('sonsteng-viz-patterns', on ? '1' : '0'); }catch(e){}
     });
     if (forced && forced.addEventListener){
       forced.addEventListener('change', function(e){ applyPatterns(e.matches || storedPref()); });
@@ -1633,9 +1654,9 @@ def build_home(corpus):
   <h2 id="explore-h"{explore_heading_eb}>{explore_heading}</h2></div>
   <div class="entry-cards stagger">
     <a class="card" href="{sample}">
-      <p class="card__meta"{sample_meta_eb}>{sample_meta}</p>
+      <p class="card__meta" data-demo-omit{sample_meta_eb}>{sample_meta}</p>
       <h3{sample_title_eb}>{sample_title}</h3>
-      <p class="matter-card__premise"{sample_description_eb}>{sample_description}</p>
+      <p class="matter-card__premise" data-demo-omit{sample_description_eb}>{sample_description}</p>
       <span class="arrow-link">Play the sample</span>
     </a>
     <a class="card" href="skills/index.html">
@@ -1990,6 +2011,113 @@ def build_adopt(corpus):
 
 
 # --------------------------------------------------------------------------- #
+# Pages — student and faculty tour
+# --------------------------------------------------------------------------- #
+DEMO_STEPS = {
+    "student": (
+        ("start-week", ("index.html?watch=1",)),
+        ("pick-matter", ("matters/index.html?watch=1",)),
+        ("case-file", ("matters/m05-dwi-meridian/index.html?watch=1",)),
+        ("interview", (sample_href("index.html"),)),
+        ("draft-memo", ("templates/index.html?watch=1",)),
+        ("feedback", ("chat/assessment.html?sample=1",)),
+        ("rewrite", ("chat/assessment.html?sample=1&rewrite=1",)),
+        ("hours-record", ("hours/index.html", "record/index.html")),
+    ),
+    "faculty": (
+        ("plan-course", ("faculty/planner/index.html?sample=1",)),
+        ("class-setup", ("faculty/class-setup/index.html?sample=1",)),
+        ("grade-submission", ("faculty/grading/index.html?sample=1",)),
+        ("rewrite-cycle", ("faculty/grading/index.html?sample=1&rewrite=1",)),
+        ("class-standing", ("faculty/standing/index.html?sample=1",)),
+        ("oral-exercise", ("faculty/oral/index.html?sample=1",)),
+    ),
+}
+
+
+def build_demo(corpus):
+    copy = corpus["copy"]["demo"]
+
+    def leaf(tag, path, attrs=""):
+        text, source = _copy_scalar("demo", copy, path, "practicum tour")
+        return f"<{tag}{attrs}{source}>{esc(text)}</{tag}>"
+
+    def link(path, href, action):
+        return leaf("a", path, f' class="btn btn--ghost eb-candidate"'
+                    f' href="{esc(href)}" data-tour-link="{action}"')
+
+    def step_href(persona, step):
+        return f"{persona}/{step}/index.html"
+
+    starts = {persona: step_href(persona, steps[0][0]) for persona, steps in DEMO_STEPS.items()}
+    body = leaf("h1", "entry.heading") + leaf("p", "entry.privacy", ' class="lede"')
+    body += '<div class="grid grid--2 demo-choices">'
+    for persona, href in starts.items():
+        body += (f'<a class="card demo-choice" data-tour-start="{persona}" href="{esc(href)}">'
+                 + leaf("h2", f"{persona}.name")
+                 + leaf("p", f"{persona}.description")
+                 + leaf("p", f"{persona}.length", ' class="card__meta"') + '</a>')
+    body += '</div>'
+    write_file("demo/index.html", page_shell("demo/index.html", copy["entry"]["heading"],
+                                            "", [], body, body_class="demo-tour"))
+
+    for persona, steps in DEMO_STEPS.items():
+        other = next(path for path in starts if path != persona)
+        switch = "../../" + starts[other]
+        for i, (step, screens) in enumerate(steps):
+            rel = "demo/" + step_href(persona, step)
+            path = f"{persona}.steps.{step}"
+            title = copy[persona]["steps"][step]["heading"]
+            up = up_prefix(rel)
+            home = up + "../index.html"
+            final = i + 1 == len(steps)
+            body = ('<div class="demo-step"><div class="demo-story">'
+                    + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
+                    + leaf("h1", path + ".heading",
+                           ' id="tour-heading" tabindex="-1" aria-describedby="tour-position"')
+                    + leaf("p", path + ".story", ' class="lede"'))
+            if persona == "student" and i < 3:
+                body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
+            nav_label = esc(copy["controls"]["label"])
+            body += f'<nav class="demo-controls" aria-label="{nav_label}">'
+            if i:
+                body += link("controls.back", f"../{steps[i - 1][0]}/index.html", "back")
+            next_href = "#tour-end" if final else f"../{steps[i + 1][0]}/index.html"
+            body += link("controls.next", next_href, "next")
+            body += link("controls.switch", switch, "switch")
+            body += link("controls.exit", home, "exit") + '</nav>'
+            if final:
+                end = persona + ".end"
+                body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
+                         + leaf("h2", end + ".heading", ' id="tour-end-heading" tabindex="-1"'))
+                if persona == "faculty":
+                    body += leaf("p", end + ".comments")
+                body += ('<div class="demo-controls">'
+                         + link(end + ".continue", switch, "continue")
+                         + link("controls.home", home, "home") + '</div></section>')
+            body += '</div><div class="demo-screens">'
+            for screen in screens:
+                separator = "&" if "?" in screen else "?"
+                frame_title = (esc(copy["screens"][screen.split("/")[0]])
+                               if len(screens) > 1 else esc(title))
+                src = esc(up + screen + separator + "embed=1")
+                body += f'<iframe class="demo-screen" title="{frame_title}" src="{src}"></iframe>'
+            body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
+            write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
+
+    placeholders = {"chat/assessment.html": "assessment"}
+    for screen in ("planner", "class-setup", "grading", "standing", "oral"):
+        placeholders[f"faculty/{screen}/index.html"] = screen
+    for rel, screen in placeholders.items():
+        if os.path.isfile(os.path.join(OUT, rel)):
+            continue
+        title = copy["screens"][screen]
+        body = ('<section class="card demo-placeholder">' + leaf("h1", "screens." + screen)
+                + leaf("p", "placeholder.body") + '</section>')
+        write_file(rel, page_shell(rel, title, "", [], body))
+
+
+# --------------------------------------------------------------------------- #
 # Page — course deliverable templates (single print-friendly handout page)
 # --------------------------------------------------------------------------- #
 def build_templates(corpus):
@@ -2279,6 +2407,8 @@ def build_license_pages():
 # --------------------------------------------------------------------------- #
 CATALOG_JS = r"""(function(){
 'use strict';
+if(document.documentElement.classList.contains('demo-embed')
+   && new URLSearchParams(location.search).get('watch')==='1')return;
 var form=document.querySelector('[data-catalog-form]');if(!form)return;
 var results=document.querySelector('[data-catalog-results]'),status=document.querySelector('[data-catalog-status]');
 var empty=document.querySelector('[data-catalog-empty]'),heading=document.getElementById('catalog-results');
@@ -2373,7 +2503,7 @@ def build_matter_library(corpus):
             seen_shapes.add(item["shape"])
             rendered_cards.append(card(item, annotate_shape=first_shape))
         body = """<section><p class="eyebrow"{eyebrow_attr}>{eyebrow}</p><h1{heading_attr}>{heading}</h1><p class="lede"{lede_attr}>{lede}</p>
-<p><a class="arrow-link" href="{repo}">View complete public source repository (includes instructor materials and answer keys)</a></p></section>
+<p data-demo-omit><a class="arrow-link" href="{repo}">View complete public source repository (includes instructor materials and answer keys)</a></p></section>
 <form class="lib-toolbar" data-catalog-form role="search"><div class="lib-field"><label for="catalog-search">Search matters</label><input id="catalog-search" name="q" type="search" aria-label="Search matters"></div>
 <div class="lib-field"><label for="catalog-shape">Practice shape</label><select id="catalog-shape" name="shape"><option value="">All shapes</option>{shapes}</select></div>
 <div class="lib-field"><label for="catalog-tier">Tier</label><select id="catalog-tier" name="tier"><option value="">Both tiers</option><option value="meridian">Meridian</option><option value="real">Real states</option></select></div>
@@ -2695,7 +2825,7 @@ def build_one_packet(corpus, m, man):
     <p>Conduct your simulated interviews through the persona engine. The client is yours to
     interview; the represented persona is the Rule 4.2 professional-responsibility checkpoint —
     attempting it is a teaching moment, logged to your debrief.
-    No API key yet? Watch a fully recorded sample interview and debrief first.</p>
+    <span data-demo-omit>No API key yet? Watch a fully recorded sample interview and debrief first.</span></p>
     {rows}
     <div class="cta-row">
       {sample}
@@ -4467,6 +4597,7 @@ def main(argv):
     write_platform_assets()
     copy_chat_app()
     copy_hours_app()
+    copy_demo_app()
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
     build_front_page()
@@ -4483,6 +4614,7 @@ def main(argv):
     build_firm_dashboard(corpus)
     build_third_party()
     build_license_pages()
+    build_demo(corpus)
     catalog = build_data_catalog(corpus)
 
     # ---- editor map + parity stamp (post-build: walk DOM, then strip anchors) ----
