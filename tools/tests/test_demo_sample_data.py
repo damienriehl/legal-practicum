@@ -141,3 +141,32 @@ def test_sample_names_are_absent_from_external_denylist(capsys):
     assert names, "The sample must supply a fictional name"
     if denied & names:
         pytest.fail("A sample name matches the external denylist")
+
+
+def test_memo_excerpt_models_question_framing_with_packet_citations():
+    sample = read_sample()
+    first = sample["first_pass"]["memo"]["issues"]
+    revised = sample["rewrite"]["memo"]["issues"]
+    questions = revised.split("\n\n")
+
+    assert "?" not in first and "m05.exh." not in first
+    assert len(questions) == 4
+    assert all("?" in question and "m05.exh." in question for question in questions)
+    assert "license revocation" in revised.lower()
+
+
+def test_memo_feedback_quotes_its_own_version():
+    sample = read_sample()
+    scores = []
+    for version in ("first_pass", "rewrite"):
+        excerpt = sample[version]
+        sides = excerpt["memo"]["strengths_and_weaknesses_both_sides"].split("\n\n")
+        assert len(sides) == 2
+        assert all("m05.exh." in side for side in sides)
+        headings = excerpt["result"]["assessment"]["headings"]
+        scores.append([heading["score"] for heading in headings])
+        for heading in headings:
+            memo = excerpt["memo"][heading["heading_id"]]
+            for observation in heading["observations"]:
+                assert all(span in memo for span in observation["evidence_spans"])
+    assert scores == [[3, 6], [6, 6]]

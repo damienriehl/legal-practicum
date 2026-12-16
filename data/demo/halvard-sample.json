@@ -8,8 +8,8 @@
   },
   "first_pass": {
     "memo": {
-      "issues": "The defense should challenge the taillight stop and the breath test. The test was right at 0.08. The case may also cost the client his license.",
-      "strengths_and_weaknesses_both_sides": "The State has more than poor balance. The officer recorded watery eyes and slow speech, and the station instrument recorded 0.08 within an hour of the stop. The report lists a recent accuracy check, which helps the State lay a foundation. The defense can compare the worksheet’s brief account of the surface with the body-camera segment where the client asks to move. Ice, a slope, fatigue from a double shift, and the client’s report of vertigo give the factfinder other reasons for the missed steps. Those explanations do little to answer the instrument reading. If the dashcam supports the stop, the weight of a reading at the threshold will likely matter more than the balance exercises."
+      "issues": "The traffic stop is at issue. The roadside tests and station breath test are also at issue. There is a license revocation issue.",
+      "strengths_and_weaknesses_both_sides": "State: The incident report describes the officer's observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).\n\nDefense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009)."
     },
     "result": {
       "assessment": {
@@ -66,9 +66,9 @@
                 "mode": "sample",
                 "score": 3,
                 "evidence_spans": [
-                  "The defense should challenge the taillight stop and the breath test."
+                  "The traffic stop is at issue."
                 ],
-                "rationale": "The stop and breath result are useful starting points. Frame a question the dashcam can answer, explain which evidence still matters if the stop holds, and give the revocation notice its own next step."
+                "rationale": "You list the topics, but the reader has to guess what question each topic raises and where to look in the record."
               }
             ]
           },
@@ -90,9 +90,9 @@
                 "mode": "sample",
                 "score": 6,
                 "evidence_spans": [
-                  "Those explanations do little to answer the instrument reading."
+                  "The station record lists two breath samples (m05.exh.002)."
                 ],
-                "rationale": "You give the State its strongest evidence and explain why the defense’s balance argument leaves the station reading in play. Keep this comparison as you revise the issues."
+                "rationale": "The side labels make the section easy to scan. Each factual statement has a record citation."
               }
             ]
           }
@@ -103,8 +103,8 @@
   },
   "rewrite": {
     "memo": {
-      "issues": "Start with the reason for the stop. The incident report attributes it to a dark passenger-side rear lamp. The dashcam index puts a view of the rear before the emergency lights came on. Review that segment before deciding whether to dispute the officer’s account. If the stop stands, ask separately how much weight the roadside balance exercises carry and whether the station reading establishes the threshold. Weak balance evidence could leave the station result as the State’s best proof. The revocation notice calls for a separate review. Check its deadline now, while the criminal motion is pending, because the client needs to drive home from late shifts.",
-      "strengths_and_weaknesses_both_sides": "The State has more than poor balance. The officer recorded watery eyes and slow speech, and the station instrument recorded 0.08 within an hour of the stop. The report lists a recent accuracy check, which helps the State lay a foundation. The defense can compare the worksheet’s brief account of the surface with the body-camera segment where the client asks to move. Ice, a slope, fatigue from a double shift, and the client’s report of vertigo give the factfinder other reasons for the missed steps. Those explanations do little to answer the instrument reading. If the dashcam supports the stop, the weight of a reading at the threshold will likely matter more than the balance exercises."
+      "issues": "What was the basis for the traffic stop? (Incident report, m05.exh.001; camera index, m05.exh.005.)\n\nHow were the roadside tests conducted? (Test worksheet, m05.exh.003.)\n\nWhat does the station breath test show? (Breath-test record, m05.exh.002.)\n\nWhat license revocation issue does the notice raise? (Attached notice, m05.exh.004.)",
+      "strengths_and_weaknesses_both_sides": "State: The incident report describes the officer's observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).\n\nDefense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009)."
     },
     "result": {
       "assessment": {
@@ -161,9 +161,9 @@
                 "mode": "sample",
                 "score": 6,
                 "evidence_spans": [
-                  "If the stop stands, ask separately how much weight the roadside balance exercises carry and whether the station reading establishes the threshold."
+                  "How were the roadside tests conducted? (Test worksheet, m05.exh.003.)"
                 ],
-                "rationale": "The rewrite gives the reader a decision order and ties the first question to footage taken before the stop. It also makes the license deadline a separate task that can proceed while the criminal issue is pending."
+                "rationale": "Each topic is now a question with a record citation. The draft covers the stop, both kinds of testing, and the license issue."
               }
             ]
           },
@@ -185,9 +185,9 @@
                 "mode": "sample",
                 "score": 6,
                 "evidence_spans": [
-                  "Those explanations do little to answer the instrument reading."
+                  "The worksheet records snow on the shoulder (m05.exh.003)."
                 ],
-                "rationale": "The comparison still gives each side its strongest point and explains why the station reading could carry the case after the roadside evidence loses weight."
+                "rationale": "The side labels and record citations remain clear and consistent."
               }
             ]
           }
