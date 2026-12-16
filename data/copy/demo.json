@@ -56,12 +56,12 @@
       "feedback": {
         "heading": "Get feedback",
         "position": "Student step 6 of 8",
-        "story": "After the first submission, the student reads comments under each assessment heading. The seven-point scores show where the draft meets the course standard and where there is room to revise."
+        "story": "After the first submission, the student reads feedback on two headings from the memo excerpt. The seven-point scores show where the draft meets the course standard and where there is room to revise."
       },
       "rewrite": {
         "heading": "Rewrite and resubmit",
         "position": "Student step 7 of 8",
-        "story": "Within one week, the student rewrites the issues section and submits it again. The excerpts show which paragraphs changed, and the feedback below shows the new scores."
+        "story": "Within one week, the student rewrites the issues section and submits it again. Compare the two excerpts to see what changed, then read the feedback and scores for the same two headings."
       },
       "hours-record": {
         "heading": "Log hours and review the practice record",
@@ -94,7 +94,7 @@
       "rewrite-cycle": {
         "heading": "Run the rewrite cycle",
         "position": "Faculty step 4 of 6",
-        "story": "After grading, the teacher gives the student one week to revise any heading scored below six. The teacher scores the returned work, with six as the highest rewrite score."
+        "story": "After grading, the teacher gives the student one week to revise any heading scored below {redo_eligible_below}. The teacher scores the returned work, with {rewrite_cap} as the highest rewrite score."
       },
       "class-standing": {
         "heading": "Show class standing",
@@ -117,6 +117,8 @@
     "page_title": "Seven-point feedback — Legal Practicum",
     "brand": "Legal Practicum",
     "first_pass": "First-pass feedback",
+    "excerpt_scope": "This memo excerpt covers two of the seven assessment headings.",
+    "omitted_intro": "Assessment headings not shown in this excerpt",
     "comparison": "Compare the memo excerpts",
     "original": "Original memo excerpt",
     "rewrite": "Rewritten memo excerpt",

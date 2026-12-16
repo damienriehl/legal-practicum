@@ -8,7 +8,7 @@ const { test } = require('node:test');
 
 const source = fs.readFileSync(path.join(__dirname, '../../app/chat/type-preference.js'), 'utf8');
 
-function boot(initial, search = '') {
+function boot(initial, search = '', frame = 'top') {
   const values = new Map(Object.entries(initial || {}));
   const handlers = {};
   const classes = new Set();
@@ -30,6 +30,16 @@ function boot(initial, search = '') {
     addEventListener(name, handler) { handlers[name] = handler; }
   };
   context.window = context;
+  context.parent = context;
+  if (frame !== 'top') {
+    context.frameElement = {
+      matches(selector) { return frame === 'tour' && selector === '.demo-tour iframe.demo-screen'; }
+    };
+    context.parent = {};
+    if (frame === 'cross-origin') {
+      Object.defineProperty(context, 'frameElement', {get() { return null; }});
+    }
+  }
   vm.runInNewContext(source, context);
   return {
     values, classes, handlers, api: context.SonstengTypePreference,
@@ -60,7 +70,7 @@ test('standalone pages migrate, persist and synchronize the preference', () => {
 
 test('embedded pages keep the type preference in memory without accessing storage', () => {
   const saved = { 'sonsteng-type-lg': '1', sonsteng_type_lg: '1' };
-  const state = boot(saved, '?embed=1');
+  const state = boot(saved, '?embed=1', 'tour');
   assert(state.classes.has('demo-embed'));
   assert.strictEqual(state.storageAccesses, 0, 'embed startup leaves storage untouched');
   assert.strictEqual(state.handlers.storage, undefined);
@@ -79,9 +89,18 @@ test('embedded pages keep the type preference in memory without accessing storag
 });
 
 test('embedded pages reload only when restored from the back-forward cache', () => {
-  const state = boot({}, '?embed=1');
+  const state = boot({}, '?embed=1', 'tour');
   state.handlers.pageshow({ persisted: false });
   assert.strictEqual(state.reloads, 0);
   state.handlers.pageshow({ persisted: true });
   assert.strictEqual(state.reloads, 1);
 });
+
+for (const frame of ['top', 'ordinary', 'cross-origin']) {
+  test(`tour query on a ${frame} page preserves the normal type preference`, () => {
+    const state = boot({ 'sonsteng-type-lg': '1' }, '?embed=1&sample=1&watch=1', frame);
+    assert(!state.classes.has('demo-embed'));
+    assert(state.classes.has('type-lg'));
+    assert(state.storageAccesses > 0);
+  });
+}

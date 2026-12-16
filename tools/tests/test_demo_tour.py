@@ -179,3 +179,25 @@ def test_memo_and_local_apps_render_from_the_sample_dataset(built_tour):
         assert any(tag.get("src") == "../demo/sample-data.js" for tag in tags["script"])
         assert "connect-src 'none'" in next(tag["content"] for tag in tags["meta"]
                                            if tag.get("http-equiv") == "Content-Security-Policy")
+
+
+def test_served_recording_has_no_internal_comment(built_tour):
+    site, _ = built_tour
+    recording = json.loads((site / "chat/sample-m05.json").read_text(encoding="utf-8"))
+    if "_comment" in recording:
+        pytest.fail("The public recording contains internal metadata")
+
+
+def test_watch_omits_templates_toc_and_handout_stack(built_tour):
+    site, _ = built_tour
+    page = Tags(site / "templates/index.html")
+    for tag, class_name in (("div", "packet-layout"), ("div", "chips"), ("div", "brass-rule")):
+        region = next(node for node in page.tags[tag] if class_name in node.get("class", "").split())
+        assert "data-demo-omit" in region
+    assert any("demo-memo" in node.get("class", "").split() for node in page.tags["section"])
+
+
+def test_templates_intro_uses_plain_assessment_sentence(built_tour):
+    site, _ = built_tour
+    templates = (site / "templates/index.html").read_text(encoding="utf-8")
+    assert "Each includes a note on assessment and feedback." in templates

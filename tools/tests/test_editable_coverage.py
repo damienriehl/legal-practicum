@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
@@ -302,6 +303,15 @@ class NewCoverageTest(unittest.TestCase):
                 original = b["original_text"]
                 if b["source_ref"].startswith(front_copy.REL_PATH + "#"):
                     original = front_copy.plain_text(original)
+                elif b["source_ref"] == "data/copy/demo.json#faculty.steps.rewrite-cycle.story":
+                    instrument_path = Path(REPO, "data", "curriculum", "assessment-instrument.json")
+                    instrument = json.loads(instrument_path.read_text(encoding="utf-8"))["content"]
+                    self.assertEqual(original.count("{redo_eligible_below}"), 1)
+                    self.assertEqual(original.count("{rewrite_cap}"), 1)
+                    original = original.format(
+                        redo_eligible_below=instrument["thresholds"]["default_redo_eligible_below"],
+                        rewrite_cap=instrument["scale"]["maximum"] - 1,
+                    )
                 self.assertEqual(b["original_hash"], text_norm.norm_hash(original))
 
 

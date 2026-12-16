@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const {pathToFileURL} = require('node:url');
 const path = require('path');
+const {serveSite} = require('./serve_built_site.js');
 
 const REPO = path.resolve(__dirname, '..');
 const MATRIX = JSON.parse(
@@ -169,7 +170,7 @@ async function runCase(browser, viewport, large, surface) {
   }
 }
 
-async function exerciseRegressions(browser) {
+async function exerciseRegressions(browser, base) {
   const page = await browser.newPage();
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   async function open(query) {
@@ -178,7 +179,9 @@ async function exerciseRegressions(browser) {
   }
   try {
     await page.setViewport({width: 1440, height: 900});
-    await page.evaluateOnNewDocument(() => { sessionStorage.clear(); localStorage.clear(); });
+    await page.evaluateOnNewDocument(() => {
+      if (window === window.top) { sessionStorage.clear(); localStorage.clear(); }
+    });
     for (const view of ['chat', 'critique']) {
       for (const packet of ['../matters/m05-halvard/', 'https://example.org/', '../matters/../', '../matters/M05/', '../matters/m05/?x=1', '']) {
         await open('?view=' + view + '&packet=' + encodeURIComponent(packet));
@@ -260,6 +263,7 @@ async function exerciseRegressions(browser) {
     }
     const recording = JSON.parse(fs.readFileSync(path.join(REPO, 'app/chat/sample-m05.json'), 'utf8'));
     await page.evaluateOnNewDocument((recording) => {
+      if (window !== window.top) return;
       const fetchOriginal = window.fetch;
       window.fetch = (url, ...args) => url === 'sample-m05.json'
         ? Promise.resolve(new Response(JSON.stringify(recording)))
@@ -271,20 +275,36 @@ async function exerciseRegressions(browser) {
       'standalone replay keeps its banner');
     assert(await page.$eval('.sample-banner__note', (node) => /add your own API key/i.test(node.innerText)),
       'standalone replay keeps its live invitation');
-    await open('?view=chat&matter=m05&sample=1&embed=1');
+    await open('?view=chat&matter=m05&sample=1&embed=1&watch=1#demo-watch');
+    await page.waitForFunction(() => !!sessionStorage.getItem('sonsteng_sess'));
+    assert(await page.$('.sample-banner') === null, 'shared frame URL opens a live standalone interview');
+    assert(await page.$eval('.chat-topbar', (node) => node.getClientRects().length > 0),
+      'a standalone interview keeps its page controls');
+
+    const unexpected = [];
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.origin === base && !/(?:^|\/)v1\//.test(url.pathname)) return request.continue();
+      if (['blob:', 'data:'].includes(url.protocol)) return request.continue();
+      unexpected.push(url.pathname);
+      return request.abort();
+    });
+    await page.goto(base + '/platform/demo/student/interview/index.html', {waitUntil: 'load'});
+    const [interview] = page.mainFrame().childFrames();
     const play = '.sample-banner__controls button:first-child:not(:disabled)';
-    await page.waitForSelector(play, {visible: true});
-    assert(await page.$eval(banner, (node) => /^sample · recorded$/i.test(node.innerText)),
+    await interview.waitForSelector(play, {visible: true});
+    assert(await interview.$eval(banner, (node) => /^sample · recorded$/i.test(node.innerText)),
       'embedded replay uses the tour banner');
-    assert(await page.$eval('.export.card', (node) => !node.getClientRects().length),
+    assert(await interview.$eval('.export.card', (node) => !node.getClientRects().length),
       'embedded replay hides export until playback completes');
-    assert(await page.evaluate(() => window.__MINT_COUNT__()) === 0, 'pre-play tour does not mint a session');
-    await page.click(play);
+    assert(unexpected.length === 0, 'pre-play tour does not mint a session or request remote assets');
+    await interview.click(play);
     const skip = '.sample-banner__controls button:nth-child(2):not(:disabled)';
-    await page.waitForSelector(skip, {visible: true});
-    await page.click(skip);
-    await page.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
-    assert(await page.evaluate(() => window.__MINT_COUNT__()) === 0, 'tour playback does not mint a session');
+    await interview.waitForSelector(skip, {visible: true});
+    await interview.click(skip);
+    await interview.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
+    assert(unexpected.length === 0, 'tour playback does not mint a session or request remote assets');
     console.log('PASS interview, critique, and replay regressions');
     return true;
   } catch (error) {
@@ -341,7 +361,7 @@ async function exerciseAssessment(browser, viewport) {
 async function run() {
   const puppeteer = loadPuppeteer();
   const userDataDir = fs.mkdtempSync(path.join('/tmp', `sonsteng-chat-${process.pid}-`));
-  let browser;
+  let browser, hosted;
   let failures = 0;
   let total = 0;
   try {
@@ -364,11 +384,13 @@ async function run() {
       }
     }
     total++;
-    if (!await exerciseRegressions(browser)) failures++;
+    hosted = await serveSite();
+    if (!await exerciseRegressions(browser, hosted.base)) failures++;
   } finally {
     try {
       if (browser) await browser.close();
     } finally {
+      if (hosted) await new Promise((resolve) => hosted.server.close(resolve));
       fs.rmSync(userDataDir, {recursive: true, force: true});
     }
   }

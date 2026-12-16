@@ -133,36 +133,47 @@ function check(name, value) {
   const sample = require('../../data/demo/halvard-sample.json').hours_log;
   await demo.goto(PAGE, {waitUntil: 'load'});
   await demo.evaluate((name, bytes) => localStorage.setItem(name, bytes), storageName, realBytes);
-  await demo.evaluateOnNewDocument((key) => {
+  await demo.evaluateOnNewDocument((storageName) => {
+    if (!window.frameElement?.matches('.demo-tour iframe.demo-screen')) return;
     for (const method of ['getItem', 'setItem', 'removeItem']) {
       const original = Storage.prototype[method];
       Storage.prototype[method] = function (name, ...args) {
-        if (String(name).startsWith(key)) window.realHoursAccessed = true;
+        if (String(name).startsWith(storageName)) window.realHoursAccessed = true;
         return original.call(this, name, ...args);
       };
     }
   }, storageName);
-  await demo.goto(PAGE + '?embed=1&sample=1&watch=1#demo-watch', {waitUntil: 'load'});
-  await demo.waitForSelector('#entries article', {visible: true});
+  await demo.goto(origin + '/platform/demo/student/hours-record/index.html', {waitUntil: 'load'});
+  const [hours] = demo.mainFrame().childFrames();
+  await hours.waitForSelector('#entries article', {visible: true});
   check('Watch shows the sample week with no storage chooser',
-    await demo.$eval('#disclosure', node => node.getClientRects().length === 0) &&
-    await demo.$eval('#week-heading', (node, start) => node.innerText.includes(start), sample.week.start) &&
-    await demo.$eval('.demo-sample', node => /^sample · invented entries$/i.test(node.innerText)));
-  check('Watch loads entries and contributions with their controls disabled', await demo.evaluate((sample) =>
+    await hours.$eval('#disclosure', node => node.getClientRects().length === 0) &&
+    await hours.$eval('#week-heading', (node, start) => node.innerText.includes(start), sample.week.start) &&
+    await hours.$eval('.demo-sample', node => /^sample · invented entries$/i.test(node.innerText)));
+  check('Watch loads entries and contributions with their controls disabled', await hours.evaluate((sample) =>
     document.querySelectorAll('#entries article').length === sample.entries.length &&
     document.querySelectorAll('#contributions article').length === sample.contribution_log.length &&
     [...document.querySelectorAll('#editor :is(input, textarea, button)')].every(node => node.disabled), sample));
-  await demo.goto(PAGE + '?embed=1&sample=1', {waitUntil: 'load'});
-  await demo.waitForSelector('#add-entry:not(:disabled)', {visible: true});
-  await demo.click('#add-entry');
-  check('sample edit adds a temporary hours entry', await demo.$$eval('#entries article',
+  const editable = new URL(hours.url());
+  editable.searchParams.delete('watch');
+  await hours.goto(editable.href, {waitUntil: 'load'});
+  await hours.waitForSelector('#add-entry:not(:disabled)', {visible: true});
+  await hours.click('#add-entry');
+  check('sample edit adds a temporary hours entry', await hours.$$eval('#entries article',
     (entries, count) => entries.length === count + 1, sample.entries.length));
-  check('sample edit never touches the real hours key', await demo.evaluate(() => !window.realHoursAccessed));
-  await demo.reload({waitUntil: 'load'});
-  check('reload restores the sample hours entries', await demo.$$eval('#entries article',
+  check('sample edit never touches the real hours key', await hours.evaluate(() => !window.realHoursAccessed));
+  // The address ends in a fragment, so goto() with the same address would only
+  // scroll. Reload the frame document for real.
+  await Promise.all([
+    hours.waitForNavigation({waitUntil: 'load'}),
+    hours.evaluate(() => { location.reload(); }).catch(() => {}),
+  ]);
+  await hours.waitForSelector('#entries article', {visible: true});
+  check('reload restores the sample hours entries', await hours.$$eval('#entries article',
     (entries, count) => entries.length === count, sample.entries.length));
-  check('sample reload preserves stored bytes', await demo.evaluate((key, bytes) =>
-    !window.realHoursAccessed && localStorage.getItem(key) === bytes, storageName, realBytes));
+  check('sample reload preserves stored bytes', await hours.evaluate(() => !window.realHoursAccessed) &&
+    await demo.evaluate((storageName, bytes) =>
+      localStorage.getItem(storageName) === bytes, storageName, realBytes));
   await demo.close();
 
   const unavailable = await newPage();

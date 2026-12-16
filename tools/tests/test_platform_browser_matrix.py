@@ -129,5 +129,5 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # screens, update link labels, editor blocks, and their reading order.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "618357cbb55ecdbeaa8bc532138396de5348699d0c7acc91cbe52bf87515aa94"
-    assert baseline["fields"]["editor_blocks"] == "b4c7add7b9a4861a0c0d529183ef98c7a520d366b71bee7900a06cd10d7c81a2"
+    assert baseline["fields"]["editor_blocks"] == "f1e6a989822fa0b65519a7204f7033231e1c3b3e0e6ce7689734fb74f7dd67cb"
     assert baseline["fields"]["reading_order"] == "0f5e83523add87f6c726ae6d118c532d90be44dbac2c513fdf868707ab9436f0"

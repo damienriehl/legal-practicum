@@ -71,6 +71,14 @@ assert.equal(node('validation').textContent, 'Ready to export.');
 console.log('PASS hours validation timing, recovery, navigation, clear, and export guards');
 
 nodes.clear();
+context.location.search = '?embed=1&sample=1&watch=1';
+vm.runInNewContext(source, context);
+assert.notEqual(node('disclosure').hidden, true, 'a standalone link must show the storage chooser');
+mode.click();
+assert.equal(node('learner-id').value, 'learner-synthetic');
+context.location.search = '';
+
+nodes.clear();
 document.documentElement.classList.contains = name => name === 'demo-embed';
 const savedRecords = [...records];
 Object.defineProperty(context.window, 'sessionStorage', {get() { assert.fail('Opened session storage in embed mode'); }});

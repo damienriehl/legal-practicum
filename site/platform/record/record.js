@@ -1,7 +1,8 @@
 (function(){
   'use strict';
   var R=window.PracticeRecord,S=window.PracticeRecordStorage,session=null,pending=null,importRead=0;
-  var query=new URLSearchParams(location.search), sampleMode=query.get('sample')==='1';
+  var embed=document.documentElement.classList.contains('demo-embed');
+  var query=new URLSearchParams(location.search), sampleMode=embed&&query.get('sample')==='1';
   var watch=sampleMode&&query.get('watch')==='1';
   function $(id){return document.getElementById(id);}
   function el(tag,text){var n=document.createElement(tag);n.textContent=text;return n;}
@@ -31,7 +32,7 @@
       record.querySelector('details').hidden=true;
       return;
     }
-  }else if(document.documentElement.classList.contains('demo-embed')){
+  }else if(embed){
     showRecord(S.open('memory'));
   }else{
     S.choices($('storage-choices'),function(chosen){showRecord(chosen);$('main').focus();});

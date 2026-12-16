@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
+const {serveSite} = require('./serve_built_site.js');
 const path = require('node:path');
 
 const SITE = path.resolve(__dirname, '..', 'site');
@@ -21,40 +21,6 @@ function loadPuppeteer() {
     try { return require(candidate); } catch (_) {}
   }
   throw new Error('Puppeteer unavailable (set PUP_DIR or install puppeteer)');
-}
-
-async function serveSite() {
-  const types = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
-    '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'};
-  const server = http.createServer(async (req, res) => {
-    try {
-      const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-      const file = path.resolve(SITE, '.' + (pathname.endsWith('/') ? pathname + 'index.html' : pathname));
-      assert(file.startsWith(SITE + path.sep));
-      const bytes = await fs.promises.readFile(file);
-      res.writeHead(200, {'Content-Type': types[path.extname(file)] || 'application/octet-stream'});
-      res.end(bytes);
-    } catch (_) {
-      res.writeHead(404);
-      res.end();
-    }
-  });
-  // Listening claims a free port atomically. Busy ports stay with their owners.
-  for (let port = 8700; port <= 9999; port++) {
-    try {
-      await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => {
-          server.removeListener('error', reject);
-          resolve();
-        });
-      });
-      return {server, base: `http://127.0.0.1:${port}`};
-    } catch (error) {
-      if (error.code !== 'EADDRINUSE') throw error;
-    }
-  }
-  throw new Error('No free loopback port in the allowed range');
 }
 
 async function go(page, url) {
@@ -214,7 +180,15 @@ async function watch(page, base) {
   assert.deepEqual(returnLink, {url: page.url(), target: '_top'});
   await follow(page, NAV('next'));
   const memo = page.frames()[1];
+  await memo.waitForSelector('.demo-memo', {visible: true});
   assert.match(await memo.$eval('.demo-memo', (section) => section.innerText), /invented student work/i);
+  assert(await memo.$eval('main h1', (heading) => heading.getClientRects().length));
+  assert(await memo.$eval('main .lede', (intro) => intro.getClientRects().length));
+  assert.equal(await memo.$$eval('.toc-rail, .template-doc', (handouts) => {
+    if (!handouts.length) throw new Error('missing templates collection');
+    return handouts.filter((item) => item.getClientRects().length).length;
+  }), 0);
+  await checkScreenLayout(page);
   assert.doesNotMatch(await page.$eval('main', (main) => main.innerText), /try this step/i);
 }
 
@@ -248,6 +222,23 @@ async function missingSample(page, base) {
   await follow(page, NAV('continue'));
 }
 
+// The frame address ends in a fragment, so goto() with the same address only
+// scrolls. A real reload is what discards the visitor's temporary edits.
+async function reloadFrame(frame) {
+  await Promise.all([
+    frame.waitForNavigation({waitUntil: 'load'}),
+    frame.evaluate(() => { location.reload(); }).catch(() => {}),
+  ]);
+}
+
+async function openEditableSample(frame) {
+  const address = new URL(frame.url());
+  address.searchParams.delete('watch');
+  await frame.goto(address.href, {waitUntil: 'load'});
+  await frame.waitForSelector('#entries article', {visible: true});
+  return address.href;
+}
+
 async function sampleRecordIsolated(page, base) {
   const storageName = 'sonsteng.practice-record.v1';
   const sample = require('../data/demo/halvard-sample.json').practice_record;
@@ -255,36 +246,36 @@ async function sampleRecordIsolated(page, base) {
     activity: 'interview', scores: [{area: 'rapport_opening', earned: 7, possible: 10}]};
   const raw = JSON.stringify({schema_version: 1, entries: [entry]}, null, 2) + '\n';
   await go(page, base + ENTRY);
-  await page.evaluate((key, bytes) => localStorage.setItem(key, bytes), storageName, raw);
+  await page.evaluate((storageName, bytes) => localStorage.setItem(storageName, bytes), storageName, raw);
   const visit = await page.browserContext().newPage();
   try {
-    await visit.evaluateOnNewDocument((key) => {
+    await visit.evaluateOnNewDocument((storageName) => {
       for (const method of ['getItem', 'setItem', 'removeItem']) {
         const original = Storage.prototype[method];
         Storage.prototype[method] = function (name, ...args) {
-          if (String(name).startsWith(key)) window.realRecordAccessed = true;
+          if (String(name).startsWith(storageName)) window.realRecordAccessed = true;
           return original.call(this, name, ...args);
         };
       }
     }, storageName);
-    // Exercise the same sample app with its input controls enabled, outside Watch.
-    await go(visit, base + '/platform/record/index.html?sample=1&embed=1');
-    await visit.waitForSelector('#entries article', {visible: true});
-    await visit.click('#record details summary');
-    await visit.$eval('#import-file', (input, doc) => {
+    await go(visit, base + FINAL);
+    const record = visit.mainFrame().childFrames()[1];
+    await openEditableSample(record);
+    await record.click('#record details summary');
+    await record.$eval('#import-file', (input, doc) => {
       const files = new DataTransfer();
       files.items.add(new File([JSON.stringify(doc)], 'augmented-record.json'));
       input.files = files.files;
     }, {...sample, entries: [...sample.entries, {...entry, matter_title: 'Temporary practice entry'}]});
-    await visit.click('#preview-import');
-    await visit.waitForSelector('#apply-import', {visible: true});
-    await visit.click('#apply-import');
-    await visit.waitForFunction(() => document.querySelector('#entries').innerText.includes('Temporary practice entry'));
-    assert.equal(await visit.evaluate(() => !!window.realRecordAccessed), false);
+    await record.click('#preview-import');
+    await record.waitForSelector('#apply-import', {visible: true});
+    await record.click('#apply-import');
+    await record.waitForFunction(() => document.querySelector('#entries').innerText.includes('Temporary practice entry'));
+    assert.equal(await record.evaluate(() => !!window.realRecordAccessed), false);
   } finally {
     await visit.close();
   }
-  assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageName), raw);
+  assert.equal(await page.evaluate((storageName) => localStorage.getItem(storageName), storageName), raw);
   await go(page, base + FINAL);
   const record = page.mainFrame().childFrames()[1];
   await record.waitForSelector('#entries article', {visible: true});
@@ -294,18 +285,18 @@ async function sampleRecordIsolated(page, base) {
 }
 
 async function memory(page, base) {
-  const keys = ['sonsteng.weekly-hours.v1', 'sonsteng.practice-record.v1',
-    'sonsteng_turns', 'sonsteng_sess', 'sonsteng-type-lg', 'sonsteng_type_lg'];
+  const storageNames = ['sonsteng.weekly-hours.v1', 'sonsteng.practice-record.v1',
+    'sonsteng_turns', 'sonsteng_sess', 'sonsteng-type-lg'];
   await go(page, base + ENTRY);
   const stored = await page.evaluate((sentinels) => {
     for (const store of [localStorage, sessionStorage]) {
-      for (const key of sentinels) store.setItem(key, 'saved outside tour');
+      for (const storageName of sentinels) store.setItem(storageName, 'saved outside tour');
     }
     localStorage.setItem('sonsteng-type-lg', '1');
     return [JSON.stringify(localStorage), JSON.stringify(sessionStorage)];
-  }, keys);
+  }, storageNames);
   await page.evaluateOnNewDocument(() => {
-    if (new URLSearchParams(location.search).get('embed') !== '1') return;
+    if (!window.frameElement?.matches('.demo-tour iframe.demo-screen')) return;
     for (const method of ['getItem', 'setItem', 'removeItem', 'clear']) {
       Storage.prototype[method] = function () {
         window.unexpectedStorageAccess = true;
@@ -313,44 +304,84 @@ async function memory(page, base) {
       };
     }
   });
-  const {practice_record: sample} = require('../data/demo/halvard-sample.json');
-  for (const url of ['hours/index.html', 'record/index.html', 'chat/index.html?sample=1&matter=m05']) {
-    const separator = url.includes('?') ? '&' : '?';
-    await go(page, base + '/platform/' + url + separator + 'embed=1');
-    if (url.startsWith('hours')) {
-      await page.type('#learner-id', 'discarded demo input');
-      await page.click('#add-entry');
-      assert.equal((await page.$$('#entries article')).length, 1);
-      await page.reload({waitUntil: 'load'});
-      assert.equal(await page.$eval('#learner-id', (input) => input.value), '');
-      assert.equal((await page.$$('#entries article')).length, 0);
-    } else if (url.startsWith('record')) {
-      assert.equal(await page.$eval('#record', (record) => record.hidden), false);
-      assert.equal((await page.$$('#entries article')).length, 0);
-      assert.equal(await page.$eval('#disclosure', (chooser) => chooser.hidden), true);
-      await page.click('#record details summary');
-      await page.$eval('#import-file', (input, record) => {
-        const files = new DataTransfer();
-        files.items.add(new File([JSON.stringify(record)], 'demo-record.json'));
-        input.files = files.files;
-      }, sample);
-      await page.click('#preview-import');
-      await page.waitForSelector('#apply-import', {visible: true});
-      await page.click('#apply-import');
-      assert.equal((await page.$$('#entries article')).length, sample.entries.length);
-      await page.reload({waitUntil: 'load'});
-      assert.equal((await page.$$('#entries article')).length, 0);
-    } else {
-      await page.waitForSelector('.sample-banner__controls button:not(:disabled)');
-    }
-    assert.deepEqual(await page.evaluate(() =>
-      [JSON.stringify(localStorage), JSON.stringify(sessionStorage)]), stored);
-    assert.equal(await page.evaluate(() => !!window.unexpectedStorageAccess), false);
-  }
-  for (const app of ['hours', 'record']) {
-    await go(page, `${base}/platform/${app}/index.html`);
-    assert.equal(await page.$eval('#disclosure', (chooser) => chooser.hidden), false);
-  }
+  await go(page, base + FINAL);
+  const [hours, record] = page.mainFrame().childFrames();
+  const hoursUrl = await openEditableSample(hours);
+  const count = (await hours.$$('#entries article')).length;
+  const initialLearner = await hours.$eval('#learner-id', (input) => input.value);
+  await hours.$eval('#learner-id', (input) => {
+    input.value = 'Temporary learner';
+    input.dispatchEvent(new Event('input'));
+  });
+  await hours.click('#add-entry');
+  assert.equal((await hours.$$('#entries article')).length, count + 1);
+  assert.equal(await hours.evaluate(() => !!window.unexpectedStorageAccess), false);
+  assert.equal(hours.url(), hoursUrl);
+  await reloadFrame(hours);
+  await hours.waitForSelector('#entries article', {visible: true});
+  assert.equal((await hours.$$('#entries article')).length, count);
+  assert.equal(await hours.$eval('#learner-id', (input) => input.value), initialLearner);
+  assert.equal(await hours.evaluate(() => !!window.unexpectedStorageAccess), false);
+  assert.equal(await record.evaluate(() => !!window.unexpectedStorageAccess), false);
+
+  await go(page, base + '/platform/demo/student/interview/index.html');
+  const [interview] = page.mainFrame().childFrames();
+  await interview.waitForSelector('.sample-banner__controls button:not(:disabled)', {visible: true});
+  assert.equal(await interview.evaluate(() => !!window.unexpectedStorageAccess), false);
+  assert.deepEqual(await page.evaluate(() =>
+    [JSON.stringify(localStorage), JSON.stringify(sessionStorage)]), stored);
+}
+
+async function standaloneFlaggedLinks(page, base) {
+  const sample = require('../data/demo/halvard-sample.json').hours_log;
+  const HoursLog = require('../app/hours/hours-core.js');
+  // The stored week must be valid on its own: IDs take no spaces, and
+  // contributions cite entry IDs.
+  const hours = {...sample, learner_id: 'synthetic-stored-learner', entries: [], contribution_log: []};
+  assert.equal(HoursLog.readEnvelope(JSON.stringify(HoursLog.envelope([hours], hours.week.start))).status, 'ok');
+  const entry = {date: '2026-10-05', matter_id: 'm01', matter_title: 'Synthetic stored record',
+    activity: 'interview', scores: [{area: 'rapport_opening', earned: 7, possible: 10}]};
+  const record = JSON.stringify({schema_version: 1, entries: [entry]});
+  const flags = '?embed=1&sample=1&watch=1#demo-watch';
+  await go(page, base + ENTRY);
+  await page.evaluate((hoursBytes, recordBytes) => {
+    localStorage.setItem('sonsteng.weekly-hours.v1', hoursBytes);
+    localStorage.setItem('sonsteng.practice-record.v1', recordBytes);
+    localStorage.setItem('sonsteng-type-lg', '1');
+  }, JSON.stringify(HoursLog.envelope([hours], hours.week.start)), record);
+
+  await go(page, base + '/platform/hours/index.html' + flags);
+  const hoursMode = '[data-mode="persistent"]';
+  await page.waitForSelector(hoursMode, {visible: true});
+  await page.click(hoursMode);
+  assert.equal(await page.$eval('#learner-id', (input) => input.value), hours.learner_id);
+  await page.click('#add-entry');
+  const text = await page.$$('#entries .entry-grid input[type="text"]');
+  await text[0].type('Synthetic stored project');
+  await text[2].type('Synthetic stored activity');
+  await page.waitForFunction(() => /autosaved/i.test(document.getElementById('storage-status').innerText));
+  await page.reload({waitUntil: 'load'});
+  await page.waitForSelector(hoursMode, {visible: true});
+  await page.click(hoursMode);
+  await page.waitForSelector('#entries article', {visible: true});
+  assert.equal((await page.$$('#entries article')).length, 1);
+  assert.equal(await page.$eval('#entries .entry-grid input[type="text"]', (input) => input.value),
+    'Synthetic stored project');
+  assert.equal(await page.$eval('#learner-id', (input) => input.value), hours.learner_id);
+
+  await go(page, base + '/platform/record/index.html' + flags);
+  const recordMode = '[data-record-mode="persistent"]';
+  await page.waitForSelector(recordMode, {visible: true});
+  await page.click(recordMode);
+  await page.waitForSelector('#entries article', {visible: true});
+  assert.equal(await page.$eval('#entries h3', (heading) => heading.innerText), entry.matter_title);
+  assert.equal(await page.evaluate(() => localStorage.getItem('sonsteng.practice-record.v1')), record);
+
+  await go(page, base + '/platform/templates/index.html' + flags);
+  await page.waitForSelector('.masthead', {visible: true});
+  await page.waitForSelector('.template-doc', {visible: true});
+  assert.equal(await page.$eval('.demo-memo', (memo) => memo.getClientRects().length), 0);
+  assert(await page.evaluate(() => document.documentElement.classList.contains('type-lg')));
 }
 
 async function assessmentSteps(page, base) {
@@ -392,6 +423,15 @@ async function homeEntry(page, base) {
         && document.documentElement.scrollWidth <= innerWidth + 1;
     }), `demo card must fit before the first section heading at ${width}px`);
     assert.match(await page.$eval('#demo', (card) => card.innerText), /preview[\s\S]*placeholder/i);
+    await page.waitForSelector('#demo .demo-privacy', {visible: true});
+    assert.match(await page.$eval('#demo .demo-privacy', (notice) => notice.innerText),
+      /the demo keeps nothing you type after you leave/i);
+    assert(await page.$eval('#demo', (card) => {
+      const notice = card.querySelector('.demo-privacy').getBoundingClientRect();
+      const links = [...card.querySelectorAll('a')];
+      return notice.top >= 0 && links.length === 2 &&
+        links.every((link) => notice.bottom <= link.getBoundingClientRect().top);
+    }), 'the notice must be visible above both direct path links');
     await page.screenshot({path: path.join(SITE, '..', 'build', `demo-home-${width}.png`)});
     await follow(page, nav);
     for (const [persona, step] of [['student', 'start-week'], ['faculty', 'plan-course']]) {
@@ -464,7 +504,8 @@ async function run() {
     await check('static Watch controls and recorded interview playback', watch);
     await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);
     await check('home entry, direct path links, and screenshots at 390 and 1280 pixels', homeEntry);
-    await check('memory-only apps and standalone storage choosers', memory);
+    await check('framed hours, record and interview leave browser storage untouched', memory);
+    await check('shared frame URLs open ordinary pages with saved work and type size', standaloneFlaggedLinks);
     await check('Watch hours and record show invented entries with disabled controls', watchLogs);
     await check('missing sample shows one line and the tour can continue', missingSample, {blockSample: true});
     await check('closing a sample record visit discards its new entry and preserves real bytes', sampleRecordIsolated);

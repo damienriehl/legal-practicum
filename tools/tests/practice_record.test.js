@@ -75,7 +75,7 @@ test('feedback save is explicit, saves scores only, and disables duplicate click
 test('choose file, preview and apply restores records; stale reads cannot be applied', () => {
   const vm=require('node:vm'),fs=require('node:fs');
   class Element {
-    constructor(){this.listeners={};this.children=[];this.files=[];this.hidden=true;}
+    constructor(){this.listeners={};this.children=[];this.files=[];this.hidden=true;this.dataset={};}
     set textContent(text){this.text=text;this.children=[];}
     get textContent(){return this.text;}
     addEventListener(name,fn){this.listeners[name]=fn;}
@@ -147,11 +147,21 @@ test('choose file, preview and apply restores records; stale reads cannot be app
   context.location.search='?embed=1&sample=1';
   function openVisit(loadSample){
     nodes.clear();
+    node('disclosure').hidden=false;
     delete window.SonstengDemoSample;
     vm.runInNewContext(storageSource,context);
     if(loadSample)vm.runInNewContext(sampleSource,context);
     vm.runInNewContext(source,context);
   }
+  document.documentElement.classList.contains=()=>false;
+  openVisit(true);
+  assert.notEqual(node('disclosure').hidden,true);
+  node('storage-choices').children.find(button=>button.dataset.recordMode==='persistent').click();
+  assert.equal(node('entries').children.length,1);
+  assert.equal(realStorage.get(storageName),original);
+
+  storageOpens=0;
+  document.documentElement.classList.contains=name=>name==='demo-embed';
   openVisit(true);
   assert.equal(node('disclosure').hidden,true);
   assert.equal(node('entries').children.length,sample.entries.length);

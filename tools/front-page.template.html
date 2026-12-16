@@ -86,7 +86,7 @@ header.hero{padding:clamp(56px,10vh,120px) 0 clamp(40px,7vh,80px);position:relat
 .hero-demo h3{font-size:1.12rem}
 .hero-demo h3 a{display:inline-flex;align-items:center;min-height:44px}
 .demo-paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
-.demo-paths p{color:var(--ink-soft);font-size:.94rem;line-height:1.35}
+.hero-demo .demo-privacy,.demo-paths p{color:var(--ink-soft);font-size:.94rem;line-height:1.35}
 .demo-paths .demo-length,.demo-paths .demo-preview{font-size:.83rem;margin-top:4px}
 @media(max-width:560px){
   header.hero{padding-top:32px}
@@ -325,6 +325,7 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
   <h1>{{front:hero.title}}</h1>
   <aside class="hero-demo" id="demo" aria-labelledby="demo-title">
     <h2 id="demo-title">{{front:demo.heading}}</h2>
+    <p class="demo-privacy">{{demo:entry.privacy}}</p>
     <div class="demo-paths">
       <div>
         <h3>{{front:demo.student_name}}</h3>

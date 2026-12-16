@@ -19,20 +19,7 @@
       }
     },
     "first_pass": {"$ref": "#/$defs/submission"},
-    "rewrite": {
-      "$ref": "#/$defs/submission",
-      "properties": {
-        "result": {
-          "properties": {
-            "assessment": {
-              "properties": {
-                "headings": {"items": {"properties": {"score": {"maximum": 6}}}}
-              }
-            }
-          }
-        }
-      }
-    },
+    "rewrite": {"$ref": "#/$defs/submission"},
     "hours_log": {"$ref": "#/$defs/hoursLog"},
     "practice_record": {"$ref": "#/$defs/practiceRecord"},
     "class_standing": {
@@ -114,7 +101,7 @@
             "assessment": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["schema_version", "assessment_use", "summative_eligible", "summative_blockers", "assurance", "instrument", "threshold_configuration", "providers", "headings"],
+              "required": ["schema_version", "assessment_use", "summative_eligible", "summative_blockers", "assurance", "instrument", "providers", "headings"],
               "properties": {
                 "schema_version": {"const": "1.0.0"},
                 "assessment_use": {"const": "formative"},
@@ -122,14 +109,6 @@
                 "summative_blockers": {"type": "array", "items": {"$ref": "#/$defs/text"}},
                 "assurance": {"const": "reduced_assurance"},
                 "instrument": {"type": "object", "required": ["id", "version", "content_hash"]},
-                "threshold_configuration": {
-                  "type": "object",
-                  "required": ["schema_version", "source", "source_id", "competence_score", "redo_eligible_below", "resolution", "locally_supplied", "authority_status", "verified_institutional_authority", "version", "content_hash"],
-                  "properties": {
-                    "competence_score": {"$ref": "#/$defs/score"},
-                    "redo_eligible_below": {"$ref": "#/$defs/score"}
-                  }
-                },
                 "providers": {
                   "type": "array", "minItems": 1, "maxItems": 1,
                   "items": {"type": "object", "required": ["grader_id", "provider", "model", "mode"]}

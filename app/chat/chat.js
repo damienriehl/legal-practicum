@@ -22,7 +22,7 @@
 
   /* ---------- config (query params + <meta>) ------------------------------- */
   var Q = new URLSearchParams(location.search);
-  var embed = Q.get('embed') === '1';
+  var embed = document.documentElement.classList.contains('demo-embed');
   function meta(name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.content : ''; }
   var cfg = {
     matter_id: Q.get('matter') || '',
@@ -34,7 +34,7 @@
     represented: Q.get('represented') === '1',
     bypass: Q.get('bypass') || '',           // forwarded on /session ONLY; never logged/rendered
     apiParam: Q.get('api') || '',
-    sample: embed || Q.get('sample') === '1' // embedded interviews use the scripted replay
+    sample: embed || (Q.get('embed') !== '1' && Q.get('sample') === '1')
   };
 
   /* ---------- API base resolution chain ------------------------------------
@@ -236,7 +236,7 @@
     '.chat-topbar .segmented-toggle button{min-height:44px;display:inline-flex;align-items:center}',
     '.chat-head h1{font-size:var(--fs-xl);margin:var(--sp-3) 0 var(--sp-2)}',
     '.chat-head .who{font-family:var(--font-body);color:var(--ink-soft);margin:0}',
-    '.chat-head .who .role{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-left:.5em}',
+    '.chat-head .who .role{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint-text);margin-left:.5em}',
     '.turn-counter{font-variant-numeric:tabular-nums}',
     '.stream{margin:var(--sp-8) 0 0}',
     '.msg{margin:var(--sp-6) 0;display:flex;flex-direction:column}',
@@ -293,7 +293,7 @@
     '.sample-banner__tag{font-style:normal;font-weight:700}',
     '.sample-banner__note{font-family:var(--font-body);font-style:italic;color:var(--ink-soft);font-size:var(--fs-sm);margin:var(--sp-2) 0 var(--sp-3);max-width:62ch}',
     '.sample-banner__controls{display:flex;gap:var(--sp-3);align-items:center;flex-wrap:wrap}',
-    '.sample-banner__status{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-left:auto}',
+    '.sample-banner__status{font-family:var(--font-mono);font-size:var(--fs-mono-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint-text);margin-left:auto}',
     '.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}'
   ].join('\n');
 

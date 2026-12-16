@@ -360,13 +360,13 @@ def _eb_locked_attr(origin, passage=None):
     return attrs
 
 
-def _copy_scalar(page, copy, json_path, context):
+def _copy_scalar(page, copy, json_path, context, *, mixed=False):
     """Return one page-copy leaf and its json_scalar registration attribute."""
     value = copy
     for key in json_path.split("."):
         value = value[key]
     rel = data_relpath(DATA, "copy", page + ".json")
-    return value, " data-page-copy" + _eb_scalar_attr(rel + "#" + json_path, value, json_path, context)
+    return value, " data-page-copy" + _eb_scalar_attr(rel + "#" + json_path, value, json_path, context, mixed=mixed)
 
 
 def _copy_paragraphs(page, copy, json_path, context, css_class=""):
@@ -2055,9 +2055,19 @@ DEMO_STEPS = {
 def build_demo(corpus, front):
     copy = corpus["copy"]["demo"]
 
-    def leaf(tag, path, attrs=""):
-        text, source = _copy_scalar("demo", copy, path, "practicum tour")
+    def leaf(tag, path, attrs="", *, fields=None):
+        text, source = _copy_scalar("demo", copy, path, "practicum tour", mixed=fields is not None)
+        if fields is not None:
+            for name, value in fields.items():
+                text = text.replace("{" + name + "}", str(value))
+            attrs += " data-copy-template"
         return f"<{tag}{attrs}{source}>{esc(text)}</{tag}>"
+
+    instrument = load_assessment_instrument()
+    rewrite_rules = {
+        "redo_eligible_below": instrument["thresholds"]["default_redo_eligible_below"],
+        "rewrite_cap": assessment_rewrite_cap(instrument),
+    }
 
     def link(path, href, action):
         return leaf("a", path, f' class="btn btn--ghost eb-candidate"'
@@ -2097,7 +2107,8 @@ def build_demo(corpus, front):
                     + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
                     + leaf("h1", path + ".heading",
                            ' id="tour-heading" tabindex="-1" aria-describedby="tour-position"')
-                    + leaf("p", path + ".story", ' class="lede"'))
+                    + leaf("p", path + ".story", ' class="lede"',
+                           fields=rewrite_rules if (persona, step) == ("faculty", "rewrite-cycle") else None))
             if persona == "student" and i < 3:
                 body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
             nav_label = esc(copy["controls"]["label"])
@@ -2179,14 +2190,22 @@ def render_memo_excerpt(memo, labels, *, other=None, mark=None, heading_tag="h4"
     return "\n".join(sections)
 
 
+def load_assessment_instrument():
+    return load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+
+
+def assessment_rewrite_cap(instrument):
+    # Rewrites can reach the band immediately below the top of the scale.
+    return instrument["scale"]["maximum"] - 1
+
+
 def render_demo_assessment(sample, demo_copy):
-    instrument = load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+    instrument = load_assessment_instrument()
     thresholds = instrument["thresholds"]
     competence = thresholds["default_competence_score"]
     redo_below = thresholds["default_redo_eligible_below"]
     maximum = instrument["scale"]["maximum"]
-    # Rewrites can reach the band immediately below the top of the scale.
-    rewrite_cap = maximum - 1
+    rewrite_cap = assessment_rewrite_cap(instrument)
     rewrite = sample["rewrite"]
     for heading in rewrite["result"]["assessment"]["headings"]:
         if heading["score"] > rewrite_cap:
@@ -2202,6 +2221,8 @@ def render_demo_assessment(sample, demo_copy):
         thresholds=f'data-competence-score="{competence}" data-redo-eligible-below="{redo_below}"',
         original_memo=render_memo_excerpt(first["memo"], labels, other=rewrite["memo"], mark="del"),
         rewritten_memo=render_memo_excerpt(rewrite["memo"], labels, other=first["memo"], mark="ins"),
+        omitted_headings="".join(f"<li>{esc(label)}</li>" for name, label in labels.items()
+                                 if name not in first["memo"]),
         first_pass_cards=render_assessment_cards(first["result"], "first", labels, copy,
                                                 competence, redo_below, maximum),
         rewrite_cards=render_assessment_cards(rewrite["result"], "revised", labels, copy,
@@ -2246,10 +2267,9 @@ def build_templates(corpus, sample=None):
   <h1{title_render}>Deliverable templates</h1>
   <p class="lede">The handout templates for the six recurring course deliverables — the time
   sheet, engagement-letter checklist, client-interview plan, settlement &amp; negotiation plan,
-  learning portfolio, and reflective report. Each carries its own &ldquo;how it&rsquo;s
-  assessment and feedback&rdquo; note. These pages are built to print; use your browser&rsquo;s print command for
+  learning portfolio, and reflective report. Each includes a note on assessment and feedback. These pages are built to print; use your browser&rsquo;s print command for
   a clean, black-on-white handout.</p>
-  <div class="chips" aria-label="Related modules">
+  <div class="chips" aria-label="Related modules" data-demo-omit>
     <a class="chip chip--matter" href="../modules/m1.html">M1 · FOUNDATIONAL</a>
     <a class="chip chip--matter" href="../modules/m2.html">M2 · SUBSTANTIVE + SKILLS</a>
     <a class="chip chip--matter" href="../modules/m3.html">M3 · TRANSITION</a>
@@ -2258,7 +2278,7 @@ def build_templates(corpus, sample=None):
 
     memo = ""
     if sample is not None:
-        instrument = load_json(os.path.join(DATA, "curriculum", "assessment-instrument.json"))["content"]
+        instrument = load_assessment_instrument()
         labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
         excerpt = render_memo_excerpt(sample["first_pass"]["memo"], labels, heading_tag="h3")
         memo = ('<section class="card prose demo-memo" aria-labelledby="demo-memo-heading">'
@@ -2268,8 +2288,8 @@ def build_templates(corpus, sample=None):
     body = """
 {header}
 {memo}
-<div class="brass-rule" role="presentation"></div>
-<div class="packet-layout">
+<div class="brass-rule" role="presentation" data-demo-omit></div>
+<div class="packet-layout" data-demo-omit>
   <nav class="toc-rail" aria-label="Templates">
     {toc}
   </nav>
@@ -3744,7 +3764,7 @@ def build_data_catalog(corpus):
 BUILD_DIR = os.path.join(ROOT, "build")
 EDITOR_MAP_PATH = os.path.join(BUILD_DIR, "editor-map.generated.json")
 _EDITOR_ANNOTATION_RE = re.compile(r'\s+data-eb(?:src|render)="[^"]*"')
-_FRONT_SLOT_RE = re.compile(r'(<(?:h[1-6]|p|li)\b[^>]*>)\{\{front:([a-z0-9_.]+)\}\}')
+_FRONT_SLOT_RE = re.compile(r'(<(?:h[1-6]|p|li)\b[^>]*>)\{\{(front|demo):([a-z0-9_.]+)\}\}')
 
 
 def _front_page_path():
@@ -3762,17 +3782,20 @@ def front_copy_slot(copy, path):
     return raw, ""
 
 
-def build_front_page(copy):
+def build_front_page(copy, demo_copy):
     """Bind front-copy scalars to template blocks before the editor map walk."""
     with open(os.path.join(ROOT, front_copy.TEMPLATE_PATH), encoding="utf-8") as fh:
         template = fh.read()
 
     def replace(match):
-        tag, path = match.groups()
+        tag, source, path = match.groups()
+        if source == "demo":
+            raw, attr = _copy_scalar("demo", demo_copy, path, "practicum tour")
+            return tag[:-1] + attr + ">" + esc(raw)
         raw, attr = front_copy_slot(copy, path)
         return tag[:-1] + attr + ">" + front_copy.render(raw)
 
-    if template.count("{{front:") != len(_FRONT_SLOT_RE.findall(template)):
+    if sum(template.count("{{" + source + ":") for source in ("front", "demo")) != len(_FRONT_SLOT_RE.findall(template)):
         raise EditorContractError("unresolved front-page copy slot")
     content = _FRONT_SLOT_RE.sub(replace, template)
     with open(_front_page_path(), "w", encoding="utf-8") as fh:
@@ -4550,8 +4573,12 @@ def _demo_text_values(value):
             yield from _demo_text_values(child)
 
 
+def _demo_words(text):
+    return re.findall(r"\w+", text_norm.normalize(text).casefold())
+
+
 def _demo_word_runs(text, width):
-    words = re.findall(r"\w+", text_norm.normalize(text).casefold())
+    words = _demo_words(text)
     return {tuple(words[start:start + width]) for start in range(len(words) - width + 1)}
 
 
@@ -4576,10 +4603,19 @@ def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
         except (OSError, UnicodeError):
             return ["cannot read demo instructor source: " + name]
         width = _DEMO_PRIVATE_WORDS
-        protected[name, width].update(_demo_word_runs(_demo_page_text(markdown(content)), width))
+        rendered = markdown(content)
+        protected[name, width].update(_demo_word_runs(_demo_page_text(rendered), width))
+        # Also index complete short sentences. Common brief labels and phrases
+        # are too small to identify instructor prose reliably.
+        for block in re.split(r"</(?:p|li|td|th|h[1-6]|blockquote)>", rendered):
+            text = _demo_page_text(block).strip()
+            for sentence in re.split(r"(?<=[.!?])\s+", text):
+                words = tuple(_demo_words(sentence))
+                if 5 <= len(words) < width and sentence.endswith((".", "!", "?")):
+                    protected[name, len(words)].add(words)
     for owner, pid, tier, text in _private_persona_facts(corpus):
-        if owner is matter and tier == "concealed":
-            width = min(_DEMO_PRIVATE_WORDS, len(re.findall(r"\w+", text_norm.normalize(text))))
+        if owner is matter:
+            width = min(_DEMO_PRIVATE_WORDS, len(_demo_words(text)))
             if width:
                 protected[f"{pid} [{tier}]", width].update(_demo_word_runs(text, width))
 
@@ -4740,7 +4776,7 @@ def main(argv):
         write_file(DEMO_SAMPLE_SCRIPT, sample_script)
     copy_static_app(APP_RECORD, "record", lambda name: name.startswith("verify-"))
 
-    build_front_page(front)
+    build_front_page(front, corpus["copy"]["demo"])
     build_home(corpus)
     build_getting_started(corpus)
     build_adopt(corpus)

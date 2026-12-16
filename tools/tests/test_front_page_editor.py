@@ -113,3 +113,24 @@ def test_front_demo_links_and_editable_shared_copy():
         assert not verify_pitch._demo_entry_errors(parser)
     finally:
         shutil.rmtree(tmp)
+
+
+def test_front_demo_privacy_precedes_both_links_and_shares_editable_source():
+    tmp, out, bundle = build_fresh_site()
+    try:
+        ref = "data/copy/demo.json#entry.privacy"
+        copy = site.load_json(Path(site.DATA, "copy", "demo.json"))["entry"]["privacy"]
+        parser = verify_pitch._parse(Path(out).parent / "index.html")
+        card = next(element for element in parser.elements if element.attrs.get("id") == "demo")
+        contents = [element for element in parser.elements
+                    if card in verify_pitch._ancestors(element.parent)]
+        notice = next((element for element in contents if element.tag == "p"
+                       and verify_pitch._descendant_text(element).strip() == copy), None)
+        assert notice is not None, "The home demo card must show the privacy notice"
+        assert all(contents.index(notice) < index for index, element in enumerate(contents)
+                   if element.tag == "a")
+        for page in (FRONT, "demo/index.html"):
+            block = next(block for block in bundle["pages"][page] if block["source_ref"] == ref)
+            assert block["original_text"] == copy
+    finally:
+        shutil.rmtree(tmp)

@@ -354,7 +354,27 @@ def test_feedback_sample_renders_with_accessible_scores_and_rewrite_status():
         shutil.rmtree(tmp)
 
 
-def test_feedback_threshold_edits_change_the_rendered_status(monkeypatch):
+
+def test_feedback_accounts_for_every_instrument_heading():
+    import build_site as bs
+
+    sample = bs.load_json(Path(ROOT, "data", "demo", "halvard-sample.json"))
+    copy = bs.load_json(Path(ROOT, "data", "copy", "demo.json"))
+    instrument = bs.load_json(Path(ROOT, "data", "curriculum", "assessment-instrument.json"))
+    labels = {item["id"]: item["heading"] for item in instrument["content"]["dimensions"]}
+    page = bs.render_demo_assessment(sample, copy)
+    rewrite, first_pass = page.split('<section id="first-pass"', 1)
+    shown = {"issues", "strengths_and_weaknesses_both_sides"}
+    assert "This memo excerpt covers two of the seven assessment headings." in page
+    for view in (first_pass, rewrite):
+        assert set(assessment_cards(view)) == shown
+    scope = page.split('<ul class="assessment-omitted">', 1)[1].split("</ul>", 1)[0]
+    omitted = set(re.findall(r"<li>(.*?)</li>", scope))
+    assert len(labels) == 7
+    assert omitted == {bs.esc(label) for name, label in labels.items() if name not in shown}
+
+
+def test_feedback_threshold_edits_change_the_rendered_status(monkeypatch, tmp_path):
     import build_site as bs
 
     content_path = Path(ROOT, "data", "curriculum", "assessment-instrument.json")
@@ -375,6 +395,18 @@ def test_feedback_threshold_edits_change_the_rendered_status(monkeypatch):
     _, issues = assessment_cards(page.split('<section id="first-pass"', 1)[1])["issues"]
     assert "Competent" in issues and "Not yet competent" not in issues
     assert "Rewrite closed." in issues and "within one week" not in issues
+
+    instrument["content"]["scale"]["maximum"] = 8
+    monkeypatch.setattr(bs, "OUT", str(tmp_path))
+    bs.build_demo({"copy": {"demo": copy}}, bs.load_json(Path(ROOT, "data", "copy", "front.json")))
+    story = (tmp_path / "demo/faculty/rewrite-cycle/index.html").read_text()
+    assert "scored below 3" in story
+    assert "7 as the highest rewrite score" in story
+    assert "data-copy-template" in story
+    for version in ("first_pass", "rewrite"):
+        assert "threshold_configuration" not in sample[version]["result"]["assessment"]
+    sample["rewrite"]["result"]["assessment"]["headings"][0]["score"] = 7
+    assert "Score 7 out of 8" in bs.render_demo_assessment(sample, copy)
 
 
 def test_feedback_build_rejects_a_rewrite_score_above_the_cap(monkeypatch, capsys):

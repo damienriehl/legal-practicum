@@ -1,7 +1,8 @@
 (function () {
   'use strict';
   var H=window.HoursLog, KEY='sonsteng.weekly-hours.v1', mode='memory', store=null, selectedStore=null, state=null, documents=[], futureRaw=null, touchedWeeks=new Set();
-  var query=new URLSearchParams(location.search), sampleMode=query.get('sample')==='1';
+  var embed=document.documentElement.classList.contains('demo-embed');
+  var query=new URLSearchParams(location.search), sampleMode=embed&&query.get('sample')==='1';
   var watch=sampleMode&&query.get('watch')==='1';
   function $(id){return document.getElementById(id);} function announce(s){$('announcer').textContent='';setTimeout(function(){$('announcer').textContent=s;},0);}
   function iso(d){return d.toISOString().slice(0,10);} function monday(d){var x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x;}
@@ -37,7 +38,7 @@
       $('validation').hidden=true;
       return;
     }
-  }else if(document.documentElement.classList.contains('demo-embed')){
+  }else if(embed){
     openEditor();
   }else{
     document.querySelectorAll('[data-mode]').forEach(function(b){b.addEventListener('click',function(){choose(b.getAttribute('data-mode'));});});

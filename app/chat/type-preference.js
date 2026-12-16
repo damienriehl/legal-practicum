@@ -5,7 +5,10 @@
   var CANONICAL_KEY = 'sonsteng-type-lg';
   var LEGACY_KEY = 'sonsteng_type_lg';
   var listeners = [];
-  var embed = new URLSearchParams(location.search).get('embed') === '1';
+  // frameElement is null for top-level pages and for cross-origin parents.
+  var embed = new URLSearchParams(location.search).get('embed') === '1'
+    && !!window.frameElement?.matches('.demo-tour iframe.demo-screen');
+  document.documentElement.classList.toggle('demo-context-checked', true);
   document.documentElement.classList.toggle('demo-embed', embed);
 
   function readAndMigrate() {

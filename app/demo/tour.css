@@ -1,9 +1,9 @@
 /* Tour layout and shared presentation for the screens inside its frames. */
-:root:is(.demo-embed, :has(> #demo-watch:target)) :is(body, .home-cover) {
+:root:is(.demo-embed, :not(.demo-context-checked):has(> #demo-watch:target)) :is(body, .home-cover) {
   min-height: 0;
 }
 
-:root:is(.demo-embed, :has(> #demo-watch:target)) :is(
+:root:is(.demo-embed, :not(.demo-context-checked):has(> #demo-watch:target)) :is(
   .masthead, .breadcrumb, .chat-topbar, body > footer,
   .demo-app #disclosure, [data-demo-omit], .composer[hidden]
 ) {
@@ -14,12 +14,18 @@
   display: none;
 }
 
-:root:is(.demo-embed, :has(> #demo-watch:target)) .demo-memo {
+:root:is(.demo-embed, :not(.demo-context-checked):has(> #demo-watch:target)) .demo-memo {
   display: block;
 }
 
 .demo-embed .sample-banner {
   position: static;
+}
+
+.demo-embed .sample-banner .btn:disabled {
+  opacity: 1;
+  color: var(--ink-soft);
+  background: var(--paper-3);
 }
 
 .demo-embed a[aria-disabled="true"] {

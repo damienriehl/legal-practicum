@@ -545,9 +545,14 @@ def convert_corpus(repo: Path, write: bool = False) -> Result:
             # The census reports current line numbers. Approved raw holdouts
             # identify the reviewed content even when earlier lines move.
             if day_zero_locator.LINE_LOCATOR_RE.fullmatch(locator):
-                locator = day_zero_locator.durable_locator(
-                    repo, dict(item, key=f"{item['source']}|{locator}|{item['literal']}")
-                )
+                try:
+                    locator = day_zero_locator.durable_locator(
+                        repo, dict(item, key=f"{item['source']}|{locator}|{item['literal']}")
+                    )
+                except ValueError:
+                    # The census can see dates that span more than one source line.
+                    remaining.append(item)
+                    continue
             row = declared.get((item["source"], locator, item["literal"]))
             if row:
                 result.holdouts.append(dict(item, locator=locator, reason=row["reason"]))

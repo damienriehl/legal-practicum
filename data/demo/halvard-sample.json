@@ -26,19 +26,6 @@
           "version": "1.1.0",
           "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
         },
-        "threshold_configuration": {
-          "schema_version": "memo-assessment-threshold-resolution/v1",
-          "source": "default",
-          "source_id": "memo-seven-heading-1-7",
-          "competence_score": 4,
-          "redo_eligible_below": 6,
-          "resolution": "instructor>school>default",
-          "locally_supplied": false,
-          "authority_status": "canonical_default",
-          "verified_institutional_authority": false,
-          "version": "1.1.0",
-          "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
-        },
         "providers": [
           {
             "grader_id": "grader-1",
@@ -118,19 +105,6 @@
         "assurance": "reduced_assurance",
         "instrument": {
           "id": "memo-seven-heading-1-7",
-          "version": "1.1.0",
-          "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
-        },
-        "threshold_configuration": {
-          "schema_version": "memo-assessment-threshold-resolution/v1",
-          "source": "default",
-          "source_id": "memo-seven-heading-1-7",
-          "competence_score": 4,
-          "redo_eligible_below": 6,
-          "resolution": "instructor>school>default",
-          "locally_supplied": false,
-          "authority_status": "canonical_default",
-          "verified_institutional_authority": false,
           "version": "1.1.0",
           "content_hash": "sha256:6d4e49644835805cb6fa0dadc2a82af686ccebf73d09b2c89b1ffe0f13f1ada3"
         },
