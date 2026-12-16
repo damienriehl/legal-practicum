@@ -112,15 +112,18 @@ async function arrival(page, base) {
       await go(page, base + ENTRY);
       await follow(page, `[data-tour-start="${persona}"]`);
       await assertAtTop(page, at(`${persona} entry start link`));
-      // The click that brought the reader here was a pointer click, so no ring yet.
+      // A keyboard user who presses Enter on Next must see where focus landed, with no further key.
+      await page.focus(NAV('next'));
+      const [keyed] = await Promise.all([page.waitForNavigation({waitUntil: 'load'}), page.keyboard.press('Enter')]);
+      assert(keyed?.ok(), at(`${persona} keyboard Next`));
+      assert.equal(new URL(page.url()).pathname, stepPath(persona, steps[1]));
       await page.waitForFunction(() => document.activeElement?.id === 'tour-heading');
-      const ring = () => page.$eval('#tour-heading', (heading) => {
+      assert.equal(await page.$eval('#tour-heading', (heading) => {
         const style = getComputedStyle(heading);
         return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
-      });
-      assert.equal(await ring(), false, at(`${persona} heading ring after a pointer arrival`));
-      await page.keyboard.press('Shift');
-      assert.equal(await ring(), true, at(`${persona} heading ring after a key press`));
+      }), true, at(`${persona} heading ring after a keyboard arrival`));
+      await assertAtTop(page, at(`${persona} keyboard Next`));
+      await follow(page, NAV('back'));
       for (let i = 0; i < steps.length; i++) {
         const label = at(`${persona}/${steps[i]}`);
         assert.equal(new URL(page.url()).pathname, stepPath(persona, steps[i]));
@@ -179,29 +182,70 @@ async function arrivalWithoutScripts(page, base) {
   }
 }
 
+const HOME_PHONES = [{width: 320, height: 568}, {width: 360, height: 740}, {width: 390, height: 844}, {width: 414, height: 896}];
+
+// The floating Comments button must never cover the demo card's text, wherever the reader scrolls.
 async function homeCommentsButton(page, base) {
-  await page.setViewport({width: 390, height: 844});
-  await go(page, base + '/index.html');
-  await page.evaluate(() => document.fonts.ready.then(() => true));
-  await page.waitForSelector('#cOpen', {visible: true});
-  const covered = await page.evaluate(() => {
-    const button = document.getElementById('cOpen').getBoundingClientRect();
-    const walker = document.createTreeWalker(document.getElementById('demo'), NodeFilter.SHOW_TEXT);
-    const hits = [];
-    for (let node; (node = walker.nextNode());) {
-      if (!node.data.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const box of range.getClientRects()) {
-        if (box.left < button.right && box.right > button.left && box.top < button.bottom && box.bottom > button.top) {
-          hits.push(node.data.trim());
+  for (const viewport of HOME_PHONES) {
+    for (const large of [false, true]) {
+      const label = `home at ${viewport.width}px in ${large ? 'Large Type' : 'Standard'}`;
+      await page.setViewport(viewport);
+      await go(page, base + '/index.html');
+      await page.evaluate((on) => localStorage.setItem('sonsteng-type-lg', on ? '1' : '0'), large);
+      await go(page, base + '/index.html');
+      assert.equal(await page.evaluate(() => document.documentElement.classList.contains('type-lg')), large, label);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await page.waitForSelector('#cOpen');
+      const state = await page.evaluate(async () => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const button = document.getElementById('cOpen');
+        const card = document.getElementById('demo');
+        const start = {scrollY: window.scrollY, cardTop: card.getBoundingClientRect().top, height: innerHeight};
+        const top = card.getBoundingClientRect().top + window.scrollY;
+        const bottom = top + card.offsetHeight;
+        const hits = [];
+        let shown = 0;
+        let hiddenClear = 0;
+        for (let y = Math.max(0, top - innerHeight); y <= bottom + 24; y += 12) {
+          window.scrollTo({top: y, behavior: 'instant'});
+          await frame();
+          if (Math.abs(window.scrollY - y) > 1) hits.push([y, 'the page did not reach this scroll position']);
+          const box = button.getBoundingClientRect();
+          const visible = getComputedStyle(button).visibility !== 'hidden' && button.getClientRects().length > 0;
+          const area = card.getBoundingClientRect();
+          const near = area.top < box.bottom && area.bottom > box.top && area.left < box.right && area.right > box.left;
+          if (visible) shown++;
+          if (!visible && !near) hiddenClear++;
+          if (!visible) continue;
+          const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+          for (let node; (node = walker.nextNode());) {
+            if (!node.data.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const line of range.getClientRects()) {
+              if (line.left < box.right && line.right > box.left && line.top < box.bottom && line.bottom > box.top) {
+                hits.push([window.scrollY, node.data.trim().slice(0, 40)]);
+              }
+            }
+          }
         }
+        window.scrollTo({top: bottom + 24, behavior: 'instant'});
+        await frame();
+        const after = getComputedStyle(button).visibility !== 'hidden' && button.getClientRects().length > 0;
+        return {start, hits, shown, hiddenClear, after};
+      });
+      assert.deepEqual(state.hits, [], `${label}: the Comments button covers demo card text`);
+      assert.equal(state.hiddenClear, 0, `${label}: the Comments button hid while clear of the card`);
+      assert(state.after, `${label}: the Comments button must return once the card has scrolled away`);
+      if (viewport.width === 390 && !large) {
+        assert.equal(state.start.scrollY, 0);
+        assert(state.start.cardTop > 0 && state.start.cardTop < state.start.height,
+          `the demo card must start in the first viewport, got ${JSON.stringify(state.start)}`);
+        console.log(`  home demo card top ${Math.round(state.start.cardTop)}px of ${state.start.height}px at 390x844 Standard`);
       }
     }
-    return {scrollY: window.scrollY, hits};
-  });
-  assert.equal(covered.scrollY, 0);
-  assert.deepEqual(covered.hits, [], 'the Comments button covers demo card text');
+  }
+  await page.evaluate(() => localStorage.removeItem('sonsteng-type-lg'));
 }
 
 async function checkScreenLayout(page) {
@@ -571,6 +615,13 @@ async function assessmentSteps(page, base) {
         assert.match(status, step === 'rewrite' ? /score 6 out of 7/i : /within one week/i);
         assert.equal(await page.$eval('main', (main) => /try this step/i.test(main.innerText)), false);
         assert(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        const chrome = (target) => target.evaluate(() =>
+          [...document.querySelectorAll('.chat-topbar, body > footer')].map((el) => el.getClientRects().length > 0));
+        if (!enabled) {
+          // The hidden target alone must drop the framed page's own header and license footer.
+          assert.deepEqual(await chrome(frame), [false, false], `${step} frame shows its own chrome with scripts off at ${width}px`);
+          assert.equal(await frame.evaluate(() => document.querySelector(':target').getClientRects().length), 0);
+        }
         if (enabled) {
           await checkScreenLayout(page);
           await frame.evaluate(() => document.fonts.ready.then(() => true));
@@ -578,8 +629,15 @@ async function assessmentSteps(page, base) {
           assert.deepEqual(failures, [], `${step} at ${width}px failed the accessibility audit`);
         }
       }
+      if (!enabled) {
+        await go(page, `${base}/platform/chat/assessment.html?sample=1`);
+        const shown = await page.evaluate(() =>
+          [...document.querySelectorAll('.chat-topbar, body > footer')].map((el) => el.getClientRects().length > 0));
+        assert.deepEqual(shown, [true, true], `the unframed feedback page lost its chrome with scripts off at ${width}px`);
+      }
     }
   }
+  await page.setJavaScriptEnabled(true);
 }
 
 async function homeEntry(page, base) {
@@ -674,7 +732,7 @@ async function run() {
     }
     await check('every arrival lands at the top and both navigations work at phone and desktop sizes', arrival);
     await check('every arrival lands at the top and both navigations work without JavaScript', arrivalWithoutScripts);
-    await check('home Comments button clears the demo card text at 390 pixels', homeCommentsButton);
+    await check('home Comments button never covers the demo card text at phone widths in both type sizes', homeCommentsButton);
     await check('direct link, keyboard focus and path switch', keyboard);
     await check('plain links and end card without JavaScript', withoutScripts);
     await check('static Watch controls and recorded interview playback', watch);

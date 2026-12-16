@@ -93,8 +93,8 @@ header.hero{padding:clamp(56px,10vh,120px) 0 clamp(40px,7vh,80px);position:relat
   .hero .kicker{margin-bottom:16px}
   .hero-demo{padding:14px 16px}
   .demo-paths{grid-template-columns:1fr}
-  /* The card's last line wraps short of the floating Comments button. */
-  .demo-paths .demo-preview{max-width:9.25rem}
+  /* A phone has no margin for the floating Comments button, so it steps aside while it would sit on the demo card. */
+  .cbtn.cbtn--aside{visibility:hidden}
 }
 
 /* reveal */
@@ -737,6 +737,19 @@ details.proof>.wrap{padding-left:0;padding-right:0;margin-top:28px}
   }
   document.getElementById('cOpen').onclick=function(){renderList();openDrawer();};
   document.getElementById('cClose').onclick=closeDrawer;
+  (function(){
+    var opener=document.getElementById('cOpen'),card=document.getElementById('demo');
+    if(!card) return;
+    // Scroll events run before the frame paints, so the button never draws over the card.
+    function place(){
+      var b=opener.getBoundingClientRect(),c=card.getBoundingClientRect();
+      opener.classList.toggle('cbtn--aside',c.top<b.bottom&&c.bottom>b.top&&c.left<b.right&&c.right>b.left);
+    }
+    place();
+    window.addEventListener('scroll',place,{passive:true});
+    window.addEventListener('resize',place);
+    if(window.ResizeObserver) new ResizeObserver(place).observe(card);
+  })();
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&drawer.classList.contains('open'))closeDrawer();});
 
   function openFor(cid){

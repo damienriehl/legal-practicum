@@ -289,24 +289,51 @@ EDITOR_TRANSITION_ALLOWLIST_SHA256 = {
 
 
 _OVERRIDE_ELEMENT_RE = re.compile(
-    r'(<(?:p|li|h[1-6]|blockquote)\b[^>]*?)\sdata-ebsrc="([^"]+)"([^>]*>)(.*?)(</(?:p|li|h[1-6]|blockquote)>)',
+    r'(<(p|li|h[1-6]|blockquote|a)\b[^>]*?)\sdata-eb(src|render)="([^"]+)"([^>]*>)(.*?)(</\2>)',
     re.DOTALL,
 )
 
 
 def _apply_page_overrides(page, html_text):
-    """Prefer a surface-owned leaf and re-address that render to the new leaf."""
-    def replace(match):
-        record = PAGE_OVERRIDES.get((page, html.unescape(match.group(2))))
-        if not record:
+    """Prefer a surface-owned leaf and re-address that render to the new leaf.
+
+    A page may repeat the leaf read-only. Those repeats follow the editable
+    render, so the whole page shows the surface-owned text.
+    """
+    applied = set()
+
+    def replace(match, passive=False):
+        shared_ref = html.unescape(match.group(4))
+        record = PAGE_OVERRIDES.get((page, shared_ref))
+        if not record or (match.group(3) == "render") != passive:
+            return match.group(0)
+        if passive and shared_ref not in applied:
             return match.group(0)
         override_ref = record["source_ref"]
         value = record["value"]
-        EDMAP.register(override_ref, "json_scalar", value, False,
-                       "Deliberate page override", record["json_path"])
-        return "%s data-ebsrc=\"%s\"%s%s%s" % (
-            match.group(1), esc(override_ref), match.group(3), esc(value), match.group(5))
-    return _OVERRIDE_ELEMENT_RE.sub(replace, html_text)
+        if passive:
+            occurrence = {"page": page, "index": None}
+            remaining = [item for item in PASSIVE_OCCURRENCES.get(shared_ref, [])
+                         if item != occurrence]
+            if remaining:
+                PASSIVE_OCCURRENCES[shared_ref] = remaining
+            else:
+                PASSIVE_OCCURRENCES.pop(shared_ref, None)
+            moved = PASSIVE_OCCURRENCES.setdefault(override_ref, [])
+            if occurrence not in moved:
+                moved.append(occurrence)
+        else:
+            applied.add(shared_ref)
+            EDMAP.register(override_ref, "json_scalar", value, False,
+                           "Deliberate page override", record["json_path"])
+        return "%s data-eb%s=\"%s\"%s%s%s" % (
+            match.group(1), match.group(3), esc(override_ref), match.group(5),
+            esc(value), match.group(7))
+
+    html_text = _OVERRIDE_ELEMENT_RE.sub(replace, html_text)
+    if applied:
+        html_text = _OVERRIDE_ELEMENT_RE.sub(lambda match: replace(match, True), html_text)
+    return html_text
 
 _FMT_PATTERNS = [
     re.compile(r"\*\*[^*]+\*\*"),                 # **bold**
@@ -2028,7 +2055,7 @@ DEMO_SHELL_FRAMES = {
     *(f"faculty/{screen}/index.html" for screen in ("planner", "class-setup", "grading", "standing", "oral")),
 }
 DEMO_LOG_FRAMES = ("hours/index.html", "record/index.html")
-DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html"}
+DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html", DEMO_ASSESSMENT_PAGE}
 
 
 DEMO_STEPS = {
@@ -4259,6 +4286,17 @@ def _surface_set(items):
     return {(item.get("page"), item.get("index")) for item in (items or [])}
 
 
+def _page_reach(items):
+    """Drop a read-only render from a page that also holds the leaf's editable block.
+
+    The reach lists where an edit lands. A page that repeats its own editable
+    leaf is one place, and the editable block is the one an edit can target.
+    """
+    editable_pages = {item["page"] for item in items if item.get("index") is not None}
+    return [item for item in items
+            if item.get("index") is not None or item["page"] not in editable_pages]
+
+
 def validate_editor_contract(pages, rendered_occurrences, transition_allowlist,
                              recorded_occurrences=None):
     """Fail when editable elements are mixed or render sites are undeclared.
@@ -4415,6 +4453,8 @@ def build_editor_map(spine_build_id, scope_index=None):
     }
     for ref, items in editable_occurrences.items():
         declared_occurrences.setdefault(ref, []).extend(items)
+    rendered_occurrences = {ref: _page_reach(items) for ref, items in rendered_occurrences.items()}
+    declared_occurrences = {ref: _page_reach(items) for ref, items in declared_occurrences.items()}
 
     transition_allowlist = _editor_transition_allowlist(
         pages, declared_occurrences)

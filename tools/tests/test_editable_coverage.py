@@ -613,6 +613,36 @@ class PageOverrideRenderTest(unittest.TestCase):
             '<main><h1 data-ebsrc="%s">Changed shared title</h1></main>' % shared)
         self.assertIn(">Local title</h1>", rerendered)
 
+    def test_renderer_overrides_an_editable_link_and_its_read_only_repeat(self):
+        shared = "data/copy/demo.json#controls.next"
+        override = "data/copy/demo.json#overrides.aaaaaaaaaaaaaaaa.value"
+        page = "demo/student/rewrite/index.html"
+        build_site.PAGE_OVERRIDES[(page, shared)] = {
+            "value": "See the hours", "source_ref": override,
+            "json_path": "overrides.aaaaaaaaaaaaaaaa.value",
+        }
+        saved = build_site.PASSIVE_OCCURRENCES
+        build_site.PASSIVE_OCCURRENCES = {shared: [
+            {"page": page, "index": None}, {"page": "demo/other.html", "index": None}]}
+        try:
+            html = ('<main><p data-ebsrc="x#lede">Read <a href="#">this</a> first.</p>'
+                    '<a class="eb-candidate" href="n" data-ebsrc="%s">Next</a>'
+                    '<a href="n" data-ebrender="%s">Next</a></main>' % (shared, shared))
+            rendered = build_site._apply_page_overrides(page, html)
+            self.assertEqual(rendered.count(">See the hours</a>"), 2)
+            self.assertIn('data-ebsrc="%s"' % override, rendered)
+            self.assertIn('data-ebrender="%s"' % override, rendered)
+            self.assertNotIn(shared, rendered)
+            self.assertIn('Read <a href="#">this</a> first.</p>', rendered)
+            self.assertEqual(build_site.PASSIVE_OCCURRENCES, {
+                shared: [{"page": "demo/other.html", "index": None}],
+                override: [{"page": page, "index": None}]})
+            # A read-only render alone is never re-addressed.
+            alone = '<main><a href="n" data-ebrender="%s">Next</a></main>' % shared
+            self.assertEqual(build_site._apply_page_overrides(page, alone), alone)
+        finally:
+            build_site.PASSIVE_OCCURRENCES = saved
+
     def test_renderer_falls_back_byte_for_byte_after_revert(self):
         shared = "data/copy/home.json#volumes.modules.M1.title"
         html = '<main><h1 data-ebsrc="%s">Shared title</h1></main>' % shared

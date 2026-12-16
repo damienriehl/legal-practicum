@@ -1,9 +1,9 @@
 /* Tour layout and shared presentation for the screens inside its frames. */
-:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target)) :is(body, .home-cover) {
+:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) :is(body, .home-cover) {
   min-height: 0;
 }
 
-:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target)) :is(
+:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) :is(
   .masthead, .breadcrumb, .chat-topbar, body > footer,
   .demo-app #disclosure, [data-demo-omit], .composer[hidden]
 ) {
@@ -14,7 +14,7 @@
   display: none;
 }
 
-:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target)) .demo-memo {
+:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) .demo-memo {
   display: block;
 }
 
@@ -91,11 +91,8 @@
   text-align: center;
 }
 
-/* Arrival focus orients screen readers and keyboards. The ring waits for a key press. */
-:root:not(.tour-keyboard) :is(#tour-heading, #tour-end-heading):focus {
-  outline: none;
-}
-
+/* Arrival focus lands on the heading by script, so its ring must not depend on how the reader got here. */
+:is(#tour-heading, #tour-end-heading):focus,
 .demo-controls a:focus-visible {
   outline: var(--rule-bold) solid var(--claret-strong);
   outline-offset: 2px;

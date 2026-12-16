@@ -162,6 +162,57 @@ def test_each_step_repeats_its_navigation_after_the_screens(built_tour):
                 assert sum(block["source_ref"] == ref for block in bundle["pages"][rel]) == 1
 
 
+def test_control_labels_record_one_editable_reach_entry_per_page(built_tour):
+    _, bundle = built_tour
+    steps = [f"demo/{path}/{step}/index.html" for path, names in PATHS.items() for step in names]
+    for action in ("next", "switch", "exit", "back"):
+        reach = bundle["occurrences"]["data/copy/demo.json#controls." + action]
+        pages = [item["page"] for item in reach]
+        assert len(pages) == len(set(pages)), action
+        assert all(isinstance(item["index"], int) for item in reach), action
+        firsts = {f"demo/{path}/{names[0]}/index.html" for path, names in PATHS.items()}
+        assert set(pages) == set(steps) - (firsts if action == "back" else set())
+        for item in reach:
+            block = next(b for b in bundle["pages"][item["page"]] if b["index"] == item["index"])
+            assert block["source_ref"].endswith("#controls." + action)
+
+
+def test_page_only_control_override_renders_in_both_navigations(monkeypatch):
+    import build_site as bs
+
+    page = "demo/student/rewrite/index.html"
+    shared = "data/copy/demo.json#controls.next"
+    override = "data/copy/demo.json#overrides.aaaaaaaaaaaaaaaa.value"
+    load = bs.load_json
+
+    def with_override(path):
+        doc = load(path)
+        if os.path.normpath(path).endswith(os.path.join("copy", "demo.json")):
+            doc = dict(doc, overrides={"aaaaaaaaaaaaaaaa": {
+                "intent": "deliberate_page_override", "page": page,
+                "shared_source_ref": shared, "value": "See the hours"}})
+        return doc
+
+    monkeypatch.setattr(bs, "load_json", with_override)
+    tmp, site_out, bundle = build_fresh_site("demo-override-")
+    try:
+        site = Path(site_out)
+
+        def next_labels(rel):
+            text = (site / rel).read_text(encoding="utf-8")
+            return [chunk.split(">", 1)[1].split("</a>", 1)[0]
+                    for chunk in text.split('data-tour-link="next"')[1:]]
+
+        assert next_labels(page) == ["See the hours", "See the hours"]
+        assert next_labels("demo/student/feedback/index.html") == ["Next", "Next"]
+        assert [item for item in bundle["occurrences"][override]] == [
+            {"page": page, "index": next(b["index"] for b in bundle["pages"][page]
+                                         if b["source_ref"] == override)}]
+        assert page not in {item["page"] for item in bundle["occurrences"][shared]}
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_step_screens_exist_and_use_embed_queries(built_tour):
     site, _ = built_tour
     for path, steps in PATHS.items():
@@ -211,18 +262,23 @@ def test_story_position_and_controls_are_named_copy_leaves(built_tour):
 
 def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_tour):
     site, _ = built_tour
-    steps = ("start-week", "pick-matter", "case-file", "interview", "draft-memo", "hours-record")
+    steps = ("start-week", "pick-matter", "case-file", "interview", "draft-memo", "feedback",
+             "rewrite", "hours-record")
     for step in steps:
         directory = site / "demo/student" / step
         for frame in Tags(directory / "index.html").tags["iframe"]:
             url = urlsplit(frame["src"])
-            assert url.fragment == "demo-watch"
+            assert url.fragment == ("demo-rewrite" if step == "rewrite" else "demo-watch")
             screen = Tags(directory / url.path)
             assert "id" not in screen.tags["body"][0]
             assert_hidden_target(screen, url.fragment)
             if step == "hours-record":
                 query = parse_qs(url.query)
                 assert query["sample"] == query["watch"] == ["1"]
+    css = (site / "demo/tour.css").read_text(encoding="utf-8")
+    guards = [line for line in css.splitlines() if ":not(.demo-context-checked):has(" in line]
+    assert len(guards) == 3
+    assert all("#demo-watch:target" in line and "#demo-rewrite:target" in line for line in guards)
 
 
 def test_tour_footer_omits_key_line_and_keeps_locked_values(built_tour):
