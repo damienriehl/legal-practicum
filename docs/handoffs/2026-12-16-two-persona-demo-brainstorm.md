@@ -3,8 +3,9 @@
 ## State
 
 - **Done:** Requirements-only plan written and pushed: `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` on branch `docs/john-nov-suggestions-plan`. The branch was fast-forwarded to `main` first.
-- **Not started:** Implementation planning (`ce-plan`) and all build work.
-- **Deadline:** Demo live in production by Monday, January 4, 2027.
+- **Done:** Implementation planning and document review. The same file now holds 16 technical decisions, 13 units in three PR groups, the Verification Contract, and the Definition of Done.
+- **Not started:** All build work.
+- **Target date:** Monday, January 4, 2027. Damien put quality ahead of the date.
 
 ## What was decided
 
@@ -12,7 +13,7 @@ Damien reviewed John's and Abby's December correspondence and the Dec 9 call, th
 
 ## Next step
 
-Run `ce-plan` on the plan file. Its "Deferred to Planning" list names the open how-level questions.
+Run `ce-work` on the plan file, starting with PR1 (U1–U6). Store no API key until U11's Worker is deployed and verified (KTD9).
 
 ## Owner actions (not blocking the build)
 

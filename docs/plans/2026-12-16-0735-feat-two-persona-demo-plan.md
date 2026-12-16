@@ -246,6 +246,8 @@ Product Contract preservation: clarified with no scope change: the Summary's pag
 - KTD11. **The two AI steps ask the Worker whether Try is available.** A status endpoint returns two facts: whether a hosted key exists and whether today's limit is spent. Student steps 4 and 6 show, hide, or replace "Try this step" from that answer. Every other step the table marks Try: Yes always offers it. Governs R8, R11.
 - KTD13. **Only tour sessions use the hosted key.** A session started from the tour carries a tour marker in its signed token. The Worker serves the hosted key to those sessions alone, and writes no assessment audit record for them. Every other visitor without a key gets today's `no_hosted_key` answer, so the screens outside the tour behave as they do now. Governs R5, R10.
 - KTD14. **One Worker serves DEV and production.** Both sites call `sonsteng-chat`, which holds one spend counter and one comment store. A Worker deploy is live for production at once, so Worker tests gate every Worker deploy, and no step treats DEV as a rehearsal for Worker behavior.
+- KTD15. **The public sample memo is a two-heading excerpt.** (session-settled: user-directed — chosen over a full memo and over a demo-only matter: enough to show feedback and a rewrite without publishing a full answer to Halvard) Governs R23, R24.
+- KTD16. **Live feedback gets finished, whatever its size.** (session-settled: user-directed — chosen over shipping the feedback step Watch-only for good) Student step 6 ships Watch-only until U12's adaptation passes, then gains Try. Governs R9.
 - KTD12. **The work ships as three pull requests.** John's trusted readers can use the Student path before the Faculty pages are ready, and the Faculty path before comments and live AI are ready.
 
 ### High-Level Technical Design
@@ -273,7 +275,7 @@ Each step has one screen, one Watch source, and at most one live path.
 | Student 3 · Read the case file | Halvard packet (existing) | Static page | Yes | No |
 | Student 4 · Interview the client | Interview room (existing) | Recorded interview (existing) | Yes | Yes |
 | Student 5 · Draft the memo | Deliverable templates (existing) | Sample memo | Yes | No |
-| Student 6 · Get feedback | Seven-point feedback (new) | Sample scores and feedback | See Open Questions | Yes |
+| Student 6 · Get feedback | Seven-point feedback (new) | Sample scores and feedback | Yes, once U12's adaptation passes | Yes |
 | Student 7 · Rewrite and resubmit | Seven-point feedback (new) | Rewrite beside the original, new score | No | No |
 | Student 8 · Hours and record | Hours log and practice record (existing) | Sample entries | Yes | No |
 | Faculty 1 · Plan the course | Course planner (new) | Sample course | Yes | No |
@@ -320,13 +322,6 @@ site/platform/faculty/           generated: planner, class-setup, grading, stand
 - **Leak nets match known text.** The instructor-leak checks match existing instructor text, a sentinel, and three filenames. Newly written sample feedback would pass unseen, so U1 adds a net for the sample dataset with a canary that proves the net can fail (`docs/solutions/editor/2026-07-28-checks-that-cannot-fail.md`).
 - **Site and Worker deploy together.** The Worker bundles the generated editor map as its allowlist, so a site-only deploy leaves new blocks uneditable (`docs/solutions/editor/2026-07-28-generated-artifacts-are-not-tracked-state.md`).
 
-### Open Questions
-
-**Deferred to Implementation**
-
-- **Size of the live-feedback adaptation.** `/v1/memo-assessment` runs a panel of models and stores each submission for 30 days. U12 adapts it for tour sessions per KTD10 and KTD13. If that adaptation proves large, the choice between finishing it and shipping Student step 6 Watch-only is Damien's, because R9 asks for live feedback.
-- **Publishing a competent sample memo (for Damien and John).** The tour shows a Halvard memo rewritten to a 6, on a matter schools may grade. U1 writes it from public material only and shows two assessment headings' worth, not a full memo. Damien or John may prefer a full memo or a different matter.
-
 ---
 
 ## Implementation Units
@@ -362,7 +357,7 @@ Each PR group releases through U13's steps before the next group merges.
 - **Approach:**
   1. Write the sample student's memo, its rewrite, feedback per assessment heading, heading scores, a class of twelve, hours and record entries, and a completed oral form for the Halvard court trial.
   2. Invent every name. Use none from John's forwarded course materials.
-  3. Write the memo, rewrite, and feedback from the public Halvard packet and the recorded interview only. Do not open `answer-key.md`, `instructor-notes.md`, or the concealed persona facts while writing. Show two assessment headings' worth of memo, not a full memo.
+  3. Write the memo, rewrite, and feedback from the public Halvard packet and the recorded interview only. Do not open `answer-key.md`, `instructor-notes.md`, or the concealed persona facts while writing. Show two assessment headings' worth of memo, not a full memo (KTD15).
   4. Score one heading 3 on the first pass and 6 on the rewrite, and one heading 6 on the first pass.
   5. Extend `check_no_instructor_leaks` to compare the dataset and every page built from it against `data/matters/m05-dwi-meridian/exercise/answer-key.md`, `instructor-notes.md`, and the concealed persona facts.
 - **Patterns to follow:** `check_no_instructor_leaks` in `tools/build_site.py`; the schema checks in `tools/validate_spine.py`; `tools/tests/test_no_committed_pii.py`.
@@ -693,7 +688,7 @@ A missing API key does not hold PR3. It releases with "Try this step" hidden on 
 
 ## Definition of Done
 
-- Every requirement R1–R29 is met in production, or the plan records why a part shipped Watch-only.
+- Every requirement R1–R29 is met in production. Live feedback may follow the first PR3 release, per KTD16.
 - Every acceptance example AE1–AE9 has a passing automated check or a dated walkthrough note.
 - Each PR passed the full Verification Contract on its merged commit.
 - Both paths complete in Watch mode on a phone and a laptop in a private window.
