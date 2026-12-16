@@ -15,6 +15,10 @@ Damien reviewed John's and Abby's December correspondence and the Dec 9 call, th
 
 Run `ce-work` on the plan file, starting with PR1 (U1–U6). Store no API key until U11's Worker is deployed and verified (KTD9).
 
+## Model for the build session
+
+Damien asked on 2026-12-16 that the build session run on Fable. This is a one-session request. Change no settings default.
+
 ## Owner actions (not blocking the build)
 
 - **API key:** Live mode needs an Anthropic API key that Damien creates and stores as a production Worker secret. Production holds none today. No one has confirmed whether his subscription includes API credit; he checks in the Anthropic Console.
