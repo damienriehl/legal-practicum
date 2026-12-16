@@ -34,3 +34,29 @@ def test_indented_line_break_canary():
         "canary.json.lines[1]",
         "canary.json.lines[2]",
     ]
+
+
+def test_tour_copy_has_no_stray_quotes_or_doubled_spaces():
+    from test_platform_language_contract import ReaderCopyParser
+
+    stray_quote = r"\b\w+\s+['\"‘’“”]\s+[A-Z]\w*\b"
+    doubled_space = r"(?<=\S)[^\S\r\n]{2,}(?=\S)"
+    garbled = re.compile(f"{stray_quote}|{doubled_space}")
+    page_paths = (
+        "index.html",
+        "adopt/index.html",
+        "matters/index.html",
+        "matters/m05-dwi-meridian/index.html",
+        "chat/index.html",
+        "templates/index.html",
+        "hours/index.html",
+        "record/index.html",
+    )
+    violations = []
+    for name in page_paths:
+        path = COPY_DIR.parents[1] / "site" / "platform" / name
+        parser = ReaderCopyParser()
+        parser.feed(path.read_text(encoding="utf-8"))
+        violations.extend(f"{name}: {value.strip()[:140]}" for value in parser.words
+                          if garbled.search(value))
+    assert not violations, "Garbled tour copy:\n" + "\n".join(violations)

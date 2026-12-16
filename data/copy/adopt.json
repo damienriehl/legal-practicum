@@ -4,7 +4,7 @@
   "page": "adopt",
   "repo_url": "",
   "hero": {
-    "eyebrow": "LAW SCHOOLS · LEGAL AID · government ‘ LAW FIRMS",
+    "eyebrow": "LAW SCHOOLS · LEGAL AID · GOVERNMENT · LAW FIRMS",
     "heading": "Use the Practicum on your own cases",
     "lede": "Anyone can practice on the public exercises. Law schools, legal aid organizations, law firms, and solo lawyers can also run a private copy and work their own matters."
   },
@@ -12,14 +12,14 @@
     "heading": "Who it's for",
     "body": {
       "p1": "Students and lawyers who want to practice need nothing more than this site. Open a matter in the library, interview the simulated client, draft the work, and get feedback. No sign-in required.",
-      "p2": "Law schools, legal aid organizations, law firms, government  and solo lawyers who want to work their own matters run a private copy. They add their own case studies and decide who uses them."
+      "p2": "Law schools, legal aid organizations, law firms, government agencies, and solo lawyers who want to work their own matters run a private copy. They add their own case studies and decide who uses them."
     }
   },
   "privacy": {
     "heading": "Why a private copy",
     "body": {
       "p1": "Never upload client files or confidential information to this public site. It holds public teaching material only.",
-      "p2": "A private copy that your host keeps privileged material under your control. Your files stay on systems you choose, under the confidentiality rules that already govern your practice."
+      "p2": "A private copy that you host keeps privileged material under your control. Your files stay on systems you choose, under the confidentiality rules that already govern your practice."
     }
   },
   "setup": {

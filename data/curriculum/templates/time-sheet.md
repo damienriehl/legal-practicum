@@ -35,7 +35,7 @@ The narrative is the craft of the time sheet. A good entry states **what you did
 - Write in the active voice, past tense: "Drafted," "Reviewed," "Telephoned," "Analyzed." {#b:da094ac1}
 - Name the task and its object: not "worked on case," but "drafted interrogatories to defendant on the icy-conditions defense." {#b:4ee2a3c7}
 - Avoid block-billing: if you did three distinct things, write three entries (or itemize within one) rather than one four-hour "attention to file." {#b:56ef0014}
-- Never disclose privileged strategy,  conversations, or written work in a line a client statement that can be discovered. {#b:ffe62e07}
+- Never disclose privileged strategy, conversations, or written work in a client statement that can be discovered. {#b:ffe62e07}
 
 ## Assessment and feedback {#b:600f0d65}
 
