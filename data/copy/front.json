@@ -1,9 +1,9 @@
 {
   "hero": {
     "title": "Good in theory.<br>Better in practice.<br><span class=\"em\">Practice ready.</span>",
-    "lede": "Your organization can be a leader in innovative legal education and professional development, helping individuals become practice-ready, not simply knowledge-ready. The Legal Practicum integrates legal theory, substantive knowledge, and practical experience with the ethical and effective use of ever-evolving technology.",
+    "lede": "Your institution can be a leader in innovative legal education and professional development, helping individuals become practice-ready, not simply knowledge-ready. The Legal Practicum integrates legal theory, substantive knowledge, and practical experience with the ethical and effective use of ever-evolving technology.",
     "practice": "Knowledge. Skills. The effective, appropriate use of evolving technology.",
-    "training": "Training the next generation of lawyers as trusted legal advisors.",
+    "training": " Training the next generation of lawyers as trusted legal advisors.",
     "brochure": "<a href=\"brochure.html\">Get the two-page brochure</a>",
     "byline": "<b>John&nbsp;Sonsteng</b> and <b>Damien&nbsp;Riehl</b>, with <b>Roger&nbsp;Haydock</b>, Contributing Author; <b>Abby&nbsp;Breit</b>, Executive Editor; and <b>Elise&nbsp;Carlson</b> and <b>Mary&nbsp;Skinner&nbsp;Nadeau</b>, Editors · Hosted by Damien Riehl · content CC BY 4.0 · code MIT"
   },
@@ -32,7 +32,7 @@
   },
   "every_student": {
     "title": "For every student, including the ones clinics miss",
-    "lead": "Your practicum can reach students whose schedules keep them out of clinics and internships.",
+    "lead": "Your Practicum can reach students whose schedules keep them out of clinics and internships.",
     "proof": "Students who work jobs or raise families may not be able to fit an outside placement into their week. Put practice inside the course. A broad spectrum of students can work through the same matters, receive feedback, and revise."
   },
   "practicum": {
@@ -42,7 +42,7 @@
     "prepare_title": "Faculty Supervised Study I",
     "prepare": "Students read the materials and prepare. Short papers or an oral exercise check their understanding.",
     "perform_title": "Intensive Residential Practicum",
-    "perform": "Students work face to face in small groups, with faculty guiding the simulation.",
+    "perform": "Students work face to face in small groups, with faculty guiding the simulation. remote or in person.",
     "integrate_title": "Faculty Supervised Study II",
     "integrate": "Students apply what they learned in written analysis and revise against the rubric.",
     "assessment_title": "Assessment and feedback you can see",
@@ -93,7 +93,7 @@
     "curriculum": "Modules, exercises, case files, and rubrics give your faculty a structure they can adapt.",
     "platform_title": "The platform",
     "platform": "Simulated interviews and assessment and feedback support practice between live sessions.",
-    "skills": "Twenty matters connect doctrine to practice. All <b>26 surveyed skills</b> are mapped: <b>17 lawyering skills</b> and <b>9 practice-management skills</b>. Your students practice interviewing, research, writing, counseling, negotiation, and litigation. They also manage files, fees, time, and the business of a law practice.",
+    "skills": "Twenty matters connect doctrine to practice. All <b>26 surveyed skills</b> are mapped: <b>17 lawyering skills</b> and <b>9 practice-management skills</b>. Your students practice interviewing, research, writing, counseling, negotiation, and litigation. They also manage files, fees, time, communication with clients, and the business of a law practice.",
     "origins": "The open exercises and case files grew from work run jointly by Mitchell Hamline's C-LAB and IGUL at Bahçeşehir University, Istanbul.",
     "explore": "<a href=\"/platform/skills/\">See the full skills map</a> and <a href=\"/platform/modules/m1.html\">explore the curriculum</a>."
   },
