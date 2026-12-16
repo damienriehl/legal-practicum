@@ -2,11 +2,10 @@
 
 ## State
 
-- **Done:** Requirements, implementation plan, and document review: `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` (16 technical decisions, 13 units, three PR groups).
-- **In progress (2026-12-16):** PR1 build on branch `feat/2026-12-16-0735-feat-two-persona-demo-plan-pr1`, which sits on top of `docs/john-nov-suggestions-plan`. No PR is open yet.
-- **PR1 waves, serial, one Codex worker each in the same worktree:** (a) U1 + U6, dispatched; (b) U2; (c) U5 + U3; (d) U4. The orchestrating session reviews each diff, reruns the gates, and commits by path after each wave.
-- **Not started:** PR2 (U7–U9) and PR3 (U10–U12). Each PR releases through U13 before the next merges.
-- **Target date:** Monday, January 4, 2027. Damien put quality ahead of the date.
+- **Planning complete.** The team finished the requirements, implementation plan, and review. [Implementation plan](../plans/2026-12-16-0735-feat-two-persona-demo-plan.md)
+- **PR1 released.** The team built and reviewed U1–U6, merged PR #137 and follow-up PR #138, and released `cda8ae39` to production on 2026-12-16. [Release record](../uat/2026-12-16-demo-pr1/README.md)
+- **Work ahead.** PR2 (U7–U9, Faculty path) and PR3 (U10–U12, comments and live AI) await implementation.
+- **Target date.** Aim for Monday, January 4, 2027, and put quality ahead of the date.
 
 ## What was decided
 
@@ -14,7 +13,17 @@ Damien reviewed John's and Abby's December correspondence and the Dec 9 call, th
 
 ## Next step
 
-Run `ce-work` on the plan file. Read PR1's branch log and working tree to see which waves have landed, then continue with the next wave. After wave (d): full preflight with browser gates, code review, PR, merge through the daemon lane, DEV walkthrough, production release (U13). Store no API key until U11's Worker is deployed and verified (KTD9).
+Run `ce-work` on `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` for PR2 (U7–U9).
+
+- **Implementation waves.** Assign implementation to Codex workers in a worktree. Run one serial wave per unit. Have the host rerun every gate.
+- **Browser runs.** Codex workers cannot launch a browser. Run the browser gates on the host for each wave, and use a browser-capable worker for fix loops.
+- **Temporary directory.** Run browser gates with `TMPDIR=/tmp` when the shell's temporary directory sits under a hidden home folder.
+- **Tour gate.** Extend it for each new Faculty screen. It checks arrival position and both sets of tour links.
+- **Faculty screens.** Replace each placeholder page in place. Remove the home card's “Preview” line when the Faculty screens ship.
+- **Merge and deploy.** Merge from the daemon checkout under its lock only when `main` equals the tip the branch merged. Then deploy the DEV site and Worker together.
+- **Headed walkthrough.** Walk DEV before production. The first DEV walk caught defects that every automated gate missed.
+- **Follow-ups.** See the open items in the release record. [Release record](../uat/2026-12-16-demo-pr1/README.md#open-follow-ups)
+- **API key.** Store no API key until the team deploys and verifies U11's Worker.
 
 ## Model for the build session
 
