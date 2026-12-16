@@ -13,10 +13,14 @@ execution: code
 ## Goal Capsule
 
 - **Objective:** A reviewer who follows one link to legalpracticum.org can see, in about ten minutes and without signing in, what a semester of the practicum looks like from a student's chair and from a teacher's, and can leave comments.
-- **Deadline:** Live in production by Monday, January 4, 2027. John plans to send the practicum to reviewers the week of January 11.
+- **Means:** Generated tour pages frame the site's existing screens and play recorded examples in them (KTD1, KTD3).
+- **Target date:** Monday, January 4, 2027, ahead of John's planned send the week of January 11. Damien set quality ahead of the date on 2026-12-16: nothing ships until it passes the Verification Contract.
 - **Product authority:** Damien's answers on 2026-12-16. Sources: John's emails of Dec 2, 5, 6, 11, 12, 14, and 15; Abby's replies of Dec 9–11; the Dec 9 call with John and Abby; John's Fall 2025 General Practicum handbook.
 - **Scope note:** This plan covers the demo only. The design refresh, outreach letters, and the other areas under "How This Work Fits Together" are not active scope.
-- **Open blockers:** None block planning. Live mode (R9–R11) waits on Damien creating an Anthropic API key.
+- **Execution profile:** Three pull requests, in order: PR1 tour frame and Student path, PR2 Faculty path, PR3 comments and live AI. Each merges from the apply daemon's checkout under its lock (`docs/direct-apply-daemon.md`), deploys to DEV, then goes to production through the lane in `docs/prod-release-operations.md`.
+- **Stop conditions:** Stop and report if a preflight gate still fails after three fix attempts, if the daemon refuses a merge as diverged, if any check finds answer-key or instructor text in built output, or if a test finds the API key in a response, page, or log.
+- **Who finishes:** The implementing agent builds, merges, deploys, and runs the walkthroughs under Damien's standing authorization. Damien creates the API key (U11).
+- **Open blockers:** None block PR1 or PR2. U12's live checks wait on the API key.
 
 ---
 
@@ -44,10 +48,11 @@ Reviewers will arrive cold, many on a phone, and will not create accounts or key
 - **The demo simulates; it keeps no accounts and saves no work.** Each school that adopts the practicum runs its own copy with real sign-ins. The public site stays a demonstration. Governs R5.
 - **Recorded by default, live on request.** (session-settled: user-directed — chosen over recordings only and over an all-live demo with a larger budget: every reviewer sees the same good example at no cost, and the curious can still type) Governs R6–R9.
 - **The story panel sits beside real site screens.** (session-settled: user-directed — chosen over a separate hub page of screenshots and over demo-only simulated screens: reviewers see the actual product, and the faculty pages get built once) Governs R6, R7, R16.
-- **Live mode runs on Damien's Anthropic account with Claude Sonnet, capped at $5 a day.** (session-settled: user-directed — chosen over asking reviewers for their own key) Governs R9–R11.
+- **Live mode runs on Damien's Anthropic account, capped at $5 a day.** (session-settled: user-directed — chosen over asking reviewers for their own key) Governs R9–R11.
+- **The API key stays hidden.** (session-settled: user-directed — Damien required that the key never be exposed through the public site) Governs R29.
 - **The Faculty path covers planning, grading, the rewrite cycle with class standing, and judging an oral exercise.** (session-settled: user-directed — all four chosen over a shorter path) Governs R16–R20.
 - **Rewrites follow the Fall 2025 handbook's threshold.** (session-settled: user-directed — chosen over "below 4" from John's Dec 2 email: the handbook and the live site's scale already agree) Governs R17.
-- **Reviewer comments land in the editor review queue, with no email alerts.** (session-settled: user-approved — chosen over emailing each comment: Damien, John, and Abby already read that queue) Governs R21.
+- **Reviewer comments land on their own page on the editing site, with no email alerts.** (session-settled: user-approved — chosen over the editor review queue, which only the admin sign-in can open, and over emailing each comment) Governs R21.
 - **The design refresh waits.** (session-settled: user-directed — Damien deferred Abby's fonts, colors, and theme panel) The demo uses the site's current look.
 
 <!-- ce-section: work-relationships -->
@@ -78,7 +83,7 @@ This plan covers the two-persona demo. The breakdown below is the current unders
 
 **Tour behavior**
 
-- R5. The demo saves nothing a reviewer types after they leave, and says so at the entry.
+- R5. The demo keeps nothing a reviewer types after they leave, except comments the reviewer chooses to send, and says so at the entry.
 - R6. Each step shows a story panel beside a real site screen loaded with the sample case. The panel states where the step falls in the semester, what the person is doing, and why it matters.
 - R7. In Watch mode, the default, the screen plays a recorded example inside the real page. The page labels it "Sample · recorded."
 - R8. Each step that has a working screen offers "Try this step," which opens the same screen live with the sample case loaded, and "Back to the tour," which returns to that step.
@@ -103,7 +108,7 @@ This plan covers the two-persona demo. The breakdown below is the current unders
 
 **Comments**
 
-- R21. A reviewer can leave a comment on any step without signing in and cannot edit any page. Each comment records the step and an optional name, and reaches the editor review queue.
+- R21. A reviewer can leave a comment on any step without signing in and cannot edit any page. Each comment records the step and an optional name, and reaches a reviewer-comments page on the editing site that John, Abby, and Damien can open.
 - R22. Comment intake resists automated spam.
 
 **Truthfulness and privacy**
@@ -117,6 +122,10 @@ This plan covers the two-persona demo. The breakdown below is the current unders
 
 - R27. John and Abby can edit the tour's narration on the editing site like other page copy.
 - R28. Every page the tour visits is free of garbled copy, including the adopter page's "government ‘ LAW FIRMS" and "A private copy that your host keeps privileged material."
+
+**Key safety**
+
+- R29. Damien's API key never appears in a page, a response to a browser, a log line, or the repository.
 
 ### Key Flows
 
@@ -133,7 +142,7 @@ This plan covers the two-persona demo. The breakdown below is the current unders
 - F3. **Reviewer walks the Faculty path and comments**
   - **Trigger:** A1 picks Faculty at the entry or at the end of the Student path.
   - **Steps:** A1 plans a course, sets up two-person firms, scores a sample memo beside the AI's draft feedback, sees the rewrite come back, views class standing, and scores an oral exercise. At the grading step A1 leaves a comment.
-  - **Outcome:** A1 has seen a teacher's work across a semester. The comment sits in the editor review queue for A2 and A3.
+  - **Outcome:** A1 has seen a teacher's work across a semester. The comment sits on the reviewer-comments page for A2 and A3.
   - **Covers R16–R22.**
 
 ```mermaid
@@ -144,7 +153,7 @@ flowchart TB
   W -->|Try this step| T[Same screen, live]
   T -->|Back to the tour| W
   T -->|Daily limit reached| W
-  W -->|Comment| Q[Editor review queue]
+  W -->|Comment| Q[Reviewer-comments page]
   W -->|Switch path| P
 ```
 
@@ -154,9 +163,11 @@ flowchart TB
 - AE2. **Covers R10, R11.** Given the site has spent its $5 for the day, when a reviewer picks "Try this step" on the interview, the page says the demo's daily limit is reached and offers the recorded interview. It shows no key form.
 - AE3. **Covers R17.** The sample memo scores 3 on one criterion. The rewrite step shows the one-week window and the rewritten memo scored 6. A criterion that scored 6 on the first pass offers no rewrite.
 - AE4. **Covers R18.** The class-standing screen shows one named student, the sample student, and every other row without a name.
-- AE5. **Covers R21.** A reviewer leaves "Could a judge score this on a phone?" on the oral-exercise step. The editor review queue shows the comment, the step, and the reviewer's name if given. No page text changes.
+- AE5. **Covers R21.** A reviewer leaves "Could a judge score this on a phone?" on the oral-exercise step. The reviewer-comments page shows the comment, the step, and the reviewer's name if given. No page text changes.
 - AE6. **Covers R24, R25.** A search of the built public site finds no answer key, no instructor note, and no sentence claiming plagiarism detection.
 - AE7. **Covers R8.** A step without a working live screen shows no "Try this step" control.
+- AE8. **Covers R29.** A search of every built page, every Worker response in the test suite, and the repository finds no string shaped like an Anthropic key.
+- AE9. **Covers R5.** A reviewer adds an entry on the practice-record step, closes the tab, and reopens the tour. The entry is gone, and the reviewer's real practice record, if one exists in that browser, is unchanged.
 
 ### Scope Boundaries
 
@@ -169,11 +180,22 @@ flowchart TB
 - **Letters and invitations:** This plan drafts and sends nothing to reviewers.
 - **Non-Anthropic live AI:** The demo's live mode uses one provider. The existing bring-your-own-key option stays as it is outside the demo.
 
+**Considered and not built**
+
+- **Comment moderation tools.** The bot check, ceilings, and length limit bound abuse. Evidence that would change this: spam reaching the reviewer-comments page.
+- **Replay autoplay.** Playback stays reviewer-started, which the accessibility audit favors. Evidence that would change this: reviewers missing the Play control in walkthroughs.
+- **Tour analytics.** Nobody asked how far reviewers get. Evidence that would change this: John asking which steps reviewers skip.
+
+**Deferred to Follow-Up Work**
+
+- **Schools' real grading.** The Faculty pages run on sample data. Wiring them to a school's stored submissions belongs to private-copy work.
+- **Enforcing the rewrite cap in live assessments.** `app/worker/src/assessment-view.js` does not cap a rewrite at 6. The demo shows the rule; the live instrument needs its own change.
+
 ### Dependencies / Assumptions
 
-- **API key:** Live mode needs an Anthropic API key that Damien creates and stores as a production secret. Until then, Watch mode works and "Try this step" stays hidden on the AI steps.
+- **API key:** Live mode needs an Anthropic API key that Damien creates and stores as a secret on the Worker the public site calls (KTD9). Until then, Watch mode works and "Try this step" stays hidden on the AI steps.
 - **Billing check:** No Anthropic Console sign-in or admin key exists on the home box, so no one has checked whether Damien's subscription includes API credit. Damien confirms in the Console.
-- **Oral assessment forms:** John forwarded the arbitration and court-trial forms on Dec 14. Planning reads them before designing the oral-exercise step.
+- **Oral assessment form:** John's Dec 14 form covers arbitration and court trial with seven sections, each scored 1 to 7, a point total, a letter grade, and a written critique. The sections are opening statement, direct examination, cross examination, redirect or rebuttal, evidentiary objections, closing argument, and courtroom delivery.
 - **Seven-point scale:** The site's published scale wording stays as it is.
 
 ### Outstanding Questions
@@ -184,12 +206,6 @@ flowchart TB
 
 **Deferred to Planning**
 
-- **Model per step:** Damien asked for Claude Sonnet. Claude Sonnet 5.5 costs $2 per million input tokens and $10 per million output tokens; Claude Haiku 5.5 costs $0.10 and $0.50. Should the interview run on Haiku and the feedback on Sonnet, so $5 covers more reviewers?
-- **Oral exercise:** Does the oral step use Halvard's court trial or the Meridian arbitration matter? One matter throughout is simpler for the reviewer.
-- **Step order:** Does a reviewer who starts on the Faculty path need a two-line recap of the student's work first?
-- **Recorded feedback:** Only the Halvard interview has a recorded example today. Planning decides how the recorded feedback, rewrite, and oral examples get written and reviewed.
-- **Comment limits:** What length and rate limits keep the review queue readable?
-
 - **Rewrite threshold (for John):** John's Dec 2 email says a student may rewrite a score "lower than a four." The Fall 2025 handbook and the site say below 6. The demo follows the handbook, and the build does not wait on his answer.
 - **Trusted-reader link (for Damien):** John's Dec 12 request for a read-only link has no reply yet. The public site is already read-only.
 
@@ -198,13 +214,463 @@ flowchart TB
 - **Recorded interview:** `site/platform/chat/sample-m05.json`, played by `site/platform/chat/chat.js` when the address carries `?sample=1`. This is the pattern for Watch mode.
 - **Feedback page:** `site/platform/chat/critique.html` and `site/platform/chat/critique.js`. It has no recorded example.
 - **Key drawer:** `site/platform/chat/byok.js` states that no hosted demo key exists.
-- **Spending caps:** `app/worker/src/index.js` already splits a daily amount into a public pool ($7 default) and a demo reserve ($3 default), set in `app/worker/wrangler.jsonc`. The default model there is `claude-haiku-4-5`. Production secret names on 2026-12-16 include no `ANTHROPIC_API_KEY`.
+- **Spending caps:** `app/worker/src/index.js` already splits a daily amount into a public pool ($7 default) and a demo reserve ($3 default), set in `app/worker/wrangler.jsonc`. The default model there is `claude-haiku-4-5`. On 2026-12-16 neither Worker held an `ANTHROPIC_API_KEY` secret.
 - **Existing scoring screen:** `app/editor/assessment-review.js` and `app/worker/src/editor-review.js` record a 1–7 override with a written reason, behind the editor sign-in. `app/worker/src/editor-instructor.js` serves the instructor bundle, which holds the answer keys that R24 keeps private.
 - **Existing student pages:** `site/platform/matters/`, `site/platform/record/`, `site/platform/hours/`, `site/platform/templates/`.
 - **Existing faculty-facing pages:** `site/platform/getting-started/`, `site/cost-per-credit.html`, `site/platform/adopt/`.
 - **Home-page comments panel:** `site/index.html` collects section reactions and copies them to the clipboard. It sends nothing to a server.
 - **Scale wording:** `data/copy/front.json`, keys `practicum.scale_one` through `practicum.scale_seven`.
 - **Personas:** `docs/plans/2026-09-02-1108-test-persona-uat-program-plan.md` defines the prospective reader, student, and instructor personas this demo serves.
-- **Model rules:** Claude Sonnet 5.5 rejects some request settings that the current Haiku 4.5 calls may send. Planning checks Anthropic's migration notes before changing the model.
 - **Layout sketches:** A private canvas shows the home-page entry and three walkthrough shapes: https://claude.ai/artifact/UQJifjnsyUV7E3iGuXNKq1. Only Damien can open it. The requirements above govern any disagreement.
 - **Course materials:** John's Dec 14 forwards hold the Fall 2025 handbook and syllabus, the spring 2025 exercise files, and the oral assessment forms. They stay in Damien's mail and out of the repository (R26).
+
+---
+
+## Planning Contract
+
+Product Contract preservation: changed: R5 now excepts comments a reviewer sends; R21 and its Key Decision now send comments to a reviewer-comments page, because research showed that only the admin sign-in can open the editor review queue; R29 and AE8 added for API key safety; AE9 added for R5; the deadline became a target. Damien confirmed each change on 2026-12-16.
+
+### Key Technical Decisions
+
+- KTD1. **The tour is a set of generated pages, one per step.** `tools/build_site.py` writes each step under `site/platform/demo/` from `data/copy/demo.json`. The step page holds the story panel, the step controls, and a same-origin frame that shows the real screen. Narration rendered this way is editable on the editing site, each step has its own address, and the narration reads without JavaScript. The editing site strips page scripts and edits only server-rendered text inside `<main>`, so narration injected by a script would break R27.
+- KTD2. **Framed screens run in an embed mode.** A query flag hides the masthead, footer, and every "bring your own key" line, and forces memory-only storage. Outside the tour, each screen behaves as it does today.
+- KTD3. **Watch mode reuses each screen's own renderer with a static sample file.** (session-settled: user-directed — chosen over building new simulations: the Halvard recorded interview already works) `app/chat/sample-m05.json` and the `?sample=1` path in `app/chat/chat.js` stay as they are, apart from tour-context wording. New sample modes follow that pattern on the screens that lack one. Governs R7, R14.
+- KTD4. **One sample dataset feeds every sample screen.** `data/demo/halvard-sample.json` holds the invented student, the memo and its rewrite, heading scores, the class of twelve, and the oral scores. A schema validates it, and the build fails if it carries any text from the instructor bundle.
+- KTD5. **Student feedback gets a new seven-point page.** The existing public feedback page scores in rubric points. The Worker's `/v1/memo-assessment` endpoint already returns 1–7 heading scores and has no public client. The new page renders that shape, with a sample mode for Watch. The competence and rewrite thresholds come from the one place `app/worker/src/assessment-view.js` defines them.
+- KTD6. **Faculty pages are generated pages with their sample states rendered at build time.** A small script per page adds the interactions. Watch therefore works without JavaScript, and the pages' text is editable like any other page.
+- KTD7. **Reviewer comments get their own store and endpoint.** The `suggestions` table requires a signed-in editor and a mapped page block, and the apply daemon reads it. Reviewer comments go to a separate table through a public endpoint that checks the site's bot test, a per-visitor daily ceiling, a global ceiling, and a 1,000-character limit. Holders of the edit scope read them on a new page of the editing site.
+- KTD8. **The spend counter prices each model and reserves before it calls.** `app/worker/src/cost.js` prices every call at Claude Haiku 4.5 rates today, and two of the three gates check only what is already spent. The counter gets a price table keyed by model, every hosted call reserves its worst case before it runs, and one check holds the two pools' combined total to R10's cap. The day resets at midnight UTC, which is 6 p.m. Central.
+- KTD9. **The key is a Worker secret, backed by a Console spend limit.** (session-settled: user-directed — chosen over any path that exposes the key through the public site) Damien creates a dedicated key in its own Anthropic workspace with a spend limit set in the Console, and stores it as the `ANTHROPIC_API_KEY` secret on `sonsteng-chat`, the Worker the public site calls. No code path returns, logs, or echoes it. Governs R29.
+- KTD10. **Hosted calls choose a model by task.** (session-settled: user-approved — chosen over one model for everything: Haiku 5.5 costs a twentieth of Sonnet 5.5) The interview and its debrief run on `claude-haiku-5-5`. The seven-point feedback runs on `claude-sonnet-5-5`. The visitor's own-key path keeps its current behavior. Governs R9, R10.
+- KTD11. **The tour asks the Worker whether Try is available.** A status endpoint returns two facts: whether a hosted key exists and whether today's limit is spent. The step page shows, hides, or replaces "Try this step" from that answer. Governs R8, R11.
+- KTD12. **The work ships as three pull requests.** John's trusted readers can use the Student path before the Faculty pages are ready, and the Faculty path before comments and live AI are ready.
+
+### High-Level Technical Design
+
+```mermaid
+flowchart TB
+  Home[Home page entry] --> Step[Step page: story panel, controls, comment form]
+  Step -->|frames| Screen[Real screen in embed mode]
+  Screen -->|Watch| Sample[Static sample files]
+  Screen -->|Try| Worker[Worker sonsteng-chat]
+  Step -->|Try available?| Worker
+  Step -->|send comment| Worker
+  Worker -->|reserve, call, settle| Budget[Spend counter]
+  Worker --> Anthropic[Anthropic API]
+  Worker --> Store[Reviewer-comments store]
+  Store --> EditPage[Reviewer-comments page on the editing site]
+```
+
+Each step has one screen, one Watch source, and at most one live path.
+
+| Path · step | Screen | Watch shows | Try | Live AI |
+|---|---|---|---|---|
+| Student 1 · Start the week | Platform home (existing) | Static page | Yes | No |
+| Student 2 · Pick the matter | Matter library (existing) | Static page | Yes | No |
+| Student 3 · Read the case file | Halvard packet (existing) | Static page | Yes | No |
+| Student 4 · Interview the client | Interview room (existing) | Recorded interview (existing) | Yes | Yes |
+| Student 5 · Draft the memo | Deliverable templates (existing) | Sample memo | Yes | No |
+| Student 6 · Get feedback | Seven-point feedback (new) | Sample scores and feedback | See Open Questions | Yes |
+| Student 7 · Rewrite and resubmit | Seven-point feedback (new) | Rewrite beside the original, new score | No | No |
+| Student 8 · Hours and record | Hours log and practice record (existing) | Sample entries | Yes | No |
+| Faculty 1 · Plan the course | Course planner (new) | Sample course | Yes | No |
+| Faculty 2 · Set up the class | Class setup (new) | Two-person firms, class time | Yes | No |
+| Faculty 3 · Grade a submission | Grading (new) | Sample memo beside draft feedback | Yes | No |
+| Faculty 4 · Run the rewrite cycle | Grading (new) | Returned rewrite, capped score | No | No |
+| Faculty 5 · Show class standing | Class standing (new) | One named row, eleven unnamed | No | No |
+| Faculty 6 · Judge an oral exercise | Oral scoring (new) | Completed sample form | Yes | No |
+
+"Try: Yes, Live AI: No" means the reviewer operates the page with sample data and nothing leaves the browser.
+
+Try moves through four states on the AI steps:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Hidden: no hosted key
+  [*] --> Offered: key present, budget left
+  [*] --> LimitReached: budget spent
+  Offered --> Live: reviewer picks Try this step
+  Live --> LimitReached: limit hit mid-conversation
+  Live --> Offered: Back to the tour
+  LimitReached --> Offered: 6 p.m. Central reset
+```
+
+### Output Structure
+
+```text
+data/copy/demo.json              tour narration and labels (editable)
+data/demo/halvard-sample.json    the one sample dataset
+data/schemas/demo-sample.schema.json
+app/demo/                        scripts and styles for the step pages and Faculty pages
+app/chat/assessment.html         seven-point feedback page, with assessment.js
+site/platform/demo/              generated: entry page, student/<step>/, faculty/<step>/
+site/platform/faculty/           generated: planner, class-setup, grading, standing, oral
+```
+
+### Risks and Dependencies
+
+- **Daemon conflicts.** The apply daemon commits to `data/copy/*.json` and regenerated `site/` files on `main` while these branches are open. Rebuild generated output after every merge from `main`, and never commit by hand in the daemon's checkout (`docs/solutions/worker/2026-10-23-apply-daemon-wedged-on-its-own-commit.md`).
+- **Framing on a phone.** The interview room is laid out for a full viewport and pins its replay controls to the bottom. Inside a frame at 390 px this can produce nested scrolling. U2 owns the layout and its measurement.
+- **Newer models change the request rules.** Claude Sonnet 5.5 and Claude Haiku 5.5 think by default, bill thinking as output, can return a `refusal` stop reason, and reject forced tool choice. The adapter in `app/worker/src/providers/anthropic.js` and every structured-output call site need review against Anthropic's migration notes before the model changes.
+- **Automation hides bot-check dead ends.** A scripted run bypasses the bot check and once missed a stranded session in production (`docs/solutions/chat/turnstile-interactive-challenge-strands-chat-session.md`). U13 includes a human-style walk.
+- **Leak nets match known text.** The instructor-leak checks match existing instructor text, a sentinel, and three filenames. Newly written sample feedback would pass unseen, so U1 adds a net for the sample dataset with a canary that proves the net can fail (`docs/solutions/editor/2026-07-28-checks-that-cannot-fail.md`).
+- **Site and Worker deploy together.** The Worker bundles the generated editor map as its allowlist, so a site-only deploy leaves new blocks uneditable (`docs/solutions/editor/2026-07-28-generated-artifacts-are-not-tracked-state.md`).
+
+### Open Questions
+
+**Deferred to Implementation**
+
+- **Live seven-point feedback on one provider.** `/v1/memo-assessment` runs a panel of models. Whether it runs correctly on one hosted provider inside KTD8's reservation is unknown until U12 exercises it. Until it passes, Student step 6 ships Watch-only.
+
+---
+
+## Implementation Units
+
+| U-ID | Title | Key files | Depends on |
+|---|---|---|---|
+| U1 | Sample dataset and leak net | `data/demo/halvard-sample.json`, `tools/build_site.py` | — |
+| U2 | Tour step pages and embed mode | `tools/build_site.py`, `data/copy/demo.json`, `app/demo/` | U1 |
+| U3 | Home page entry | `tools/front-page.template.html`, `data/copy/front.json` | U2 |
+| U4 | Watch mode on existing student screens | `app/chat/chat.js`, `app/record/`, `app/hours/` | U1, U2 |
+| U5 | Seven-point feedback page | `app/chat/assessment.html`, `app/chat/assessment.js` | U1, U2 |
+| U6 | Copy repair | `data/copy/adopt.json` | — |
+| U7 | Course planner and class setup | `tools/build_site.py`, `data/copy/faculty.json` | U1, U2 |
+| U8 | Grading and rewrite cycle | `tools/build_site.py`, `app/demo/` | U5, U7 |
+| U9 | Class standing and oral scoring | `tools/build_site.py`, `app/demo/` | U7 |
+| U10 | Reviewer comments | `app/worker/src/`, `app/demo/` | U2 |
+| U11 | Spend counter, models, and key safety | `app/worker/src/cost.js`, `budget-core.js`, `byok.js` | — |
+| U12 | Try mode | `app/demo/`, `app/chat/`, `app/worker/src/index.js` | U4, U5, U11 |
+| U13 | Release and walkthrough | `docs/uat/` | each PR's units |
+
+### PR1: Tour frame and Student path
+
+Waits on: nothing.
+
+Each PR group releases through U13's steps before the next group merges.
+
+### U1. Sample dataset and leak net
+
+- **Goal:** One validated, invented dataset exists for every sample screen, and the build cannot publish instructor text through it.
+- **Requirements:** R23, R24, R26; KTD4.
+- **Dependencies:** None.
+- **Files:** `data/demo/halvard-sample.json`, `data/schemas/demo-sample.schema.json`, `tools/build_site.py`, `tools/validate_spine.py`, `tools/tests/test_demo_sample_data.py`.
+- **Approach:**
+  1. Write the sample student's memo, its rewrite, feedback per assessment heading, heading scores, a class of twelve, hours and record entries, and a completed oral form for the Halvard court trial.
+  2. Invent every name. Use none from John's forwarded course materials.
+  3. Score one heading 3 on the first pass and 6 on the rewrite, and one heading 6 on the first pass.
+  4. Extend `check_no_instructor_leaks` to compare the dataset and every page built from it against `data/matters/m05-dwi-meridian/exercise/answer-key.md`, `instructor-notes.md`, and the concealed persona facts.
+- **Patterns to follow:** `check_no_instructor_leaks` in `tools/build_site.py`; the schema checks in `tools/validate_spine.py`; `tools/tests/test_no_committed_pii.py`.
+- **Test scenarios:**
+  - The dataset validates against its schema.
+  - A dataset missing the rewrite fails validation with a message naming the field.
+  - Covers AE6. A canary copy of the dataset holding one sentence from the answer key makes the leak check fail.
+  - A canary holding a concealed persona fact makes the leak check fail.
+  - Every name in the dataset is absent from a denylist built from the handbook's staff names.
+- **Verification:** The build passes with the real dataset and fails with each canary.
+
+### U2. Tour step pages and embed mode
+
+- **Goal:** A reviewer can open either path, move step by step, switch paths, leave, and link to any step, on a phone or a laptop.
+- **Requirements:** R2–R6, R12, R13, R27; KTD1, KTD2.
+- **Dependencies:** U1.
+- **Files:** `tools/build_site.py`, `data/copy/demo.json`, `app/demo/tour.js`, `app/demo/tour.css`, `tools/platform_browser_matrix.json`, `tools/persona_journeys.json`, `tools/verify_demo_tour.js`, `tools/tests/test_demo_tour.py`, `tools/tests/test_editable_coverage.py`, `tools/tests/test_editor_map_reachability.py`, `tools/preflight.sh`.
+- **Approach:**
+  1. Add `demo` to the copy load list and a builder that writes the entry page and one page per row of the step table.
+  2. Render narration, step position, and controls from `data/copy/demo.json` as editable leaves with named JSON paths and no array indices.
+  3. Each step page frames its screen with the embed flag. Back, Next, Switch path, and Exit are plain links, so they work without JavaScript.
+  4. Add the embed mode to `page_shell` pages and to the app pages the tour frames.
+  5. At 390 px the panel stacks above the frame, and the frame grows to its content height so only the page scrolls.
+  6. On a step change, move focus to the step heading and announce the step position.
+  7. The entry page states R5's promise.
+- **Patterns to follow:** `build_adopt` and `build_getting_started` in `tools/build_site.py`; `copy_chat_app` for shipping `app/demo/`; the block-count pins in `tools/tests/test_editable_coverage.py`.
+- **Test scenarios:**
+  - The build writes 15 pages under `site/platform/demo/`: the entry, 8 Student steps, and 6 Faculty steps.
+  - Every step page's narration blocks appear in the editor map with a `data/copy/demo.json#…` source.
+  - Covers AE1. In a private window at 390×844, a walk from the entry through all 14 steps in Watch mode meets no sign-in, no key form, and no error.
+  - At 390 px no step page scrolls sideways, and the framed screen has no second vertical scrollbar.
+  - Opening a Faculty step's address directly shows that step with its narration.
+  - With JavaScript off, the narration and the Back and Next links still work.
+  - A framed generated page shows no masthead, no footer, and no text containing "key".
+  - Keyboard only: Tab reaches Back, Next, Switch path, and Exit in that order, and each shows a visible focus ring.
+  - The accessibility audit reports no failures on any step page at baseline and large type.
+- **Verification:** `tools/verify_demo_tour.js` passes in the browser gates, and the two block-count tests pass with the new pages pinned.
+
+### U3. Home page entry
+
+- **Goal:** The home page offers the demo in its first screen and its top navigation.
+- **Requirements:** R1, R2; F1.
+- **Dependencies:** U2.
+- **Files:** `tools/front-page.template.html`, `data/copy/front.json`, `tools/front_copy.py`, `tools/verify_pitch.py`, `tools/tests/test_front_page_editor.py`.
+- **Approach:** Add a navigation link and a hero card with Student and Faculty choices. The card's heading, two descriptions, and lengths are copy slots in `data/copy/front.json`. Add the demo addresses to the front page's allowed link list.
+- **Patterns to follow:** The slot grammar and `_LINKS` list in `tools/front_copy.py`; PR #129's front-page tests.
+- **Test scenarios:**
+  - The built home page contains the navigation link and both choices, each linking to that path's first step.
+  - At 390 px the card appears before the first section heading.
+  - The card's text blocks are editable on the editing site.
+  - `tools/verify_pitch.py` passes with the new section.
+- **Verification:** A screenshot at 1280 px and at 390 px shows the entry in the first screen.
+
+### U4. Watch mode on existing student screens
+
+- **Goal:** Student steps 1–5 and 8 show their sample content inside the existing screens, with no request for a key and nothing kept.
+- **Requirements:** R3, R5, R7, R14; KTD2, KTD3.
+- **Dependencies:** U1, U2.
+- **Files:** `app/chat/chat.js`, `app/chat/index.html`, `app/record/record.js`, `app/record/record-storage.js`, `app/record/index.html`, `app/hours/hours.js`, `app/hours/index.html`, `app/demo/sample-data.js`, `tools/build_site.py`, `tools/verify_chat_critique.js`, `app/record/verify-record.js`, `app/hours/verify-hours.js`, `tools/tests/test_platform_language_contract.py`, `tools/persona_journeys.json`.
+- **Approach:**
+  1. In embed mode, the recorded interview's banner reads "Sample · recorded," and its three "add your own key" lines give way to a pointer back to the tour. Outside the tour the banner keeps its current wording.
+  2. Add a "Watch again" control at the end of the replay. Playback stays reviewer-started.
+  3. Give the practice record and the hours log a sample mode: memory-only storage, no storage chooser, sample entries loaded from a same-origin script, because both pages forbid network fetches.
+  4. Sample mode never reads or writes the `sonsteng.practice-record.v1` or `sonsteng.weekly-hours.v1` keys.
+  5. Generate `app/demo/sample-data.js` from U1's dataset at build time.
+  6. Step 5 shows the sample memo on the templates page in embed mode.
+- **Patterns to follow:** The `cfg.sample` guards in `app/chat/chat.js`; the three storage modes in `app/record/record-storage.js`.
+- **Test scenarios:**
+  - In embed mode the recorded interview shows "Sample · recorded" and no text containing "key".
+  - Outside the tour the recorded interview still shows its current banner, and the existing language-contract test passes unchanged.
+  - A recorded interview started in the tour mints no session.
+  - Covers AE9. A browser holding a real practice record opens the record step, adds an entry, and closes the tab. The stored record is byte-identical afterward.
+  - The record step shows the sample entries and no storage chooser.
+  - If the sample file fails to load, the step shows a one-line message and the tour's Next still works.
+- **Verification:** The interview, record, and hours browser checks pass with the new cases.
+
+### U5. Seven-point feedback page
+
+- **Goal:** A student sees written feedback under each assessment heading with a score from 1 to 7, and sees a rewrite and its new score.
+- **Requirements:** R15, R17; AE3; KTD5.
+- **Dependencies:** U1, U2.
+- **Files:** `app/chat/assessment.html`, `app/chat/assessment.js`, `tools/build_site.py`, `tools/verify_chat_critique.js`, `tools/tests/test_platform_language_contract.py`, `app/worker/test/assessment-thresholds.test.js`.
+- **Approach:**
+  1. Build a page that renders the heading cards for the response shape `/v1/memo-assessment` returns.
+  2. In sample mode it renders U1's first-pass result. In rewrite view it shows the rewrite beside the original with its changes marked, and the new scores.
+  3. A heading below the rewrite threshold shows the one-week window as a fixed sentence, with no countdown.
+  4. Read the competence and rewrite thresholds from the values `app/worker/src/assessment-view.js` defines, emitted into the page's data at build time.
+  5. The page's content policy allows the bot-check widget, as the interview room's does, so U12 can start a session here.
+- **Patterns to follow:** The card structure in `app/worker/src/assessment-view.js`; the page shell and policy of `app/chat/index.html`.
+- **Test scenarios:**
+  - The sample first pass shows every assessment heading with a score from 1 to 7 and feedback text.
+  - Covers AE3. The heading scored 3 shows the rewrite option and the one-week sentence. The rewrite view shows that heading at 6.
+  - Covers AE3. The heading scored 6 on the first pass shows no rewrite option.
+  - A sample result with a rewrite score of 7 fails the build.
+  - Changing a threshold in `assessment-view.js` changes the page's behavior with no second edit.
+  - With a screen reader, each card announces its heading, score, and whether a rewrite is open.
+- **Verification:** Student steps 6 and 7 render in the tour at 390 px and 1280 px with no failures in the accessibility audit.
+
+### U6. Copy repair
+
+- **Goal:** No page the tour visits carries garbled copy.
+- **Requirements:** R28.
+- **Dependencies:** None.
+- **Files:** `data/copy/adopt.json`, `tools/tests/test_page_copy_contract.py`.
+- **Approach:** Repair `hero.eyebrow` and `privacy.body.p2` in `data/copy/adopt.json` with the lightest change that reads correctly, and read every page in the step table for other damage. These are John's and Abby's words, so list each changed string in the pull request.
+- **Test scenarios:**
+  - No copy value on a tour page contains a stray quotation mark between two capitalized words or a doubled space.
+- **Verification:** The adopter page reads correctly in a screenshot, and the pull request lists the changed strings.
+
+### PR2: Faculty path
+
+Waits on: PR1, needed before this group can start, because its pages build on U1's dataset, U2's step pages, and U5's feedback cards.
+
+PR2 is separate so that the Student path reaches John's trusted readers before the Faculty pages are ready.
+
+### U7. Course planner and class setup
+
+- **Goal:** A teacher can see how a course is planned and a class is set up.
+- **Requirements:** R16, R19; KTD6.
+- **Dependencies:** U1, U2.
+- **Files:** `tools/build_site.py`, `data/copy/faculty.json`, `app/demo/faculty-plan.js`, `tools/platform_browser_matrix.json`, `tools/tests/test_faculty_pages.py`, `tools/tests/test_editable_coverage.py`, `tools/tests/test_editor_map_reachability.py`.
+- **Approach:**
+  1. The planner lists subjects and, for the chosen subject, the matters that cover it, read from `data/matters/` and `data/taxonomy/`.
+  2. It offers a short exercise or one client across the semester, and links to `site/cost-per-credit.html` for budget.
+  3. Class setup shows two-person firms, the rule that partners act as each other's witnesses, class time, collaboration, and the lead faculty's ownership of plagiarism policy.
+  4. Budget and teaching-assistant guidance follows John's Dec 2 notes, in his words where they are clear.
+  5. The build renders the sample course, so the page is complete without JavaScript. The script adds the subject filter.
+- **Patterns to follow:** `build_getting_started`; the matter-length options in `data/copy/matter-length-options.json`.
+- **Test scenarios:**
+  - Choosing "Criminal law and procedure" lists the Halvard matter.
+  - A subject no matter covers shows a plain "no matter yet" line.
+  - Covers AE6. Neither page contains a sentence claiming plagiarism detection.
+  - With JavaScript off, both pages show the sample course and class.
+  - Every paragraph on both pages is editable on the editing site.
+- **Verification:** Faculty steps 1 and 2 render in the tour and pass the layout and accessibility gates.
+
+### U8. Grading and rewrite cycle
+
+- **Goal:** A teacher can score the sample memo beside draft feedback and see the rewrite come back.
+- **Requirements:** R16, R17; AE3; KTD6.
+- **Dependencies:** U5, U7.
+- **Files:** `tools/build_site.py`, `data/copy/faculty.json`, `app/demo/faculty-grade.js`, `tools/tests/test_faculty_pages.py`, `tools/verify_demo_tour.js`.
+- **Approach:**
+  1. Show the sample memo beside the draft feedback, with U5's heading cards and a score control on each.
+  2. A teacher's score changes the card's rewrite status in the page and is gone on reload, per R5.
+  3. The rewrite view shows the returned rewrite and refuses a score above 6.
+  4. Draft feedback comes from U1's dataset. This page never loads the instructor bundle.
+- **Patterns to follow:** The override form in `app/editor/assessment-review.js`, for interaction only.
+- **Test scenarios:**
+  - Setting a heading to 5 shows the rewrite as open. Setting it to 6 shows it as closed.
+  - In the rewrite view, choosing 7 is refused with a message stating the cap.
+  - Reloading the page restores the sample scores.
+  - Covers AE6. The built page contains no text from `answer-key.md` or `instructor-notes.md`.
+  - Keyboard only: each score control is reachable and operable, and the status change is announced.
+- **Verification:** Faculty steps 3 and 4 render in the tour and pass the browser gates.
+
+### U9. Class standing and oral scoring
+
+- **Goal:** A teacher can see class standing and score an oral exercise.
+- **Requirements:** R16, R18, R20; AE4; KTD6.
+- **Dependencies:** U7.
+- **Files:** `tools/build_site.py`, `data/copy/faculty.json`, `app/demo/faculty-oral.js`, `tools/tests/test_faculty_pages.py`.
+- **Approach:**
+  1. Class standing shows the sample student's results by name and eleven rows without names. Narration explains that each student sees only this view.
+  2. Oral scoring renders the seven sections of John's form for the Halvard court trial, each scored 1 to 7, with a point total, a letter grade, and a critique field.
+  3. The Watch state shows a completed sample form beside a short written summary of the sample performance.
+  4. In Try, the reviewer scores the form, the total updates, and nothing is kept.
+- **Test scenarios:**
+  - Covers AE4. The standing page shows exactly one named row.
+  - The oral form shows seven sections, and the total equals the sum of the chosen scores.
+  - An unscored section leaves the total marked incomplete.
+  - At 390 px every score control is at least 44 px tall and the form does not scroll sideways.
+- **Verification:** Faculty steps 5 and 6 render in the tour and pass the browser gates.
+
+### PR3: Comments and live AI
+
+Waits on: PR2, merge order only.
+
+PR3 is separate so that both Watch paths reach reviewers before comments and live AI are ready.
+
+### U10. Reviewer comments
+
+- **Goal:** A reviewer can send a comment from any step, and John, Abby, and Damien can read it.
+- **Requirements:** R21, R22; AE5; KTD7.
+- **Dependencies:** U2.
+- **Files:** `app/worker/src/reviewer-comments.js`, `app/worker/src/index.js`, `app/worker/src/editor-store-core.js`, `app/worker/src/editor-store.js`, `app/worker/src/editor.js`, `app/worker/src/turnstile.js`, `app/worker/wrangler.jsonc`, `app/demo/tour.js`, `data/copy/demo.json`, `app/worker/test/reviewer-comments.test.js`, `tools/verify_demo_tour.js`, `docs/API-CONTRACTS.md`.
+- **Approach:**
+  1. Add a public endpoint that accepts a step identifier, comment text, and an optional name from the public site's origins.
+  2. Require a passing bot-check token. Enforce a per-visitor daily ceiling, a global daily ceiling, and a 1,000-character limit, and accept only step identifiers the tour defines.
+  3. Store comments in their own table. Add the store method and its hand-written forward in `editor-store.js` in the same commit.
+  4. Add a page on the editing site, for holders of the edit scope, that lists comments newest first as text only.
+  5. The step page's form shows sending, sent, and failed states, keeps the text on failure, and collapses on a phone until opened.
+  6. Add any new variable to all three blocks of `wrangler.jsonc`.
+- **Patterns to follow:** `clientErrorEndpoint` in `app/worker/src/editor-endpoints.js`; `gateSessionMint` in `app/worker/src/turnstile.js`; the text-only rendering in `app/worker/src/editor-review.js`.
+- **Test scenarios:**
+  - Covers AE5. A comment with a name on a Faculty step appears on the reviewer-comments page with its step and name, and no page text changes.
+  - An empty comment is refused in the form before any request.
+  - A 1,001-character comment is refused by the Worker with a message the form shows.
+  - A request with no bot-check token is refused.
+  - A request from an origin outside the allowlist is refused with no cross-origin headers.
+  - The request after a visitor's daily ceiling is refused with a plain message.
+  - An unknown step identifier is refused.
+  - A comment containing markup renders as text on the reviewer-comments page.
+  - A visitor with only a public session cannot open the reviewer-comments page, and gets the same response as for a missing page.
+  - John's edit-scope sign-in opens the page.
+  - Offline: the form reports failure and keeps the typed text.
+- **Verification:** A comment sent from DEV's tour appears on DEV's reviewer-comments page within a few seconds.
+
+### U11. Spend counter, models, and key safety
+
+- **Goal:** Hosted spending cannot pass the daily cap, each task uses its chosen model, and the key cannot leak.
+- **Requirements:** R9, R10, R29; AE8; KTD8, KTD9, KTD10.
+- **Dependencies:** None.
+- **Files:** `app/worker/src/cost.js`, `app/worker/src/budget-core.js`, `app/worker/src/byok.js`, `app/worker/src/index.js`, `app/worker/src/providers/anthropic.js`, `app/worker/wrangler.jsonc`, `app/worker/test/cost.test.js`, `app/worker/test/budget-core.test.js`, `app/worker/test/byok.test.js`, `app/worker/test/key-safety.test.js`, `tools/tests/test_no_key_in_output.py`, `docs/prod-enable.md`.
+- **Approach:**
+  1. Key the price table by model, with rows for Claude Haiku 4.5, Claude Haiku 5.5, and Claude Sonnet 5.5. Haiku 5.5 has a higher price tier for prompts over 100,000 tokens. A call on an unpriced model is refused.
+  2. Every hosted call reserves its worst-case cost before it runs and settles to actual cost after. A reservation that would pass the cap is refused.
+  3. One check holds the two pools' combined spending to the cap. Read caps in cents, so a pool can be set to zero.
+  4. The hosted path picks its model by task per KTD10.
+  5. Review the adapter and every structured-output call site against Anthropic's notes for the two newer models: thinking is on by default and billed as output, a `refusal` stop reason is possible, and forced tool choice is rejected.
+  6. Confirm that prompt caching still engages on the interview's system prompt, and assert a nonzero cached-read count in a test.
+  7. Add a test that fails if any Worker response body, header, or log line contains the configured key or a string shaped like one, and a build test that scans `site/` and the repository for the same shape.
+  8. Document in `docs/prod-enable.md` how Damien creates the dedicated key, sets its Console spend limit, and stores it as a secret, without recording its value.
+- **Execution note:** Start with failing tests for the three overshoot cases below, then change the counter.
+- **Patterns to follow:** The reserve-and-settle path the chat endpoint already uses in `app/worker/src/budget-core.js`.
+- **Test scenarios:**
+  - A Sonnet 5.5 call of 1,000,000 input tokens and 100,000 output tokens is charged 300 cents.
+  - A Haiku 5.5 call of 80,000 input tokens and 20,000 output tokens is charged 2 cents, rounded up from 1.8.
+  - A Haiku 5.5 call whose prompt passes 100,000 tokens is priced at that model's higher tier.
+  - A call on a model with no price row is refused before any upstream request.
+  - With 495 cents spent, a call reserving 10 cents is refused.
+  - Covers AE2. With 500 cents spent, the interview, the debrief, and the feedback endpoints each refuse with the limit error.
+  - Two feedback calls arriving together with room for one: one runs and one is refused.
+  - A failed upstream call releases its reservation.
+  - Spending in the demo pool counts toward the same combined cap.
+  - A cap set to zero disables hosted calls and does not fall back to a default.
+  - At 00:00 UTC the counter starts a new day.
+  - The interview's hosted request names `claude-haiku-5-5`, and the feedback request names `claude-sonnet-5-5`.
+  - A visitor's own-key request still uses the visitor's chosen model and skips the counter.
+  - A response whose stop reason is `refusal` produces a plain message and is charged its actual usage.
+  - Covers AE8. With a fake key configured, no response body, header, or log line in the suite contains it.
+  - Covers AE8. No file under `site/` or tracked by git contains a string shaped like an Anthropic key.
+- **Verification:** The Worker test suite passes, and the three overshoot tests fail on the code before this unit.
+
+### U12. Try mode
+
+- **Goal:** A reviewer can switch a step to the live screen and return, and always sees a clear state when live AI is unavailable.
+- **Requirements:** R8, R9, R11; AE2, AE7; F2; KTD11.
+- **Dependencies:** U4, U5, U11.
+- **Files:** `app/worker/src/index.js`, `app/demo/tour.js`, `data/copy/demo.json`, `app/chat/chat.js`, `app/chat/assessment.js`, `app/chat/critique.js`, `tools/verify_demo_tour.js`, `tools/verify_chat_critique.js`, `app/worker/test/demo-status.test.js`.
+- **Approach:**
+  1. Add the status endpoint of KTD11. It returns two booleans and nothing about amounts or keys.
+  2. The step page asks it on load and shows, hides, or replaces "Try this step" per the state diagram.
+  3. Try opens the same screen in the frame without the sample flag and with the Halvard matter loaded. "Back to the tour" returns to the step in Watch mode, and browser Back does the same.
+  4. Before the bot check appears, the page tells the reviewer a quick check comes first. Text typed during the check is kept.
+  5. When the limit is reached mid-conversation, the reviewer's pending question stays visible, input closes, and the page offers the recorded example and "Back to the tour."
+  6. In embed mode, every limit message names the 6 p.m. Central reset and mentions no key.
+  7. Start the seven-point page's session through the bot check, then exercise live feedback on DEV. Enable Try on Student step 6 only if it passes the Open Question's test.
+- **Patterns to follow:** The session mint and bot-check flow in `app/chat/chat.js`; the `cap_exceeded` handling there.
+- **Test scenarios:**
+  - Covers AE7. With no hosted key, the interview step shows no "Try this step" control.
+  - Covers AE2. With the limit spent, picking Try on the interview shows the limit message and the recorded example, and no key form.
+  - Covers AE2. The limit arriving on the third question keeps that question visible and offers "Back to the tour."
+  - Covers F2. Try, one question, one answer, "Back to the tour": the reviewer lands on the interview step in Watch mode.
+  - Browser Back from Try returns to the same step.
+  - Text typed while the bot check runs is still in the box when the check passes.
+  - The status response contains exactly two boolean fields.
+  - Outside the tour, the interview room's own-key drawer still opens as before.
+  - A step with no live path never shows the control, whatever the status says.
+- **Verification:** On DEV with the key installed, a private-window walk completes the interview step in Try and returns to the tour.
+
+### U13. Release and walkthrough
+
+- **Goal:** Each pull request reaches production only after the full gates and a real walkthrough, and the record shows the evidence.
+- **Requirements:** AE1–AE9 as each PR covers them; R13.
+- **Dependencies:** The units of the PR being released.
+- **Files:** `docs/uat/`, `tools/persona_journeys.json`, `docs/handoffs/2026-12-16-two-persona-demo-brainstorm.md`.
+- **Approach:**
+  1. In a fresh worktree under `~/worktrees/`, run the generators, then the full preflight with browser gates, on the exact commit to be merged.
+  2. Merge from the daemon's checkout under its lock, then rebuild if `main` moved.
+  3. Deploy the site and the Worker to DEV together.
+  4. Walk both paths on DEV in a headed browser at 390×844 and 1280×800, as a first-time visitor in a private window. For PR3, complete the bot check by hand and send one comment.
+  5. Release to production through `docs/prod-release-operations.md`, and repeat the walk there.
+  6. Record commands, counts, exit status, and screenshots under `docs/uat/`.
+  7. After PR3, retire the handoff file once this plan and the UAT record hold its content.
+- **Test expectation:** none -- this unit runs the checks the other units define.
+- **Verification:** `docs/uat/` holds a dated record for each release with the head commit, gate counts, and walkthrough screenshots.
+
+---
+
+## Verification Contract
+
+| Gate | Command or method | Applies to | Done signal |
+|---|---|---|---|
+| Full preflight | `bash tools/preflight.sh` on the commit to merge | Every PR | Exit 0 with browser gates run |
+| Worker tests | `node --test app/worker/test/*.test.js` | PR3, and any PR touching `app/worker/` | Exit 0 |
+| Python tests | `python3 -m pytest tools/tests/ -q` | Every PR | Exit 0 |
+| Build parity | `python3 tools/build_site.py --check` and `python3 tools/check_build_parity.py` | Every PR | Exit 0; committed `site/` matches a fresh build |
+| Tour browser check | `node tools/verify_demo_tour.js`, wired into preflight | Every PR | All scenarios pass at each matrix viewport |
+| Accessibility | `node tools/a11y_audit.js` | Every PR | 0 FAIL on every tour and Faculty page |
+| Leak nets | `check_no_instructor_leaks` with U1's canaries | Every PR | Real dataset passes; each canary fails |
+| Key safety | `tools/tests/test_no_key_in_output.py` and `app/worker/test/key-safety.test.js` | PR3 | No key-shaped string anywhere |
+| Headed walkthrough | U13 step 4, on DEV then production | Every PR | Screenshots and notes in `docs/uat/` |
+| Spend proof | On DEV, drive hosted calls to the cap | PR3 | Counter stops at or under 500 cents; the Console shows matching usage |
+
+---
+
+## Definition of Done
+
+- Every requirement R1–R29 is met in production, or the plan records why a part shipped Watch-only.
+- Every acceptance example AE1–AE9 has a passing automated check or a dated walkthrough note.
+- Each PR passed the full Verification Contract on its merged commit.
+- Both paths complete in Watch mode on a phone and a laptop in a private window.
+- The API key exists only as a Worker secret, and the key-safety checks pass.
+- The pull requests list every changed or new user-facing string, including repairs to John's and Abby's words.
+- `docs/uat/` records each release.
+- No abandoned experiment, unused sample file, or dead code path remains in the diff.
