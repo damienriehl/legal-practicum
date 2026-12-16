@@ -361,8 +361,17 @@ async function run() {
       expired.reports.length === 1 && expired.reports[0].kind === 'signed-out' &&
       Object.keys(expired.reports[0]).sort().join(',') === 'kind,page,status');
     await john.waitForSelector('.eb-reauth button', { visible: true });
-    await john.evaluate(() => document.querySelector('.eb-reauth button').click());
-    await john.waitForFunction(() => window.SonstengEditor && /Draft survives/.test(window.SonstengEditor.block(1).snapshot));
+    // The button reloads the page. Wait for that reload, then for the rebuilt
+    // block: the editor global exists before build() registers its blocks, and a
+    // predicate that throws in that gap stops puppeteer's poller for good.
+    await Promise.all([
+      john.waitForNavigation({ waitUntil: 'load' }),
+      john.evaluate(() => document.querySelector('.eb-reauth button').click()),
+    ]);
+    await john.waitForFunction(() => {
+      const block = window.SonstengEditor && window.SonstengEditor.block(1);
+      return !!block && /Draft survives/.test(block.snapshot);
+    });
     assert('J R2 sign-in button reload restores draft at ' + width, true);
     await ctx.close();
   }
