@@ -712,7 +712,7 @@ for (const streaming of [false, true]) test(`HTTP 500 with unknown usage retains
 });
 
 for (const hosted of [false, true]) test(`a lost admission acknowledgment releases the exact admission before the next ${hosted ? 'hosted' : 'own-key'} turn`, async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }, { tour: hosted });
   const preflight = f.budget.object.preflight.bind(f.budget.object);
   let requestedId;
   let savedId;
@@ -735,7 +735,20 @@ for (const hosted of [false, true]) test(`a lost admission acknowledgment releas
   });
   const provider = t.mock.method(globalThis, 'fetch', async () => upstream('Next answer', hosted));
 
-  assert.equal((await f.call('/v1/chat', { byok: hosted ? null : byok })).status, 503);
+  const response = await f.call('/v1/chat', { byok: hosted ? null : byok });
+  if (hosted) {
+    assert.equal(response.status, 503);
+  } else {
+    // The deployed router's catch response when preflight throws.
+    assert.deepEqual({ status: response.status, body: await response.text() }, {
+      status: 500,
+      body: JSON.stringify({ error: {
+        code: 'upstream_unavailable',
+        message: 'An unexpected error occurred.',
+        in_character: "Sorry — you're cutting out, I can barely hear you. This connection is terrible. Can we try again in a moment?",
+      } }),
+    });
+  }
   assert.equal(provider.mock.callCount(), 0);
   assert.ok(requestedId);
   assert.equal(savedId, requestedId);
@@ -872,6 +885,44 @@ for (const known of [true, false]) test(`a disconnected hosted stream ${known ? 
   assert.equal(canceled, true);
   assert.equal(spent(f.budget), known ? 1 : held);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), known ? 1 : 0);
+});
+
+for (const [boundary, start, disconnectDelay, rollsBeforeCutoff, chargeNextDay] of [
+  ['provider deadline only', '23:59:30', 0, false, true],
+  ['provider deadline and cutoff', '23:59:45', 0, true, true],
+  ['cutoff only', '23:58:55', 45_000, false, true],
+  ['neither deadline', '23:58:55', 0, false, false],
+]) test(`a disconnected hosted stream keeps its hold when ${boundary} crosses midnight`, async t => {
+  const day = '2026-08-20';
+  const nextDay = '2026-08-21';
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(`${day}T${start}Z`) });
+  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream()));
+  const response = await f.call('/v1/chat', { byok: null });
+  assert.equal(response.status, 200);
+  const held = spent(f.budget);
+  assert.ok(held > 0);
+  t.mock.timers.tick(disconnectDelay);
+  await response.body.cancel();
+
+  const opts = { pool: 'public', capPublicCents: 500, capDemoCents: 300, reserveCents: 500 };
+  const reserveFullDay = () => f.budget.object.reserveOneShot('next-day-evaluation', opts);
+  if (rollsBeforeCutoff) {
+    t.mock.timers.tick(15_000);
+    assert.equal((await reserveFullDay()).reason, 'cap_exceeded');
+    t.mock.timers.tick(10_000);
+  } else {
+    t.mock.timers.tick(25_000);
+  }
+  await Promise.all(f.background);
+  assert.equal(f.budget.object.core.nextHoldExpiry(), null);
+  assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
+
+  t.mock.timers.setTime(new Date(`${nextDay}T00:00:20Z`).valueOf());
+  const result = await reserveFullDay();
+  assert.equal(result.reason, chargeNextDay ? 'cap_exceeded' : undefined);
+  assert.equal(spent(f.budget), chargeNextDay ? held : 500);
+  assert.equal(f.budget.sql.exec('SELECT public_cents FROM closed_budget WHERE day=?', day).toArray()[0].public_cents, held);
 });
 
 for (const terminal of [

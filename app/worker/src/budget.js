@@ -57,12 +57,16 @@ export class BudgetCounter extends DurableObject {
     return result;
   }
 
-  settle(sid, usage, admissionId, result, model, retainReserve, completedDay) {
-    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, admissionId, result, model, retainReserve, completedDay));
+  settle(sid, usage, admissionId, result, model, retainReserve, completedDay, unknownBillingUntil) {
+    return this.ctx.storage.transactionSync(() => this.core.settle(
+      sid, usage, admissionId, result, model, retainReserve, completedDay, unknownBillingUntil,
+    ));
   }
 
-  fail(sid, usage, admissionId, personaId, model, retainReserve, completedDay) {
-    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, admissionId, personaId, model, retainReserve, completedDay));
+  fail(sid, usage, admissionId, personaId, model, retainReserve, completedDay, unknownBillingUntil) {
+    return this.ctx.storage.transactionSync(() => this.core.fail(
+      sid, usage, admissionId, personaId, model, retainReserve, completedDay, unknownBillingUntil,
+    ));
   }
 
   committedTurnsForPersona(sid, personaId) {

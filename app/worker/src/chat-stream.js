@@ -301,7 +301,7 @@ export function pipeProviderStream({ upstreamBody, transform, onFailure, stopSig
 // Leave time for settlement inside the runtime's post-disconnect window.
 const DISCONNECTED_DRAIN_MS = 25_000;
 
-export function drainHostedStream(readable, ctx, stopUpstream, terminalSignal) {
+export function drainHostedStream(readable, ctx, stopUpstream, terminalSignal, onCutoff) {
   let client;
   let disconnectTimer;
   let finished = false;
@@ -317,7 +317,10 @@ export function drainHostedStream(readable, ctx, stopUpstream, terminalSignal) {
       if (terminalSignal.aborted) stop();
       else {
         terminalSignal.addEventListener("abort", stop, { once: true });
-        disconnectTimer = setTimeout(stop, DISCONNECTED_DRAIN_MS);
+        disconnectTimer = setTimeout(() => {
+          onCutoff();
+          stop();
+        }, DISCONNECTED_DRAIN_MS);
       }
     },
   });

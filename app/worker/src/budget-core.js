@@ -123,6 +123,17 @@ export class BudgetCore {
       // Old in-flight own-key turns have no admission ID and cannot settle.
       this.sql.exec(`UPDATE sessions SET last_turn_id=NULL, last_pool=NULL
         WHERE last_reserve=0 AND last_result IS NULL`);
+      // The old rollover discarded prior totals and never carried chat holds.
+      // Restore the charges that the expiry sweep expects on both ledgers.
+      const stranded = this.sql.exec(`
+        SELECT sessions.day, last_pool AS pool, SUM(last_reserve) AS cents, budget.day AS active_day
+        FROM sessions JOIN budget ON budget.id=1 AND sessions.day < budget.day
+        WHERE last_reserve > 0
+        GROUP BY sessions.day, last_pool, budget.day`).toArray();
+      for (const { day, pool, cents, active_day } of stranded) {
+        this._adjustSpend(day, pool, cents);
+        this._adjustSpend(active_day, pool, cents);
+      }
     }
     addColumn("sessions", "last_input_bound", "INTEGER");
     addColumn("one_shot_reservations", "input_bound", "INTEGER");
@@ -182,29 +193,29 @@ export class BudgetCore {
     const chats = this.sql.exec(`SELECT * FROM sessions
       WHERE last_expires_at <= ?`, at).toArray();
     for (const chat of chats) {
-      this._expireHold(`chat:${chat.sid}`, chat.last_admission_id, chat.day, chat.last_expires_at,
+      this._recordUnknownOutcome(`chat:${chat.sid}`, chat.last_admission_id, chat.day, chat.last_expires_at,
         chat.last_pool, chat.last_reserve, chat.last_input_bound);
       this.sql.exec(`UPDATE sessions SET last_reserve=0, last_pool=NULL, last_turn_id=NULL,
         last_admission_id=NULL, last_expires_at=NULL, last_input_bound=NULL WHERE sid=?`, chat.sid);
     }
     const evaluations = this.sql.exec("SELECT * FROM one_shot_reservations WHERE expires_at <= ?", at).toArray();
     for (const row of evaluations) {
-      this._expireHold("one-shot", row.id, row.day, row.expires_at, row.pool, row.reserve_cents, row.input_bound);
+      this._recordUnknownOutcome("one-shot", row.id, row.day, row.expires_at, row.pool, row.reserve_cents, row.input_bound);
       this.sql.exec("DELETE FROM one_shot_reservations WHERE id=?", row.id);
     }
   }
 
-  _expireHold(scope, id, reservedDay, expiresAt, pool, reserve, inputBound) {
-    const expiryDay = new Date(expiresAt).toISOString().slice(0, 10);
+  _recordUnknownOutcome(scope, id, reservedDay, unknownBillingUntil, pool, reserve, inputBound) {
+    const lastBillingDay = new Date(unknownBillingUntil).toISOString().slice(0, 10);
     const activeDay = this._one("SELECT day FROM budget WHERE id=1").day;
-    // The original hold remains charged. A rollover to the expiry day already
-    // carried the reserve there. Otherwise book it for that day before rollover.
-    if (expiryDay !== reservedDay && activeDay !== expiryDay) this._adjustSpend(expiryDay, pool, reserve);
-    if (activeDay !== reservedDay && activeDay !== expiryDay) this._adjustSpend(activeDay, pool, -reserve);
+    // The original hold remains charged. If rollover already carried the hold
+    // to the last possible billing day, keep that carry without charging it twice.
+    if (lastBillingDay !== reservedDay && activeDay !== lastBillingDay) this._adjustSpend(lastBillingDay, pool, reserve);
+    if (activeDay !== reservedDay && activeDay !== lastBillingDay) this._adjustSpend(activeDay, pool, -reserve);
     if (id) {
       this.sql.exec(`INSERT INTO expired_holds
         (scope,id,reserved_day,expiry_day,pool,reserve_cents,input_bound) VALUES (?,?,?,?,?,?,?)`,
-      scope, id, reservedDay, expiryDay, pool, reserve, inputBound);
+      scope, id, reservedDay, lastBillingDay, pool, reserve, inputBound);
     }
   }
 
@@ -411,8 +422,13 @@ export class BudgetCore {
     return admissionId && sess?.last_admission_id === admissionId && sess.last_result == null ? sess : null;
   }
 
-  _finishChatSpend(sess, usage, model, retainReserve, completedDay, now) {
+  _finishChatSpend(sess, usage, model, retainReserve, completedDay, now, unknownBillingUntil) {
     if (sess.last_reserve === 0) return 0;
+    if (retainReserve && Number.isFinite(unknownBillingUntil)) {
+      this._recordUnknownOutcome(`chat:${sess.sid}`, sess.last_admission_id, sess.day, unknownBillingUntil,
+        sess.last_pool, sess.last_reserve, sess.last_input_bound);
+      return sess.last_reserve;
+    }
     this._rollover(now.toISOString().slice(0, 10));
     warnIfPromptExceedsBound(usage, sess.last_input_bound);
     const actual = charge(model, usage, sess.last_reserve, retainReserve);
@@ -420,11 +436,11 @@ export class BudgetCore {
     return actual;
   }
 
-  settle(sid, usage, admissionId, result, model, retainReserve = false, completedDay) {
+  settle(sid, usage, admissionId, result, model, retainReserve = false, completedDay, unknownBillingUntil) {
     const now = this.now();
     const sess = this._pendingChat(sid, admissionId, now);
     if (!sess) return this._finalizeExpiredHold(`chat:${sid}`, admissionId, usage, model, retainReserve, completedDay);
-    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now);
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now, unknownBillingUntil);
     this.sql.exec(
       "UPDATE sessions SET last_reserve=0, last_expires_at=NULL, last_input_bound=NULL, last_result=? WHERE sid=?",
       JSON.stringify(result), sid
@@ -434,7 +450,7 @@ export class BudgetCore {
 
   // A lost settlement acknowledgment can reach this fallback after commit.
   // Only an admission still pending in the replay slot can change its state.
-  fail(sid, usage, admissionId, personaId, model, retainReserve = false, completedDay) {
+  fail(sid, usage, admissionId, personaId, model, retainReserve = false, completedDay, unknownBillingUntil) {
     const now = this.now();
     const sess = this._pendingChat(sid, admissionId, now);
     if (!sess) {
@@ -442,7 +458,7 @@ export class BudgetCore {
       return correction.replay ? { ok: true } : correction;
     }
 
-    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now);
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now, unknownBillingUntil);
     this.sql.exec(
       "UPDATE sessions SET turns = MAX(0, turns - 1), last_reserve=0, " +
         "last_turn_id=NULL, last_admission_id=NULL, last_pool=NULL, last_expires_at=NULL, last_input_bound=NULL WHERE sid=?",

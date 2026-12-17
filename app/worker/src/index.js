@@ -27,7 +27,7 @@ import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents 
 import { hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
 import { modelJson, scrubModelText, scrubModelValue } from "./model-output.js";
 import { callUpstream, completeEvaluation } from "./llm-completion.js";
-import { DEBRIEF_PROVIDER_MAX_ATTEMPTS } from "./providers/common.js";
+import { DEBRIEF_PROVIDER_MAX_ATTEMPTS, PROVIDER_TIMEOUT_MS } from "./providers/common.js";
 import { resolveUpstream, resolvePanelUpstreams } from "./byok.js";
 import { renderPersona, buildDebriefPrompt, buildCritiquePrompt, rubricCriteriaLabels } from "./prompts.js";
 import { validateCritiqueScorecard, validateLearnerResultRequest, parseModelJson } from "./validate.js";
@@ -235,8 +235,10 @@ async function handleChat(request, env, ctx) {
   // cap, turn_id dedupe, and persona-turn counting still enforced in the DO.
   const latestPostStart = hostedLatestPostStart();
   const admissionId = crypto.randomUUID();
+  let unknownBillingUntil;
   const fail = (usage, retainReserve, completedDay) => reconcileBudgetTransition(() => stub.fail(
     session.sid, up.skipBudget ? null : usage, admissionId, personaId, up.model, retainReserve, completedDay,
+    unknownBillingUntil,
   ));
   let pre;
   try {
@@ -245,8 +247,12 @@ async function handleChat(request, env, ctx) {
       ...up.caps, hostedDay: up.skipBudget ? undefined : session.d,
       maxTurns: caps.maxTurns, reserveCents, inputBound, turnId, admissionId, skipBudget: up.skipBudget,
     });
-  } catch {
+  } catch (error) {
     // The reservation may have committed before the admission RPC failed.
+    if (session.tour !== true) {
+      await fail(null, false);
+      throw error;
+    }
   }
   const admissionConfirmed = pre?.ok === true && (pre.replay === true || pre.admissionId === admissionId);
   const admissionRefused = pre?.ok === false && typeof pre.reason === "string";
@@ -288,6 +294,7 @@ async function handleChat(request, env, ctx) {
   const settle = async (payload, usage, retainReserve, completedDay) => {
     const settled = await reconcileBudgetTransition(() => stub.settle(
       session.sid, up.skipBudget ? null : usage, admissionId, payload, up.model, retainReserve, completedDay,
+      unknownBillingUntil,
     ));
     if (!settled?.ok) throw new Error("Chat settlement could not be confirmed.");
   };
@@ -305,6 +312,7 @@ async function handleChat(request, env, ctx) {
   }
 
   if (stream) {
+    const providerDeadline = Date.now() + PROVIDER_TIMEOUT_MS;
     const started = await startProviderStream({ ...opts, request: requestBody });
     if (!started.ok) {
       await fail(null, !!started.ambiguous);
@@ -342,7 +350,9 @@ async function handleChat(request, env, ctx) {
       stopSignal: stopUpstream?.signal,
     });
     // withCors() (applied by the router) preserves this streaming body + headers.
-    const body = stopUpstream ? drainHostedStream(normalized, ctx, stopUpstream, terminal.signal) : normalized;
+    const body = stopUpstream ? drainHostedStream(normalized, ctx, stopUpstream, terminal.signal, () => {
+      unknownBillingUntil = Math.max(Date.now(), providerDeadline);
+    }) : normalized;
     return new Response(body, {
       status: 200,
       headers: {

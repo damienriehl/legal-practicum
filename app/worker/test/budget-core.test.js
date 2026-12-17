@@ -4,6 +4,7 @@ import { hostedInputTokenUpperBound } from "../src/cost.js";
 // turn caps; hosted path reserves/settles; turn_id dedupe; mint throttling.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { BudgetCore } from "../src/budget-core.js";
@@ -612,6 +613,64 @@ test("upgrading a ledger at midnight preserves the existing charge and opens a f
   assert.equal(spent(core), 10); // the legacy hold could have completed on either side of midnight
   assert.equal(core._one("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").public_cents, 5);
 });
+
+function deployedLedger() {
+  const sql = new NodeSql();
+  sql.exec(readFileSync(new URL("./fixtures/deployed-budget-schema.sql", import.meta.url), "utf8"));
+  sql.exec(`
+    INSERT INTO budget VALUES (1,'2026-08-20',17,4);
+    INSERT INTO one_shot_settlements VALUES ('yesterday-evaluation','2026-08-20','public',8,8);
+    INSERT INTO sessions (sid,day,turns,last_turn_id,last_pool,last_result) VALUES
+      ('yesterday','2026-08-20',1,'yesterday-turn','public','{"reply":"Yesterday"}');
+    -- The deployed rollover kept one spend row and dropped old settlements.
+    UPDATE budget SET day='2026-08-21',public_cents=3,demo_cents=2 WHERE id=1;
+    DELETE FROM one_shot_settlements WHERE day<>'2026-08-21';
+    INSERT INTO one_shot_settlements VALUES ('old-evaluation','2026-08-21','public',3,3);
+    INSERT INTO sessions (sid,day,turns,last_turn_id,last_pool,last_result) VALUES
+      ('today','2026-08-21',1,'today-turn','public','{"reply":"Today"}');
+  `);
+  return new BudgetCore(sql, () => new Date("2026-08-21T12:00:00Z"));
+}
+
+test("upgrading a deployed ledger preserves today's spend and chat replay without creating holds", () => {
+  const core = deployedLedger();
+  core.initSchema();
+  assert.equal(core.nextHoldExpiry(), null);
+  assert.equal(core._one("SELECT COUNT(*) AS n FROM expired_holds").n, 0);
+  assert.equal(core._one("SELECT COUNT(*) AS n FROM closed_budget").n, 0);
+  assert.equal(core._one("SELECT COUNT(*) AS n FROM sessions WHERE last_reserve <> 0").n, 0);
+  assert.equal(core._one("SELECT COUNT(*) AS n FROM one_shot_reservations").n, 0);
+  assert.equal(spent(core), 3);
+  assert.equal(spent(core, "demo"), 2);
+  const changes = () => core._one("SELECT total_changes() AS n").n;
+  const beforeSweep = changes();
+  core.sweepExpired();
+  assert.equal(changes(), beforeSweep);
+  assert.deepEqual(core.preflight("today", { ...BASE, turnId: "today-turn" }), {
+    ok: true, replay: true, result: { reply: "Today" },
+  });
+  assert.equal(core._one("SELECT last_result FROM sessions WHERE sid='yesterday'").last_result, '{"reply":"Yesterday"}');
+  assert.equal(core.reserveOneShot("first-reservation", BASE).ok, true);
+  assert.equal(spent(core), 8);
+  assert.equal(core.settleOneShot("first-reservation", null).actualCents, 0);
+  assert.equal(spent(core), 3);
+  assert.equal(spent(core, "demo"), 2);
+});
+
+for (const [day, expected] of [["2026-08-20", 8], ["2026-08-19", 3]]) {
+  test(`upgrading a deployed ledger with a stale chat reserve from ${day} accounts for its actual carry`, () => {
+    const core = deployedLedger();
+    // The old rollover reset budget totals without carrying chat reserves.
+    core.sql.exec(`INSERT INTO sessions (sid,day,turns,last_turn_id,last_reserve,last_pool)
+      VALUES ('stale',?,1,'old-turn',5,'public')`, day);
+    core.initSchema();
+    assert.equal(spent(core), expected);
+    assert.equal(spent(core, "demo"), 2);
+    assert.equal(core._one("SELECT public_cents FROM closed_budget WHERE day=?", day).public_cents, 5);
+    assert.equal(core.nextHoldExpiry(), null);
+    assert.equal(core._one("SELECT last_reserve FROM sessions WHERE sid='stale'").last_reserve, 0);
+  });
+}
 
 for (const kind of ["chat", "evaluator"]) for (const rolled of [false, true]) {
   test(`expired ${kind} keeps both possible billing days when rollover is ${rolled ? "before" : "after"} expiry`, () => {
