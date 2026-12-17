@@ -18,6 +18,7 @@ const STEPS = {
   student: ['start-week', 'pick-matter', 'case-file', 'interview', 'draft-memo', 'feedback', 'rewrite', 'hours-record'],
   faculty: ['plan-course', 'class-setup', 'grade-submission', 'rewrite-cycle', 'class-standing', 'oral-exercise'],
 };
+const LOCAL_TRY_STORY = 'The links and controls now work on this sample. Nothing is saved.';
 const stepPath = (persona, step) => `/platform/demo/${persona}/${step}/index.html`;
 
 function loadPuppeteer() {
@@ -482,8 +483,8 @@ async function watch(page, base) {
   await interview.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
   await checkScreenLayout(page);
   assert.doesNotMatch(await interview.$eval('body', (body) => body.innerText), /key/i);
-  const returnLink = await interview.$eval('.sample-banner a', (link) => ({url: link.href, target: link.target}));
-  assert.deepEqual(returnLink, {url: page.url(), target: '_top'});
+  // The visitor is already in the tour, so the recorded sample offers no way back to it.
+  assert.deepEqual(await interview.$$eval('.sample-banner a', (links) => links.map((link) => link.textContent)), []);
   await follow(page, NAV('next'));
   const memo = page.frames()[1];
   await memo.waitForSelector('.demo-memo', {visible: true});
@@ -1540,6 +1541,34 @@ async function tryStatus(page, base, _comments, stub, mode) {
   assert.equal(stub.mints.length, 0);
 }
 
+// A Try address that can only show Watch must not survive a reload or a shared link.
+async function tryUnavailableAddress(page, base, _comments, stub, mode) {
+  stub.status = mode;
+  const settle = {timeout: mode === 'slow' ? 9000 : 3000};
+  for (const step of [interviewStep, feedbackStep]) {
+    await go(page, base + step + '?try=1');
+    await page.waitForFunction(() => location.search === '', settle);
+    assert.equal(new URL(page.url()).pathname, step);
+    await assertStory(page, 'watch');
+    assert.equal(await page.$eval(tryOpen, el => el.hidden), true);
+    assert.equal(await page.$eval('[data-try-back]', el => el.hidden), true);
+    assert.equal(new URL((await screenFrame(page)).url()).searchParams.get('tour'), null);
+    await page.reload({waitUntil: 'load'});
+    assert.equal(new URL(page.url()).search, '');
+  }
+  const caseFile = stepPath('student', 'case-file');
+  await go(page, base + caseFile + '?try=1');
+  const frame = await screenFrame(page);
+  await frame.waitForSelector('[data-try-client][href]');
+  await frame.click('[data-try-client]');
+  await page.waitForFunction(expected => location.pathname === expected && location.search === '', settle, interviewStep);
+  await assertStory(page, 'watch', /press play sample/i);
+  await page.goBack({waitUntil: 'load'});
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, caseFile + '?try=1');
+  assert.equal(stub.widgetLoads, 0);
+  assert.equal(stub.mints.length, 0);
+}
+
 async function screenFrame(page) {
   return (await page.$('.demo-screen')).contentFrame();
 }
@@ -1802,7 +1831,7 @@ async function tryNavigation(page, base, _comments, stub) {
   await go(page, base + stepPath('faculty', 'plan-course'));
   await assertStory(page, 'watch');
   await clickMode(page, tryOpen, '?try=1');
-  await assertStory(page, 'try', 'The controls now work on this sample. Nothing is saved.');
+  await assertStory(page, 'try', LOCAL_TRY_STORY);
   await page.waitForFunction(() => document.querySelector('.demo-screen').contentDocument?.URL.includes('try=1'));
   const frame = await screenFrame(page);
   await frame.waitForFunction(() => document.querySelector('main select:enabled'));
@@ -1812,8 +1841,12 @@ async function tryNavigation(page, base, _comments, stub) {
   assert.equal(await templates.$eval('.packet-layout', el => getComputedStyle(el).display), 'none');
   await clickMode(page, tryOpen, '?try=1');
   await page.waitForFunction(() => document.querySelector('.demo-screen').contentDocument?.URL.includes('try=1'));
+  await assertStory(page, 'try', LOCAL_TRY_STORY);
   templates = await screenFrame(page);
   await templates.waitForSelector('.packet-layout', {visible: true});
+  // Try on this step turns on links alone, which the story line must cover.
+  assert.equal(await templates.$('main :is(input, select, textarea, button):not([type=hidden])'), null);
+  assert(await templates.$('main a[href]'));
   assert(await templates.$('.demo-memo'));
   const library = stepPath('student', 'pick-matter');
   await go(page, base + library);
@@ -1886,12 +1919,6 @@ async function tryCaseFileActions(page, base, _comments, stub) {
   frame = await screenFrame(page);
   await frame.waitForSelector(client + '[href]');
   assert.deepEqual(await disabled(), watchActions.filter(([label]) => label !== 'Interview the client'));
-  const sample = '#interview a[href*="sample=1"]';
-  const watchURL = await frame.$eval(sample, link => link.href);
-  await frame.click(sample);
-  await frame.waitForSelector('.sample-banner', {visible: true});
-  assert.equal(frame.url(), watchURL);
-  assert.equal(new URL(page.url()).pathname, caseFile);
   assert.equal(stub.statusCalls, 0);
   await clickMode(page, '[data-try-back]');
   await clickMode(page, tryOpen, '?try=1');
@@ -1901,6 +1928,25 @@ async function tryCaseFileActions(page, base, _comments, stub) {
   await page.waitForFunction(expected => location.pathname === expected && location.search === '?try=1', {}, interviewStep);
   await (await screenFrame(page)).waitForSelector('#cf-turnstile button', {visible: true});
   assert.equal(stub.statusCalls, 1);
+  assert.equal(stub.mints.length, 0);
+
+  // The recorded sample plays on the interview step in Watch, never in the case-file frame.
+  await go(page, base + caseFile + '?try=1');
+  frame = await screenFrame(page);
+  const sample = '#interview a[href*="sample=1"]';
+  await frame.waitForSelector(sample, {visible: true});
+  await Promise.all([
+    page.waitForFunction(expected => location.pathname === expected && location.search === '', {}, interviewStep),
+    frame.click(sample),
+  ]);
+  await page.waitForSelector(tryOpen, {visible: true});
+  await assertStory(page, 'watch', /press play sample/i);
+  const recorded = await screenFrame(page);
+  await recorded.waitForSelector('.sample-banner__controls button:not(:disabled)', {visible: true});
+  assert.equal(new URL(recorded.url()).searchParams.get('embed'), '1');
+  assert.doesNotMatch(await recorded.$eval('body', body => body.innerText), /\bkey\b/i);
+  assert.equal(await recorded.$('.byok-drawer'), null);
+  assert.equal(stub.widgetLoads, 1);
   assert.equal(stub.mints.length, 0);
 
   await go(page, base + stepPath('student', 'pick-matter') + '?try=1');
@@ -2026,6 +2072,27 @@ async function tryRefresh(page, base, _comments, stub) {
   assert.equal(stub.widgetLoads, 0);
 }
 
+// A framed screen stays in embed mode, and only a live Try frame may load the bot check.
+// Without scripts a framed link is a plain link to a page that cannot build a key form.
+function tourFrameLeak(page, request, url, base) {
+  const frame = request.frame();
+  if (!page.isJavaScriptEnabled() || !frame || frame.parentFrame() !== page.mainFrame()) return null;
+  if (!new URL(page.url()).pathname.startsWith('/platform/demo/')) return null;
+  const where = `${url.origin === base ? '' : url.origin}${url.pathname}`;
+  if (request.isNavigationRequest()) {
+    return url.origin === base && url.searchParams.get('embed') !== '1'
+      ? `Tour frame opened ${where} without embed mode` : null;
+  }
+  const framed = new URL(frame.url()).searchParams;
+  if (url.pathname.endsWith('/chat/byok.js') && framed.get('embed') !== '1') {
+    return `Tour frame outside embed mode requested ${where}`;
+  }
+  if (url.hostname === 'challenges.cloudflare.com' && !(framed.get('embed') === '1' && framed.get('tour') === '1')) {
+    return `Tour frame requested ${where} outside a live Try session`;
+  }
+  return null;
+}
+
 async function run() {
   assert(MATRIX.pages.some(({family, path}) => family === 'demo' && '/platform/' + path === ENTRY));
   assert.equal(new Set(MATRIX.tourSteps).size, 14, 'browser matrix must cover all tour steps');
@@ -2072,6 +2139,8 @@ async function run() {
         page.on('pageerror', (error) => errors.push(error.message));
         page.on('request', (request) => {
           const url = new URL(request.url());
+          const leak = tourFrameLeak(page, request, url, base);
+          if (leak) errors.push(leak);
           if (stubTry && url.origin === 'https://challenges.cloudflare.com' &&
               url.pathname === '/turnstile/v0/api.js' && request.frame() !== page.mainFrame()) {
             live.widgetLoads++;
@@ -2167,6 +2236,10 @@ async function run() {
       reviewerCommentsKeyboard, {stubComments: true});
     for (const status of ['unavailable', 'spent', 'slow', 'failed']) {
       await check('AI Try status ' + status, (...args) => tryStatus(...args, status), {stubTry: true});
+    }
+    for (const status of ['unavailable', 'slow', 'failed']) {
+      await check('A Try address drops try=1 when live AI is ' + status,
+        (...args) => tryUnavailableAddress(...args, status), {stubTry: true});
     }
     for (const mode of ['normal', 'mint-limit', 'third-limit', 'expired', 'invalid', 'completed', 'truncated', 'pending', 'refusal']) {
       await check('Try interview ' + mode, (...args) => tryInterview(...args, mode),

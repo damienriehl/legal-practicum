@@ -1377,12 +1377,6 @@
     var status = el('span', 'sample-banner__status'); status.setAttribute('aria-live', 'polite'); status.textContent = 'LOADING…';
     ctr.appendChild(playBtn); ctr.appendChild(skipBtn); ctr.appendChild(status);
     b.appendChild(ctr);
-    if (embed) {
-      var back = el('a', 'link', 'Back to the tour');
-      back.href = '../demo/student/interview/index.html';
-      back.target = '_top';
-      b.appendChild(back);
-    }
 
     // Put the controls before the transcript when the frame grows with playback.
     var before = embed ? refs.stream : refs.form;

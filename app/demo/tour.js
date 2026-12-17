@@ -106,12 +106,11 @@
       return;
     }
     if (url.pathname.endsWith('/chat/index.html')) {
-      if (url.searchParams.get('sample') === '1') {
+      // The interview step owns both rooms: the recorded sample in Watch and the live client in Try.
+      const live = isLiveClient(link);
+      if (live || url.searchParams.get('sample') === '1') {
         event.preventDefault();
-        view.location.replace(url.href);
-      } else if (isLiveClient(link)) {
-        event.preventDefault();
-        location.assign(new URL('../../student/interview/index.html?try=1', location.href));
+        location.assign(new URL('../../student/interview/index.html' + (live ? '?try=1' : ''), location.href));
       }
       return;
     }
@@ -147,8 +146,12 @@
   let framesLive = false;
   let requested = false;
 
+  function requestedTry() {
+    return new URLSearchParams(location.search).get('try') === '1';
+  }
+
   function show() {
-    requested = new URLSearchParams(location.search).get('try') === '1';
+    requested = requestedTry();
     const mode = modeFor(Boolean(api), requested, status);
     open.hidden = mode !== 'offered';
     back.hidden = mode !== 'live' && !(mode === 'limit' && requested);
@@ -211,6 +214,15 @@
       // Watch remains available when the status cannot be read.
     } finally {
       clearTimeout(timeout);
+      if (statusRequest === controller && !onAvailable) leaveUnavailableTry();
+    }
+  }
+
+  // A Try address that can only show Watch must not survive a reload or a shared link.
+  function leaveUnavailableTry() {
+    if (requestedTry() && modeFor(true, true, status) === 'hidden') {
+      history.replaceState(null, '', back.href);
+      requested = false;
     }
   }
 
