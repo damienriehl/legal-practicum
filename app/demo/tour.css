@@ -496,11 +496,13 @@
   min-height: 44px;
 }
 
-.demo-comments button:disabled {
+.demo-comments .btn:disabled {
   opacity: 1;
-  cursor: default;
+  cursor: not-allowed;
   color: var(--ink-soft);
   background: var(--paper-3);
+  border-color: currentColor;
+  border-style: dashed;
 }
 
 .demo-comments [hidden] {
@@ -519,6 +521,7 @@
 .demo-comment-actions [role="status"] {
   flex-basis: 100%;
   margin: 0;
+  min-block-size: 1lh;
 }
 
 .demo-comments :is([data-comment-count], .demo-comment-privacy) {
@@ -530,8 +533,15 @@
   margin-top: var(--sp-3);
 }
 
-.demo-comments [data-comment-widget]:not(:empty) {
+/* Keep the space used by an interactive check when its iframe is removed. */
+.demo-comments [data-comment-widget-size] {
+  min-block-size: 65px;
   margin-block: var(--sp-3);
+  line-height: 0;
+}
+
+.demo-comments [data-comment-widget-size="compact"] {
+  min-block-size: 140px;
 }
 
 /* Show the desktop fallback before the form script opens the disclosure. */
