@@ -179,6 +179,8 @@ def test_memo_feedback_quotes_its_own_version():
 @pytest.mark.parametrize("page", [
     "chat/assessment.html", "hours/index.html", "record/index.html",
     "templates/index.html", "demo/sample-data.js",
+    "faculty/planner/index.html", "faculty/class-setup/index.html",
+    "faculty/grading/index.html", "faculty/standing/index.html", "faculty/oral/index.html",
 ])
 def test_output_sweep_checks_sample_surfaces_for_private_canary(corpus, monkeypatch, tmp_path, page):
     monkeypatch.setattr(build_site, "OUT", str(tmp_path / "platform"))

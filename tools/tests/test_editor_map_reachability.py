@@ -93,6 +93,18 @@ class EditorMapReachabilityTest(unittest.TestCase):
         self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
         self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
 
+    def test_faculty_copy_is_reachable_from_the_editor(self):
+        for screen, path in (("planner", "planner.subjects.criminal"),
+                             ("class-setup", "class_setup.attendance.required"),
+                             ("grading", "grading.cap"),
+                             ("standing", "standing.your_result"),
+                             ("oral", "oral.sections.direct_examination.criteria")):
+            page = f"faculty/{screen}/index.html"
+            ref = f"data/copy/faculty.json#{path}"
+            blocks = [block for block in self.pages[page] if block["source_ref"] == ref]
+            self.assertEqual(len(blocks), 1)
+            self.assertIn({"page": page, "index": blocks[0]["index"]}, self.bundle["occurrences"][ref])
+
     def test_chat_surfaces_are_excluded(self):
         self.assertIn("chat/", bs.EDITOR_MAP_EXCLUDE_PREFIXES)
         for page in self.pages:

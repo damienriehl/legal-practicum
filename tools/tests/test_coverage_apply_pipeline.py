@@ -84,9 +84,10 @@ def curriculum_map(tmp_path_factory):
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "tools", "data", "app", "site"], cwd=root
     ).decode().split("\0")
-    # New authored page copy must participate before it is committed, too.
+    # Include new generator inputs before they are tracked.
     tracked = set(filter(None, tracked)) | {
-        str(path.relative_to(root)) for path in (root / "data/copy").glob("*.json")
+        str(path.relative_to(root)) for glob in ("data/copy/*.json", "data/taxonomy/*.json", "app/demo/*.js")
+        for path in root.glob(glob)
     }
     for rel in sorted(tracked):
         if Path(rel).suffix in (".pem", ".key"):

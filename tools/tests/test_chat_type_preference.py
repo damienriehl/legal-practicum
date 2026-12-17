@@ -49,7 +49,9 @@ def test_interactive_heading_sequences_start_with_h1_then_h2():
 def test_generated_shell_uses_the_same_prepaint_loader():
     generator = (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8")
     generated = (ROOT / "site" / "platform" / "index.html").read_text(encoding="utf-8")
-    assert '<script src="{up}assets/type-preference.js"></script>' in generator
+    assert '<script src="{up}assets/type-preference.js"{type_memory}></script>' in generator
+    faculty = (ROOT / "site/platform/faculty/planner/index.html").read_text(encoding="utf-8")
+    assert '<script src="../../assets/type-preference.js" data-type-memory></script>' in faculty
     assert '<script src="assets/type-preference.js"></script>' in generated
     assert generated.index('assets/type-preference.js') < generated.index('assets/theme.css')
     assert "localStorage.getItem('sonsteng-type-lg')" not in generated

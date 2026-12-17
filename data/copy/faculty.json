@@ -1,0 +1,142 @@
+{
+  "planner": {
+    "intro": "Choose the subject you want to cover. Pick a practicum exercise that covers it.",
+    "subject_label": "Subject",
+    "subjects": {
+      "administrative": "Administrative law",
+      "civil_litigation": "Civil litigation",
+      "commercial": "Commercial law",
+      "criminal": "Criminal law and procedure",
+      "employment": "Employment and labor law",
+      "estates": "Wills and probate",
+      "family": "Family law",
+      "professional_responsibility": "Professional responsibility",
+      "real_estate": "Real estate"
+    },
+    "matters": "Matters for this subject",
+    "no_matter": "No matter yet.",
+    "halvard": "State of Meridian v. Halvard",
+    "length_label": "Exercise length",
+    "length_intro": "Choose a short exercise on one subject or a set of materials that follows one client across the semester.",
+    "lengths": {
+      "short": "Short exercise",
+      "semester": "One client across the semester"
+    },
+    "deliverables_heading": "Sample deliverables",
+    "deliverables": {
+      "case_memo": "Case analysis memo",
+      "interview": "Client interview and intake notes",
+      "rewrite": "Rewritten case analysis memo",
+      "trial": "Trial preparation and oral exercise"
+    },
+    "budget_heading": "Budget and teaching assistants",
+    "budget": "Set the course budget and decide how many teaching assistants you need. Decide whether they will volunteer or receive a stipend.",
+    "stipend": "Even a small stipend matters. Paid teaching faculty more readily meet the standard the lead faculty sets.",
+    "budget_link": "See the cost per credit"
+  },
+  "class_setup": {
+    "intro": "Set the rules for class time and how students work together in the practicum method.",
+    "class_time": "Class time",
+    "attendance_label": "Organized class time",
+    "attendance": {
+      "required": "Attendance required",
+      "optional": "Attendance optional"
+    },
+    "attendance_policy": "The lead faculty decides whether students must attend an organized class time.",
+    "materials": "Students can get all the materials they need from the exercises. The practicum method works without a formal briefing.",
+    "firms": "Two-person law firms",
+    "partners": "Each student works with the same partner all semester and shares the work evenly.",
+    "witnesses": "One partner plays the client or witness their firm represents. Co-counsel directs the witness, and the other side cross-examines them.",
+    "collaboration": "Collaboration",
+    "collaboration_policy": "Encourage students to work with their firm partner, other students, and practicing lawyers.",
+    "plagiarism": "Plagiarism policy",
+    "plagiarism_policy": "The lead faculty sets the plagiarism policy."
+  },
+  "scores": {
+    "point_1": "1",
+    "point_2": "2",
+    "point_3": "3",
+    "point_4": "4",
+    "point_5": "5",
+    "point_6": "6",
+    "point_7": "7"
+  },
+  "grading": {
+    "memo": "Original memo excerpt",
+    "draft_feedback": "Draft feedback",
+    "returned_memo": "Returned rewrite",
+    "rewrite_feedback": "Feedback on the rewrite",
+    "score": "Score",
+    "competent": "Competent",
+    "developing": "Not yet competent",
+    "rewrite_open": "Rewrite is open. The student may submit a rewrite within one week.",
+    "rewrite_closed": "Rewrite closed.",
+    "window": "The student has one week to rewrite a heading scored below {redo_eligible_below}.",
+    "cap": "A rewrite can score at most {rewrite_cap}.",
+    "evidence": "Evidence",
+    "feedback": "Feedback"
+  },
+  "standing": {
+    "privacy": "Each student sees only this view, with their own name and the rest of the class without names.",
+    "results_heading": "Class results",
+    "student": "Student",
+    "points": "Points out of {maximum}",
+    "your_result": "Your result",
+    "classmate": "Classmate"
+  },
+  "oral": {
+    "summary_heading": "Sample performance",
+    "performance_summary": "The student previewed the exhibits used at trial, let the witness describe the shoulder on direct, and got a clear concession about footing on cross. In closing, the student returned to the exhibits and kept a steady pace. The judge asks for a focused question on redirect and for the ground of each objection to come first.",
+    "form_heading": "Trial assessment",
+    "score": "Score",
+    "unscored": "Unscored",
+    "total_heading": "Point total",
+    "total": "{points} out of {maximum}",
+    "incomplete": "Incomplete. Score all sections to see the total.",
+    "letter_grade": "Letter grade",
+    "grades": {
+      "A": "A",
+      "B": "B",
+      "C": "C",
+      "D": "D",
+      "F": "F"
+    },
+    "critique": "Written feedback",
+    "scale_heading": "Oral scoring scale",
+    "scale": {
+      "top": "{maximum} is an excellent accomplishment.",
+      "middle": "{middle} is a good accomplishment with some major and minor deficiencies.",
+      "bottom": "{minimum} is a poor accomplishment with significant deficiencies."
+    },
+    "sections": {
+      "opening_statement": {
+        "heading": "Opening statement",
+        "criteria": "Explanation of legal theory and case. Explanation of facts to be proved."
+      },
+      "direct_examination": {
+        "heading": "Direct examination",
+        "criteria": "Proved prima facie case. Detailed and orderly line of questioning. Understandable questions and avoidance of objectionable questions. Developed interest in the witness’s story. Proper foundation for exhibits. Proper handling of exhibits."
+      },
+      "cross_examination": {
+        "heading": "Cross examination",
+        "criteria": "Proper question forms, simple and clear, not unnecessarily open-ended. Listened to the witness and adapted. Controlled the witness’s responses and kept a proper attitude. Brought out facts to buttress own case and weaken the opponent’s. Attempted impeachment."
+      },
+      "redirect_or_rebuttal": {
+        "heading": "Redirect or rebuttal",
+        "criteria": "Brought out information to clarify or rebut cross-examination. Give full points if redirect was not necessary."
+      },
+      "evidentiary_objections": {
+        "heading": "Evidentiary objections",
+        "criteria": "Proper under the rules. Appropriate as a tactic and timely. Use and understanding of objections."
+      },
+      "closing_argument": {
+        "heading": "Closing argument",
+        "criteria": "Clear, concise, and appropriate summary. Persuasive and reasoned explanation of facts and law."
+      },
+      "courtroom_delivery": {
+        "heading": "Courtroom delivery",
+        "criteria": "Proper eye contact, pace, tone, and gestures. Courtroom demeanor and presence."
+      }
+    }
+  }
+}

@@ -25,6 +25,12 @@ function matrixErrors(m) {
 async function setMode(page, mode) {
   await page.evaluateOnNewDocument((large) => localStorage.setItem('sonsteng-type-lg', large ? '1' : '0'), mode === 'large');
 }
+async function setMemoryTypeMode(page, mode) {
+  if (mode !== 'large') return;
+  await page.evaluate(() => {
+    if (document.querySelector('script[data-type-memory]')) document.querySelector('#type-toggle').click();
+  });
+}
 async function inspect(page, hierarchy) {
   return page.evaluate((map) => {
     const visible = (el) => { if (!el) return false; const s=getComputedStyle(el),r=el.getBoundingClientRect(); return s.display!=='none'&&s.visibility!=='hidden'&&+s.opacity!==0&&r.width>0&&r.height>0; };
@@ -112,7 +118,7 @@ async function run() {
   for(const spec of pages) for(const vp of viewports) for(const mode of m.typeModes){
     const page=await browser.newPage(); await page.setViewport(vp); await setMode(page,mode);
     try { if(spec.family==='home')await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
-      await page.goto(relUrl(spec.path),{waitUntil:'domcontentloaded',timeout:30000}); if(printOnly)await page.emulateMediaType('print');
+      await page.goto(relUrl(spec.path),{waitUntil:'domcontentloaded',timeout:30000}); await setMemoryTypeMode(page, mode); if(printOnly)await page.emulateMediaType('print');
       if(spec.family==='home')await page.evaluate(()=>document.fonts.ready);
       const got=await inspect(page,spec.hierarchy); const errors=[];
       if(got.large!==(mode==='large'))errors.push(`type mode mismatch: expected ${mode}, class type-lg=${got.large}`);
@@ -129,7 +135,7 @@ async function run() {
   if(!printOnly){
     const corpus=walk(SITE).filter((p)=>p.endsWith('.html')).filter((p)=>{const rel=path.relative(SITE,p).replaceAll(path.sep,'/');return !m.generatedCorpus.exclude.includes(rel)&&!rel.startsWith('chat/');});
     const vp=m.viewports.find((v)=>v.width===390);
-    for(const file of corpus) for(const mode of m.typeModes){const page=await browser.newPage();await page.setViewport(vp);await setMode(page,mode);const rel=path.relative(SITE,file).replaceAll(path.sep,'/');try{await page.goto('file://'+file,{waitUntil:'domcontentloaded',timeout:30000});const state=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,large:document.documentElement.classList.contains('type-lg')}));const errors=[];if(state.large!==(mode==='large'))errors.push(`type mode mismatch: expected ${mode}, class type-lg=${state.large}`);if(state.overflow>1)errors.push(`corpus-overflow ${state.overflow}px`);checks++;if(errors.length){fails++;console.error(`FAIL corpus ${rel} ${mode} — ${errors.join(' | ')}`);}}catch(e){fails++;console.error(`FAIL corpus ${rel} ${mode} — ${e.message}`);}finally{await page.close();}}
+    for(const file of corpus) for(const mode of m.typeModes){const page=await browser.newPage();await page.setViewport(vp);await setMode(page,mode);const rel=path.relative(SITE,file).replaceAll(path.sep,'/');try{await page.goto('file://'+file,{waitUntil:'domcontentloaded',timeout:30000});await setMemoryTypeMode(page, mode);const state=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,large:document.documentElement.classList.contains('type-lg')}));const errors=[];if(state.large!==(mode==='large'))errors.push(`type mode mismatch: expected ${mode}, class type-lg=${state.large}`);if(state.overflow>1)errors.push(`corpus-overflow ${state.overflow}px`);checks++;if(errors.length){fails++;console.error(`FAIL corpus ${rel} ${mode} — ${errors.join(' | ')}`);}}catch(e){fails++;console.error(`FAIL corpus ${rel} ${mode} — ${e.message}`);}finally{await page.close();}}
     console.log(`CORPUS ${corpus.length} generated pages × ${m.typeModes.length} modes checked at 390px`);
   }
   fs.mkdirSync(path.join(REPO,'build'),{recursive:true});fs.writeFileSync(path.join(REPO,'build',printOnly?'platform-print-report.json':'platform-layout-report.json'),JSON.stringify(report,null,2));

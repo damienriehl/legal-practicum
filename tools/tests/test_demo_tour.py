@@ -230,7 +230,18 @@ def test_step_screens_exist_and_use_embed_queries(built_tour):
                 destinations.append(os.path.relpath(screen, site))
             assert tuple(destinations) == screens
             if path == "faculty":
-                assert all("demo-placeholder" in (site / name).read_text() for name in screens)
+                address = urlsplit(frames[0]["src"])
+                query = parse_qs(address.query)
+                if step != "class-standing":
+                    assert query["watch"] == ["1"]
+                else:
+                    assert "watch" not in query
+                assert "demo-placeholder" not in (site / screens[0]).read_text()
+                if step == "rewrite-cycle":
+                    assert query["rewrite"] == ["1"]
+                    assert address.fragment == "demo-rewrite"
+                else:
+                    assert address.fragment == "demo-watch"
             if step in ("feedback", "rewrite"):
                 assert "demo-placeholder" not in (site / screens[0]).read_text()
                 address = urlsplit(frames[0]["src"])

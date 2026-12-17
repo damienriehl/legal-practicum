@@ -127,7 +127,9 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # license attribution. The adopter setup also gains a new editable label.
     # The December copy edits and corrections, plus the demo tour and sample
     # screens, update link labels, editor blocks, and their reading order.
+    # The five Faculty pages replace their placeholders, advancing text, headings,
+    # the planner's links, editor blocks, and reading order; page identities stay fixed.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
-    assert baseline["fields"]["links"] == "2b96588b74606ee4e6bde2980d14b286a4a536f6a2ecbfbced3593c1b77d069e"
-    assert baseline["fields"]["editor_blocks"] == "500d1656826448f90b12ec8ec78f2561b736e858318b866ace9899848a2f7d64"
-    assert baseline["fields"]["reading_order"] == "3701fd33ccef0d71b1c1254e6c6f7bf94901e791beeb775454621d45666736a1"
+    assert baseline["fields"]["links"] == "af679aa766ef93097e6ffbd1392f82bfae707bb9c9d8898b105cd37c475adb69"
+    assert baseline["fields"]["editor_blocks"] == "62bc0129ca2026bbb19d30f219c0ad8849ab58fbae8b271cdf9f0c96b4aa60ed"
+    assert baseline["fields"]["reading_order"] == "7c631f02986993bdb4f40c50658bbf51975e8ac552a097678a1b033319992e82"

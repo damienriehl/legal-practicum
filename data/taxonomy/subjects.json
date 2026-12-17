@@ -1,0 +1,11 @@
+{
+  "administrative": [],
+  "civil_litigation": ["auto_negligence"],
+  "commercial": ["ucc_sale_of_goods"],
+  "criminal": ["criminal_dwi", "juvenile_delinquency"],
+  "employment": ["employment_arbitration", "noncompete_trade_secret"],
+  "estates": ["wills_probate"],
+  "family": ["marriage_dissolution"],
+  "professional_responsibility": ["attorney_discipline"],
+  "real_estate": ["real_estate_negotiation"]
+}

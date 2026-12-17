@@ -138,6 +138,35 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
         self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
 
+    def test_faculty_copy_has_one_block_per_leaf_and_page(self):
+        copy = Path(REPO, "data/copy/faculty.json")
+        self.assertTrue(copy.is_file())
+        authored = json.loads(copy.read_text(encoding="utf-8"))
+
+        def paths(nested, prefix):
+            for name, value in nested.items():
+                path = f"{prefix}.{name}"
+                if isinstance(value, dict):
+                    yield from paths(value, path)
+                else:
+                    yield path
+
+        for screen in ("planner", "class-setup", "grading", "standing", "oral"):
+            section = screen.replace("-", "_")
+            with self.subTest(screen=screen):
+                page = f"faculty/{screen}/index.html"
+                refs = [b["source_ref"] for b in self.pages[page]
+                        if b["source_ref"].startswith("data/copy/faculty.json#")]
+                expected = ["data/copy/faculty.json#" + path
+                            for path in paths(authored[section], section)]
+                if screen in ("grading", "oral"):
+                    expected.extend("data/copy/faculty.json#" + path
+                                    for path in paths(authored["scores"], "scores"))
+                self.assertCountEqual(refs, expected)
+                notice = [b for b in self.pages[page]
+                          if b["source_ref"] == "data/demo/halvard-sample.json#sample_notice"]
+                self.assertEqual(len(notice), 1)
+
     def test_restored_home_leaves_are_shared_candidates(self):
         restored_refs = {
             "data/copy/home.json#explore.cards.skills.title",
@@ -298,20 +327,39 @@ class NewCoverageTest(unittest.TestCase):
         """original_hash is computed from the candidate's RENDERED text; if it
         equals the hash of the SOURCE string, the element carries the authored
         prose and nothing else (no chips, no IDs, no generated framing)."""
+        instrument = build_site.load_assessment_instrument()
+        sample = build_site.load_json(Path(REPO, "data/demo/halvard-sample.json"))
+        scale = instrument["scale"]
+        oral = sample["oral_assessment"]
+        rewrite_rules = {
+            "redo_eligible_below": instrument["thresholds"]["default_redo_eligible_below"],
+            "rewrite_cap": build_site.assessment_rewrite_cap(instrument),
+        }
+        faculty_fields = {
+            "grading.window": {"redo_eligible_below": rewrite_rules["redo_eligible_below"]},
+            "grading.cap": {"rewrite_cap": rewrite_rules["rewrite_cap"]},
+            "standing.points": {"maximum": sample["class_standing"]["points_possible"]},
+            "oral.total": {"points": oral["point_total"], "maximum": len(oral["sections"]) * scale["maximum"]},
+            "oral.scale.top": {"maximum": scale["maximum"]},
+            "oral.scale.middle": {"middle": (scale["minimum"] + scale["maximum"]) // 2},
+            "oral.scale.bottom": {"minimum": scale["minimum"]},
+        }
         for page, b in _new_coverage_blocks(self.bundle):
             with self.subTest(page=page, ref=b["source_ref"]):
                 original = b["original_text"]
-                if b["source_ref"].startswith(front_copy.REL_PATH + "#"):
+                source, path = b["source_ref"].split("#", 1)
+                if source == front_copy.REL_PATH:
                     original = front_copy.plain_text(original)
-                elif b["source_ref"] == "data/copy/demo.json#faculty.steps.rewrite-cycle.story":
-                    instrument_path = Path(REPO, "data", "curriculum", "assessment-instrument.json")
-                    instrument = json.loads(instrument_path.read_text(encoding="utf-8"))["content"]
-                    self.assertEqual(original.count("{redo_eligible_below}"), 1)
-                    self.assertEqual(original.count("{rewrite_cap}"), 1)
-                    original = original.format(
-                        redo_eligible_below=instrument["thresholds"]["default_redo_eligible_below"],
-                        rewrite_cap=instrument["scale"]["maximum"] - 1,
-                    )
+                fields = {}
+                if b["source_ref"] == "data/copy/demo.json#faculty.steps.rewrite-cycle.story":
+                    fields = rewrite_rules
+                elif source == "data/copy/faculty.json":
+                    fields = faculty_fields.get(path, {})
+                if fields:
+                    self.assertTrue(b["mixed"])
+                    for name in fields:
+                        self.assertEqual(original.count("{" + name + "}"), 1)
+                    original = original.format(**fields)
                 self.assertEqual(b["original_hash"], text_norm.norm_hash(original))
 
 
