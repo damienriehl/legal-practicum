@@ -5,42 +5,37 @@
 - **Planning complete.** The team finished the requirements, implementation plan, and review. [Implementation plan](../plans/2026-12-16-0735-feat-two-persona-demo-plan.md)
 - **PR1 released.** The team built and reviewed U1–U6, merged PR #137 and follow-up PR #138, and released `cda8ae39` to production on 2026-12-16. [Release record](../uat/2026-12-16-demo-pr1/README.md)
 - **PR2 released.** The team built U7–U9, merged PR #140 and follow-up PR #141, and released `7f354048` to production on 2026-12-17 UTC. The six Faculty steps now frame real pages. [Release record](../uat/2026-12-16-demo-pr2/README.md)
-- **Work ahead.** PR3 (U10–U12, comments and live AI) awaits implementation.
+- **PR3 merged.** PR #143 added reviewer comments, PR #144 fixed the bot-check loader, and PR #145 added the spend cap, key safety, and Try mode (U10–U12). The shared Worker serves the new API in DEV and production. Production Pages still serves PR2 at `7f354048`. The Worker has no AI key. [Release record](../uat/2026-12-17-demo-pr3/README.md)
 - **Target date.** Aim for Monday, January 4, 2027, and put quality ahead of the date.
 
 ## What was decided
 
-Damien reviewed John's and Abby's December correspondence and the Dec 9 call, then chose one piece of work: a Student and Faculty guided tour on the home page. The plan's Key Decisions section records each choice and the alternative it beat. Design refresh, outreach letters, credits, and the exercise catalog are deferred; see the plan's "How This Work Fits Together."
+The project owner reviewed the course team’s December correspondence and the Dec 9 call, then chose a Student and Faculty guided tour on the home page. The plan's Key Decisions section records each choice and the alternative it beat. Design refresh, outreach letters, credits, and the exercise catalog are deferred; see the plan's "How This Work Fits Together."
 
 ## Next step
 
-Run `ce-work` on `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` for PR3 (U10–U12).
+- **In progress (2026-12-17).** The DEV walk found four Try defects. PR #146 fixed them (`main` = `06ce8ee4`), and DEV and the Worker run that build. No DEV re-walk has run on it. The DEV comment form loads the human check. A person still needs to send a test comment and read it in the inbox.
 
-- **In progress (2026-12-17).** PR3 is being built as two branches from `main` at `eede1601`: `feat/demo-pr3-comments` (reviewer comments, U10) and `feat/demo-pr3-live-ai` (spend counter, models, key safety, U11; Try mode, U12, follows on it). Each ships as its own pull request after the full preflight and a Codex review. Review verdicts and worker reports are in each worktree's untracked `.codex-out/`. Until both merge, check `git branch -r` for these branches before starting PR3 work again.
-- **Order.** Build U11 (spend counter, models, key safety) and U10 (reviewer comments) first; U12 (Try mode) depends on U11.
-- **Worker deploys are live for production.** One Worker serves DEV and production. Run the Worker tests before every Worker deploy.
-- **Implementation waves.** Assign implementation to Codex workers in a worktree. Have the host rerun every gate.
-- **Browser runs.** Codex workers cannot launch a browser. Run the browser gates on the host with `TMPDIR=/tmp`, and use a browser-capable worker for fix loops.
-- **Try on Faculty steps.** Faculty controls are locked in the tour (`watch=1`) and work on the standalone pages. Try mode should unlock them in the frame.
-- **Faculty end card.** Replace "A comment form is planned for this tour." when the comment form ships.
-- **Merge and deploy.** Merge from the daemon checkout under its lock only when `main` equals the tip the branch merged. Then deploy the DEV site and Worker together.
-- **Headed walkthrough.** Walk DEV before production, and complete the bot check by hand. Both earlier releases needed a fix PR after the first DEV walk.
-- **Follow-ups.** See the open items in both release records, including the interview review chips that run past the frame on a phone. [PR2 record](../uat/2026-12-16-demo-pr2/README.md) · [PR1 record](../uat/2026-12-16-demo-pr1/README.md#open-follow-ups)
-- **API key.** Store no API key until the team deploys and verifies U11's Worker.
+1. Re-walk the four fixed Try defects on DEV (PR #146 is merged). [PR3 release record](../uat/2026-12-17-demo-pr3/README.md)
+2. Get one human test comment on DEV. Complete the bot check, send a comment prefixed `[test]`, and verify it on the editing site’s Reviewer comments page.
+3. Release production and repeat the headed walk there at 1280×800 and 390×844. Record the deploy and walk. [Pre-user production deploy](../pre-user-prod-deploy.md)
+4. When the key arrives, run the spend proof and the private-window live interview and feedback walk. Record the results. [Verification Contract](../plans/2026-12-16-0735-feat-two-persona-demo-plan.md#verification-contract)
+5. Retire this handoff once the plan and UAT record hold its content. [U13 step 9](../plans/2026-12-16-0735-feat-two-persona-demo-plan.md#u13-release-and-walkthrough)
 
 ## Model for the build session
 
-Damien asked on 2026-12-16 that the build session run on Fable. This is a one-session request. Change no settings default.
+The project owner asked on 2026-12-16 that the build session run on Fable. This is a one-session request. Change no settings default.
 
-## Owner actions (not blocking the build)
+## Owner actions
 
-- **API key:** Live mode needs an Anthropic API key that Damien creates and stores as a production Worker secret. Production holds none today. No one has confirmed whether his subscription includes API credit; he checks in the Anthropic Console.
-- **John's read-only link:** John's Dec 12 request for a link without editing power has no reply. The public site is already read-only. Any reply goes out in Damien's voice and needs his approval.
-- **Rewrite threshold:** Ask John whether his Dec 2 "lower than a four" was intended. The plan follows the Fall 2025 handbook (below 6).
+- **DEV comment.** Send the one test comment and confirm it in the inbox before the Pages release.
+- **API key.** Confirm live provider pricing and read the enablement procedure before creating the dedicated Anthropic key. Check whether the subscription includes API credit in the Anthropic Console. The Worker has no key today. [Key enablement](../prod-enable.md#enable-hosted-ai-for-the-demo-tour)
+- **Read-only link.** The course lead’s Dec 12 request for a read-only link still needs a reply. The public site is read-only. Sending the reply in the owner’s voice needs approval.
+- **Rewrite threshold.** Ask the course lead whether “lower than a four” from Dec 2 was intended. The plan follows the Fall 2025 handbook and uses a score below 6.
 
 ## Constraints to carry
 
-- The repository is public. John's forwarded course materials name real people and must stay out of it (plan R26).
+- The repository is public. Forwarded course materials name real people and must stay out of it (plan R26).
 - Answer keys and instructor notes stay off the public site (plan R24).
 
 ## To resume from the handoff in the new session
