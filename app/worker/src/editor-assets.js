@@ -365,12 +365,23 @@ export const HISTORY_JS = `(() => {"use strict";
 // (unit tests) the module is empty and the stubs are used.
 import * as CLIENT from "../editor-data/editor-client.generated.js";
 
+const REVIEWER_COMMENTS_JS = `(() => {
+  const localTime = new Intl.DateTimeFormat(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    timeZoneName: "short",
+  });
+  document.querySelectorAll("time[datetime]").forEach(time => {
+    time.textContent = localTime.format(new Date(time.dateTime));
+  });
+})();`;
+
 export function serveAsset(name) {
   const map = {
     "editor.css": [CLIENT.EDITOR_CSS || EDITOR_CSS, "text/css; charset=utf-8"],
     "editor.js": [CLIENT.EDITOR_JS || EDITOR_JS, "text/javascript; charset=utf-8"],
     "review.css": [REVIEW_CSS, "text/css; charset=utf-8"],
     "review.js": [REVIEW_JS, "text/javascript; charset=utf-8"],
+    "reviewer-comments.js": [REVIEWER_COMMENTS_JS, "text/javascript; charset=utf-8"],
     "publisher.css": [PUBLISHER_CSS, "text/css; charset=utf-8"],
     "publisher.js": [PUBLISHER_JS, "text/javascript; charset=utf-8"],
     "history.css": [CLIENT.HISTORY_CSS || HISTORY_CSS, "text/css; charset=utf-8"],

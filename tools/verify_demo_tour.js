@@ -364,7 +364,9 @@ async function keyboard(page, base) {
       return document.activeElement === link && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
     }), `missing focus or focus ring on ${action}`);
   }
-  // Every control in the framed screen is locked, so the next stop is the frame itself.
+  // The comment disclosure comes before the frame, whose controls are locked.
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.activeElement?.matches('#tour-comments summary'));
   const resting = await page.$eval('.demo-screen', (frame) => getComputedStyle(frame).outlineColor);
   await page.keyboard.press('Tab');
   await page.waitForFunction(() => document.activeElement?.matches('.demo-screen'));
@@ -1076,6 +1078,209 @@ async function homeEntry(page, base) {
   }
 }
 
+async function reviewerComments(page, base, stub) {
+  const path = '/platform/demo/faculty/oral-exercise/index.html';
+  const region = '#tour-comments';
+  const summary = region + ' summary';
+  const text = region + ' textarea';
+  const send = region + ' button[type=submit]';
+  const status = region + ' [role=status]';
+  const notice = (message) => page.waitForFunction((selector, expected) =>
+    document.querySelector(selector)?.textContent === expected, {}, status, message);
+  const widget = () => page.waitForFunction(() => typeof window.finishCommentCheck === 'function');
+
+  await go(page, base + path);
+  assert.equal(stub.loads, 0, 'the check loads only after engagement');
+  assert.equal(await page.$eval(region, el => el.open), false);
+  await page.waitForFunction(() => !document.querySelector('[data-reviewer-comments]').hidden);
+  await page.click(summary);
+  await notice('Complete the check above to send.');
+  assert.equal(await page.$eval(send, el => el.disabled), true);
+  await page.waitForSelector(status, {visible: true});
+  await widget();
+  assert.equal(stub.loads, 1);
+  assert.equal(stub.requests, 0);
+  assert(await page.$eval('[data-comment-widget]', el => !el.closest('[aria-hidden=true]')));
+  assert(await page.$eval('[data-comment-widget]', el =>
+    Boolean(el.compareDocumentPosition(document.querySelector('#tour-comments button[type=submit]')) &
+      Node.DOCUMENT_POSITION_FOLLOWING)));
+  // A deliberately late interactive completion must still enable Send.
+  await new Promise(resolve => setTimeout(resolve, 8500));
+  assert.equal(await page.$eval(send, el => el.disabled), true);
+  await page.evaluate(() => window.finishCommentCheck());
+  await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, send);
+  await page.click(send);
+  await notice('Enter a comment.');
+  assert.equal(stub.requests, 0);
+  assert.equal(await page.$eval(text, el => document.activeElement === el), true);
+
+  const draft = 'Could a judge score this on a phone?';
+  await page.type(text, draft);
+  assert.equal(await page.$eval('[data-comment-count]', el => el.textContent),
+    (1000 - draft.length) + ' characters remaining');
+  const layout = await page.$eval(region, el => ({
+    width: document.documentElement.scrollWidth,
+    viewport: innerWidth,
+    targets: Array.from(el.querySelectorAll('summary, textarea, input, button'))
+      .filter(control => control.getClientRects().length)
+      .map(control => control.getBoundingClientRect().height),
+  }));
+  assert(layout.width <= layout.viewport, 'comment form fits the 390 px viewport');
+  assert(layout.targets.length >= 4 && layout.targets.every(height => height >= 44), 'form targets are at least 44 px');
+
+  stub.mode = 'too-long';
+  await page.click(send);
+  await notice('Use 1,000 characters or fewer.');
+  assert.equal(await page.$eval(text, el => el.value), draft);
+  assert.equal(await page.$eval(text, el => document.activeElement === el), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
+
+  stub.mode = 'limit';
+  await page.click(send);
+  await notice('The daily comment limit has been reached.');
+  assert.equal(await page.$eval(text, el => el.value), draft);
+  assert.equal(await page.$eval(status, el => document.activeElement === el), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.failCommentCheck());
+  await notice('The human check failed. Try again.');
+  assert.equal(await page.$eval(text, el => el.value), draft);
+  assert.equal(await page.$eval('[data-comment-retry]', el => document.activeElement === el), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
+  stub.mode = 'offline';
+  await page.click(send);
+  await notice('Could not send your comment. Check your connection and try again.');
+  assert.equal(await page.$eval(text, el => el.value), draft);
+
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
+  await page.evaluate(() => window.expireCommentCheck());
+  await notice('The human check failed. Try again.');
+  assert.equal(await page.$eval(send, el => el.disabled), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
+  stub.mode = 'stalled';
+  await page.click(send);
+  await notice('Sending…');
+  await page.waitForFunction(selector => document.querySelector(selector).textContent ===
+    'This is taking too long. Your comment is still here. Try again.', {timeout: 25000}, status);
+  assert.equal(await page.$eval(text, el => el.value), draft);
+  assert.equal(await page.$eval('[data-comment-retry]', el => document.activeElement === el), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
+  stub.mode = 'sent';
+  await page.click(send);
+  await notice('Thank you. Your comment was sent.');
+  assert.equal(await page.$eval(text, el => el.value), '');
+  assert.equal(await page.$eval(status, el => document.activeElement === el), true);
+  assert.equal(stub.posts.length, 5);
+  assert.equal(stub.posts.at(-1).step, 'oral-exercise');
+  assert.match(stub.posts.at(-1).submissionId, /^[\da-f-]{36}$/);
+  assert.equal(stub.posts.at(-1).submissionId, stub.posts.at(-2).submissionId);
+  assert.notEqual(stub.posts.at(-1).token, stub.posts.at(-2).token);
+  const another = '[data-comment-another]';
+  assert(await page.$eval(another, el => el.getBoundingClientRect().height) >= 44);
+  await page.click(another);
+  assert.equal(await page.$eval(text, el => document.activeElement === el), true);
+}
+
+async function reviewerCommentsKeyboard(page, base, stub) {
+  await page.setViewport({width: 1280, height: 800});
+  await go(page, base + '/platform/demo/faculty/grade-submission/index.html');
+  assert.equal(await page.$eval('#tour-comments', el => el.open), true);
+  assert.equal(stub.loads, 0);
+  async function tabTo(selector) {
+    for (let i = 0; i < 12; i++) {
+      if (await page.$eval(selector, el => document.activeElement === el)) return;
+      await page.keyboard.press('Tab');
+    }
+    assert.fail('keyboard did not reach ' + selector);
+  }
+  await tabTo('#tour-comments textarea');
+  await page.keyboard.type('Keyboard feedback');
+  const widget = '[data-comment-widget]';
+  const check = widget + ' button';
+  const retry = '[data-comment-retry]';
+  await page.waitForSelector(check, {visible: true});
+  await page.evaluate(() => window.expireCommentCheck());
+  assert(await page.$eval('#tour-comments textarea', el => document.activeElement === el));
+  await tabTo(retry);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, widget);
+  await page.waitForFunction(() => document.querySelector('#tour-comments [role=status]').textContent ===
+    'Complete the check above to send.');
+  await page.keyboard.press('Tab');
+  assert(await page.$eval(check, el => document.activeElement === el));
+  await page.keyboard.press('Enter');
+  await tabTo('#tour-comments button[type=submit]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#tour-comments [role=status]').textContent ===
+    'Thank you. Your comment was sent.');
+  assert.equal(stub.posts.length, 1);
+  assert.equal(stub.posts[0].text, 'Keyboard feedback');
+}
+
+async function reviewerCommentsWithoutScripts(page, base) {
+  async function checkFallback() {
+    assert(await page.$eval('[data-comment-script-off]', el => el.getBoundingClientRect().height > 0));
+    assert(await page.$eval('[data-reviewer-comments]', form =>
+      [form, ...form.elements].every(control => control.getClientRects().length === 0)));
+  }
+  await page.setJavaScriptEnabled(false);
+  await go(page, base + '/platform/demo/faculty/oral-exercise/index.html');
+  assert.equal(await page.$eval('#tour-comments', el => el.open), false);
+  await page.click('#tour-comments summary');
+  assert.equal(await page.$eval('#tour-comments', el => el.open), true);
+  await checkFallback();
+  await page.evaluate(() => document.documentElement.classList.add('has-editor-banner'));
+  await checkFallback();
+  assert(await page.$eval('[data-comment-label-copy="send"]', el =>
+    el.textContent === 'Send' && el.getBoundingClientRect().height > 0));
+  await page.setViewport({width: 1280, height: 800});
+  await go(page, base + '/platform/demo/faculty/oral-exercise/index.html');
+  await checkFallback();
+  await page.evaluate(() => document.documentElement.classList.add('has-editor-banner'));
+  await checkFallback();
+}
+
+function commentTurnstileStub() {
+  let checks = 0;
+  let challenge;
+  window.turnstile = {
+    render(container, callbacks) {
+      if (callbacks.action !== 'reviewer_comment') throw Error('Missing reviewer comment action');
+      const token = 'fixture-pass-' + (++checks);
+      challenge = document.createElement('button');
+      challenge.type = 'button';
+      challenge.textContent = 'Verify';
+      container.append(challenge);
+      window.finishCommentCheck = () => {
+        callbacks['after-interactive-callback']();
+        callbacks.callback(token);
+      };
+      challenge.addEventListener('click', window.finishCommentCheck);
+      window.failCommentCheck = () => callbacks['error-callback']();
+      window.expireCommentCheck = () => callbacks['expired-callback']();
+      setTimeout(() => callbacks['before-interactive-callback'](), 0);
+      return 'fixture-widget';
+    },
+    ready(callback) { callback(); },
+    remove() {
+      challenge.remove();
+      delete window.finishCommentCheck;
+      delete window.failCommentCheck;
+      delete window.expireCommentCheck;
+    },
+  };
+}
+
 async function run() {
   assert(MATRIX.pages.some(({family, path}) => family === 'demo' && '/platform/' + path === ENTRY));
   assert.equal(new Set(MATRIX.tourSteps).size, 14, 'browser matrix must cover all tour steps');
@@ -1096,7 +1301,7 @@ async function run() {
     const hosted = await serveSite();
     server = hosted.server;
     const {base} = hosted;
-    async function check(title, action, {blockSample = false} = {}) {
+    async function check(title, action, {blockSample = false, stubComments = false} = {}) {
       const context = await browser.createBrowserContext();
       try {
         const page = await context.newPage();
@@ -1104,9 +1309,36 @@ async function run() {
         await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
         await page.setRequestInterception(true);
         const errors = [];
+        const comments = {loads: 0, requests: 0, posts: [], mode: 'sent'};
         page.on('pageerror', (error) => errors.push(error.message));
         page.on('request', (request) => {
           const url = new URL(request.url());
+          if (stubComments && url.origin === 'https://challenges.cloudflare.com' &&
+              url.pathname === '/turnstile/v0/api.js') {
+            if (request.frame() !== page.mainFrame()) errors.push('Comments check loaded in the tour frame');
+            comments.loads++;
+            const body = '(' + commentTurnstileStub.toString() + ')();';
+            return request.respond({status: 200, contentType: 'application/javascript', body});
+          }
+          if (stubComments && url.pathname === '/v1/reviewer-comments') {
+            comments.requests++;
+            const headers = {
+              'Access-Control-Allow-Origin': base,
+              'Access-Control-Allow-Methods': 'POST',
+              'Access-Control-Allow-Headers': 'content-type',
+            };
+            if (request.method() === 'OPTIONS') return request.respond({status: 204, headers});
+            comments.posts.push(JSON.parse(request.postData()));
+            if (comments.mode === 'offline') return request.abort('internetdisconnected');
+            if (comments.mode === 'stalled') return;
+            const reply = {
+              limit: {status: 429, error: {code: 'rate_limited'}},
+              'too-long': {status: 413, error: {code: 'comment_too_long'}},
+              sent: {status: 201, ok: true},
+            }[comments.mode];
+            const {status, ...payload} = reply;
+            return request.respond({status, headers, contentType: 'application/json', body: JSON.stringify(payload)});
+          }
           if (blockSample && url.pathname === '/platform/demo/sample-data.js') return request.abort();
           if ((url.origin === base && !url.pathname.startsWith('/api/')) || ['data:', 'blob:'].includes(url.protocol)) {
             return request.continue();
@@ -1114,7 +1346,7 @@ async function run() {
           errors.push(`Unexpected request to ${url.origin}${url.pathname}`);
           return request.abort();
         });
-        await action(page, base);
+        await action(page, base, comments);
         assert.deepEqual(errors, []);
         console.log(`PASS ${title}`);
       } catch (error) {
@@ -1150,6 +1382,12 @@ async function run() {
     await check('Watch hours and record show invented entries with disabled controls', watchLogs);
     await check('missing sample shows one line and the tour can continue', missingSample, {blockSample: true});
     await check('closing a sample record visit discards its new entry and preserves real bytes', sampleRecordIsolated);
+    await check('reviewer comments at 390 px, validation, delayed check, retry, offline and success',
+      reviewerComments, {stubComments: true});
+    await check('reviewer comments send using only the keyboard on desktop',
+      reviewerCommentsKeyboard, {stubComments: true});
+    await check('reviewer comments use native collapse and explain sending without scripts',
+      reviewerCommentsWithoutScripts);
   } finally {
     try {
       if (browser) await browser.close();

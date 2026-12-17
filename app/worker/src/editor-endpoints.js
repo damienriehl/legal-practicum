@@ -125,7 +125,7 @@ async function readJson(request) {
   try { return await request.json(); } catch { return null; }
 }
 
-async function readBoundedJson(request, maxBytes) {
+export async function readBoundedJson(request, maxBytes) {
   const declared = request.headers.get("content-length");
   if (declared !== null) {
     const value = Number(declared);

@@ -445,7 +445,8 @@ test("memo endpoint persists before success and returns the server audit id with
 test("EditorStore schedules and re-arms automatic assessment expiry", () => {
   const source = readFileSync(join(HERE, "..", "src", "editor-store.js"), "utf8");
   assert.match(source, /async recordAssessmentAudit\(input\)/);
-  assert.match(source, /await this\._scheduleAssessmentExpiry\(\)/);
+  assert.match(source, /await this\._scheduleExpiry\(\)/);
+  assert.match(source, /this\.core\.nextAssessmentAuditExpiry\(\)/);
   assert.match(source, /async alarm\(\)/);
   assert.match(source, /this\.core\.expireAssessmentAudits\(\)/);
   assert.match(source, /this\.storage\.setAlarm\(expiresAt\)/);

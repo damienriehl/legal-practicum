@@ -342,6 +342,7 @@ html.type-lg .eb-note { font-size: .95rem; }
   color: var(--ink-invert, #f4efe4);
 }
 .editor-banner__history,
+.editor-banner__comments,
 .editor-banner__student {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
@@ -351,8 +352,10 @@ html.type-lg .eb-note { font-size: .95rem; }
   display: inline-flex; align-items: center; min-height: 44px;
 }
 .editor-banner__history:hover,
+.editor-banner__comments:hover,
 .editor-banner__student:hover { background: rgba(255, 255, 255, .14); }
 .editor-banner__history:focus-visible,
+.editor-banner__comments:focus-visible,
 .editor-banner__student:focus-visible { outline: 2px solid var(--paper, #f4efe4); outline-offset: 2px; }
 /* The transparent container lets the dark banner show through behind the light
    unpressed label, overriding the page toggle's cream background. */

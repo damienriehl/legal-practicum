@@ -2113,6 +2113,51 @@ def build_demo(corpus, front):
     def step_href(persona, step):
         return f"{persona}/{step}/index.html"
 
+    with open(os.path.join(APP_CHAT, "index.html"), encoding="utf-8") as fh:
+        chat_html = fh.read()
+    api_origin, sitekey = (
+        re.search(f'<meta name="{name}" content="([^"]+)">', chat_html).group(1)
+        for name in ("sonsteng-api", "turnstile-sitekey")
+    )
+
+    def comments_form(step):
+        def copy_leaf(tag, name, attrs=""):
+            return leaf(tag, "comments." + name, attrs)
+
+        messages = {
+            "checking", "sent", "required", "comment_too_long", "name_too_long",
+            "rate_limited", "attempt_limited", "turnstile_failed", "interactive",
+            "offline", "sending", "send_timeout", "send_failed",
+        }
+        labels = ("text_label", "remaining", "name_label", "send", "retry", "another")
+        return (
+            '<details id="tour-comments" class="card demo-comments">'
+            + copy_leaf("summary", "heading", ' class="eb-candidate"')
+            + copy_leaf("p", "script_off", " data-comment-script-off")
+            + f'<form data-reviewer-comments="{esc(step)}" data-comment-api="{esc(api_origin)}" '
+              f'data-comment-sitekey="{esc(sitekey)}" autocomplete="off" novalidate hidden>'
+            + '<fieldset disabled><label for="tour-comment-text" data-comment-label="text_label"></label>'
+            + '<textarea id="tour-comment-text" name="text" rows="4" required maxlength="1000" '
+              'aria-describedby="tour-comment-count"></textarea>'
+            + '<div id="tour-comment-count" data-comment-count><span data-comment-remaining>1000</span> '
+              '<span data-comment-label="remaining"></span></div>'
+            + '<label for="tour-comment-name" data-comment-label="name_label"></label>'
+            + '<input id="tour-comment-name" name="name" type="text" maxlength="80" />'
+            + '<div data-comment-widget tabindex="-1"></div></fieldset>'
+            + '<div class="demo-comment-actions">'
+              '<p role="status" aria-live="polite" tabindex="-1"></p>'
+            + '<button type="submit" class="btn btn--claret" data-comment-label="send" disabled></button>'
+            + '<button type="button" class="btn btn--ghost" data-comment-label="retry" data-comment-retry hidden></button>'
+            + '<button type="button" class="btn btn--ghost" data-comment-label="another" data-comment-another hidden></button>'
+            + '</div></form>'
+            + '<div class="demo-comment-copy" hidden>'
+            + "".join(copy_leaf("p", name, f' data-comment-label-copy="{name}"') for name in labels)
+            + "".join(copy_leaf("p", name, f' data-comment-message="{name}"') for name in sorted(messages))
+            + '</div>'
+            + copy_leaf("p", "privacy", ' class="demo-comment-privacy"')
+            + '</details>'
+        )
+
     starts = {persona: step_href(persona, steps[0][0]) for persona, steps in DEMO_STEPS.items()}
     def choice_leaf(tag, key, attrs=""):
         raw, source = front_copy_slot(front, f"demo.{key}")
@@ -2163,12 +2208,12 @@ def build_demo(corpus, front):
                 end = persona + ".end"
                 body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
                          + leaf("h2", end + ".heading", ' id="tour-end-heading" tabindex="-1"'))
-                if persona == "faculty":
-                    body += leaf("p", end + ".comments")
+                body += leaf("a", "comments.end_link",
+                             ' class="btn btn--ghost eb-candidate" href="#tour-comments" data-comment-link')
                 body += ('<div class="demo-controls">'
                          + link(end + ".continue", switch, "continue")
                          + link("controls.home", home, "home") + '</div></section>')
-            body += '</div><div class="demo-screens">'
+            body += comments_form(step) + '</div><div class="demo-screens">'
             for screen in screens:
                 screen, fragment, anchor = screen.partition("#")
                 separator = "&" if "?" in screen else "?"
@@ -2183,7 +2228,8 @@ def build_demo(corpus, front):
                      + leaf("p", "controls.label_after", ' class="eyebrow" id="tour-after-label"')
                      + '<nav class="demo-controls" aria-labelledby="tour-after-label">'
                      + controls(rel) + '</div>')
-            body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
+            body += (f'</div></div><script src="{up}demo/tour.js" defer></script>'
+                     f'<script src="{up}demo/reviewer-comments.js" defer></script>')
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 
 
@@ -4771,6 +4817,7 @@ def build_editor_map(spine_build_id, scope_index=None):
                           "normalize spec is frozen in tools/text_norm.py."),
         "counts": {},
         "scopes": scope_index or {},
+        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _ in steps],
         "facts": dict(FACTS_INDEX),
         "overrides": [dict(record) for record in PAGE_OVERRIDES.values()],
         # Include read-only render sites as well as editable candidates. A
@@ -4802,9 +4849,13 @@ def write_build_stamp(spine_build_id):
     return stamp
 
 # --------------------------------------------------------------------------- #
-# Link checker — parse generated HTML, assert every internal href/src resolves
+# Link checker — check generated HTML and published Markdown destinations
 # --------------------------------------------------------------------------- #
 _HREF_RE = re.compile(r'(?:href|src)="([^"]+)"')
+_MD_DEST_RE = re.compile(r"\[[^\]\n]+\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)")
+_MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", re.M | re.S)
+# Indented code starts at the document start or after a blank line.
+_MD_INDENTED_CODE_RE = re.compile(r"(?:\A|^[ \t]*\n)(?:^ {4}[^\n]*(?:\n|$))+", re.M)
 
 # The site is otherwise fully self-contained. Turnstile is the only sanctioned
 # external runtime dependency; the CC BY and public source-repository URLs are
@@ -4824,8 +4875,10 @@ _ID_RE = re.compile(r'id="([^"]+)"')
 def check_links():
     errors = []
     # assets/ is input-only (design gallery); it is not part of generated nav.
-    pages = sorted(p for p in glob.glob(os.path.join(OUT, "**", "*.html"), recursive=True)
+    pages = sorted(p for suffix in ("html", "md")
+                   for p in glob.glob(os.path.join(OUT, "**", "*." + suffix), recursive=True)
                    if not os.path.relpath(p, OUT).startswith("assets" + os.sep))
+    site_root = os.path.dirname(os.path.abspath(OUT))
     ids_cache = {}
 
     def ids_of(path):
@@ -4841,7 +4894,14 @@ def check_links():
         rel = os.path.relpath(page, OUT)
         with open(page, "r", encoding="utf-8") as fh:
             content = fh.read()
-        for url in _HREF_RE.findall(content):
+        markdown_page = page.endswith(".md")
+        if markdown_page:
+            prose = _MD_FENCE_RE.sub("", content)
+            prose = _MD_INDENTED_CODE_RE.sub("\n", prose)
+            urls = _MD_DEST_RE.findall(_INLINE_CODE.sub("", prose))
+        else:
+            urls = _HREF_RE.findall(content)
+        for url in urls:
             if url.startswith(("http://", "https://", "mailto:", "data:", "javascript:")):
                 if url.startswith(("http://", "https://")) and not url.startswith(_EXTERNAL_ALLOW):
                     errors.append("{p}: EXTERNAL request {u}".format(p=rel, u=url))
@@ -4851,13 +4911,15 @@ def check_links():
                 url, frag = url.split("#", 1)
             url = url.split("?", 1)[0]
             if not url:  # same-page fragment
-                if frag and frag not in ids_of(page):
+                if frag and not markdown_page and frag not in ids_of(page):
                     errors.append("{p}: missing anchor #{f}".format(p=rel, f=frag))
                 continue
-            target = os.path.normpath(os.path.join(os.path.dirname(page), url))
+            target = (os.path.join(site_root, url.lstrip("/")) if url.startswith("/")
+                      else os.path.join(os.path.dirname(page), url))
+            target = os.path.abspath(target)
             if url.endswith("/"):
                 target = os.path.join(target, "index.html")
-            if not os.path.exists(target):
+            if os.path.commonpath((site_root, target)) != site_root or not os.path.exists(target):
                 errors.append("{p}: broken link {u}".format(p=rel, u=url))
                 continue
             if frag and target.endswith(".html") and frag not in ids_of(target):

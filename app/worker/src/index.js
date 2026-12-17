@@ -19,7 +19,8 @@
 
 import bundle from "../personas/personas.generated.json" with { type: "json" };
 import { parseAllowedOrigins, matchOrigin, handlePreflight, withCors } from "./cors.js";
-import { mintSession, verifySession, timingSafeEqualStr, TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
+import { mintSession, verifySession, timingSafeEqualStr, TOUR_SESSION_EXPIRED, utcDay, clientIp, hmacHex } from "./session.js";
+import { reviewerCommentEndpoint } from "./reviewer-comments.js";
 import { gateSessionMint } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
 import { usesAdaptiveThinking } from "./providers/anthropic.js";
@@ -59,19 +60,6 @@ const CHAT_MAX_TOKENS = 300;
 const CRITIQUE_MAX_TOKENS = 1500;
 
 // ---- helpers ----------------------------------------------------------------
-async function hmacHex(signingKey, value) {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw", enc.encode(signingKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(value)));
-  return [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function clientIp(request) {
-  return request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
-}
-
 function capsFor(env) {
   const maxTurns = parseInt(env.MAX_TURNS, 10) || 20;
   return {
@@ -685,6 +673,8 @@ export default {
     try {
       if (request.method === "GET" && url.pathname === "/v1/session") {
         response = await handleSession(request, env, origin);
+      } else if (request.method === "POST" && url.pathname === "/v1/reviewer-comments") {
+        response = await reviewerCommentEndpoint(request, env, origin);
       } else if (request.method === "POST" && url.pathname === "/v1/chat") {
         response = await handleChat(request, env, ctx);
       } else if (request.method === "POST" && url.pathname === "/v1/debrief") {

@@ -78,6 +78,11 @@
   // ---- TOP-LEVEL vars = DEV defaults (the default `wrangler deploy` target) ----
   "vars": {
     "ALLOWED_ORIGINS": "https://sonsteng-dev.damienriehl.com,https://legalpracticum.org",
+    "REVIEWER_COMMENTS_PER_VISITOR_DAY": "60",
+    "REVIEWER_COMMENTS_PER_SITE_DAY": "300",
+    "REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS": "120",
+    "REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR": "40",
+    "REVIEWER_COMMENTS_ATTEMPTS_PER_SITE": "600",
     "MODEL_DEFAULT_ANTHROPIC": "claude-haiku-4-5",
     "MODEL_DEFAULT_OPENAI": "gpt-6-luna",
     "MODEL_DEFAULT_GOOGLE": "gemini-2.5-flash",
@@ -196,6 +201,11 @@
       },
       "vars": {
         "ALLOWED_ORIGINS": "https://sonsteng-dev.damienriehl.com,https://legalpracticum.org",
+        "REVIEWER_COMMENTS_PER_VISITOR_DAY": "60",
+        "REVIEWER_COMMENTS_PER_SITE_DAY": "300",
+        "REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS": "120",
+        "REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR": "40",
+        "REVIEWER_COMMENTS_ATTEMPTS_PER_SITE": "600",
         "MODEL_DEFAULT_ANTHROPIC": "claude-haiku-4-5",
         "MODEL_DEFAULT_OPENAI": "gpt-6-luna",
         "MODEL_DEFAULT_GOOGLE": "gemini-2.5-flash",
@@ -265,6 +275,11 @@
       },
       "vars": {
         "ALLOWED_ORIGINS": "https://sonsteng-dev.damienriehl.com,https://legalpracticum.org",
+        "REVIEWER_COMMENTS_PER_VISITOR_DAY": "60",
+        "REVIEWER_COMMENTS_PER_SITE_DAY": "300",
+        "REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS": "120",
+        "REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR": "40",
+        "REVIEWER_COMMENTS_ATTEMPTS_PER_SITE": "600",
         "MODEL_DEFAULT_ANTHROPIC": "claude-haiku-4-5",
         "MODEL_DEFAULT_OPENAI": "gpt-6-luna",
         "MODEL_DEFAULT_GOOGLE": "gemini-2.5-flash",

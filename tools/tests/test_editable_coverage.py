@@ -208,8 +208,8 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["matters/index.html"]), 13)
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 30)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 34)
 
     def test_faculty_copy_has_one_block_per_leaf_and_page(self):
         copy = Path(REPO, "data/copy/faculty.json")
