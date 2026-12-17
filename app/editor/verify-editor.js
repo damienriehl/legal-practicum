@@ -294,6 +294,11 @@ async function run() {
     await john.evaluate(() => Array.from(document.querySelectorAll('.editor-banner button')).find(b => b.textContent === 'Help').click());
     assert('J R4 help without configured contact at ' + width,
       await john.$eval('.editor-help', n => !n.hidden && n.textContent.includes('Leave a comment - Damien reads every one.')));
+    assert('Edit-scope authors can open Reviewer comments from Help at ' + width,
+      await john.$eval('.editor-help', panel => {
+        const link = panel.querySelector('a[href="/edit/reviewer-comments"]');
+        return link?.textContent === 'Reviewer comments' && link.getClientRects().length > 0;
+      }));
     await john.waitForSelector('.editor-banner .segmented-toggle button:first-child', { visible: true });
     await john.evaluate(() => document.querySelector('.editor-banner .segmented-toggle button:first-child').click());
     await john.reload({ waitUntil: 'load' });
@@ -649,6 +654,11 @@ async function run() {
       studentView.outline !== 'none' &&
       studentView.href === 'https://sonsteng-dev.damienriehl.com/platform/matters/m05-dwi-meridian/',
       JSON.stringify(studentView));
+    assert('Edit-scope admins can open Reviewer comments from the banner',
+      await page.$eval('.editor-banner', banner => {
+        const link = banner.querySelector('a[href="/edit/reviewer-comments"]');
+        return link?.textContent === 'Reviewer comments' && link.getClientRects().length > 0;
+      }));
     // C4 (revised 2026-07-27): the explanation used to stand permanently under
     // every formatted block — the same sentence repeated dozens of times down a
     // matter packet. It now travels with the control that can act on it: the

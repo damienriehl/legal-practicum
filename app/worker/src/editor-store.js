@@ -43,6 +43,8 @@ export class EditorStore extends DurableObject {
   heartbeatAgeS() { return this.core.heartbeatAgeS(); }
   listForEditor(editor, page) { return this.core.listForEditor(editor, page); }
   listForPage(page) { return this.core.listForPage(page); }
+  recordReviewerComment(input, ceilings) { return this.core.recordReviewerComment(input, ceilings); }
+  listReviewerComments() { return this.core.listReviewerComments(); }
   recordClientError(input) { return this.core.recordClientError(input); }
   listClientErrors(since) { return this.core.listClientErrors(since); }
   listAll() { return this.core.listAll(); }

@@ -434,7 +434,7 @@ main.ad{max-width:52rem;margin:0 auto;padding:2.5rem 1.25rem 4rem}
  * @param {string}  arg0.studentViewUrl absolute URL of the public practicum
  * @returns {Response} text/html; charset=utf-8, status 200
  */
-export function renderAdminPage({ items, reverts, flags, viewerLabel, studentViewUrl } = {}) {
+export function renderAdminPage({ items, reverts, flags, viewerLabel, studentViewUrl, canReadReviewerComments = false } = {}) {
   const who = viewerLabel ? escapeHtml(String(viewerLabel)) : "";
   const html =
     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
@@ -453,6 +453,7 @@ export function renderAdminPage({ items, reverts, flags, viewerLabel, studentVie
     "</header>" +
     renderEditDoors() +
     renderStudentView(studentViewUrl) +
+    (canReadReviewerComments ? "<p class=\"ad-go\"><a href=\"/edit/reviewer-comments\">Reviewer comments</a></p>" : "") +
     renderQueue(items) +
     renderFlags(flags, viewerLabel) +
     renderReverts(reverts) +

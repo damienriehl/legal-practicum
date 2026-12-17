@@ -441,3 +441,104 @@
     max-width: 100%;
   }
 }
+
+.demo-comments {
+  margin-top: var(--sp-8);
+  overflow-wrap: anywhere;
+}
+
+.demo-comments summary {
+  min-height: 44px;
+  padding-block: var(--sp-3);
+  color: var(--claret-strong);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.demo-comments fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.demo-comments label {
+  display: block;
+  padding-top: var(--sp-3);
+  font-weight: 700;
+}
+
+.demo-comments :is(textarea, input) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2);
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--rule) solid var(--ink-soft);
+  border-radius: var(--radius);
+}
+
+.demo-comments textarea {
+  resize: vertical;
+}
+
+.demo-comments :is(summary, input, textarea, button):focus-visible,
+.demo-comments [role="status"]:focus {
+  outline: var(--rule-bold) solid var(--claret-strong);
+  outline-offset: 2px;
+}
+
+.demo-comments button:disabled {
+  opacity: 1;
+  cursor: default;
+  color: var(--ink-soft);
+  background: var(--paper-3);
+}
+
+.demo-comments [hidden] {
+  display: none;
+}
+
+.demo-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.demo-comment-actions [role="status"] {
+  margin: 0;
+}
+
+.demo-comments :is([data-comment-count], .demo-comment-privacy) {
+  color: var(--ink-soft);
+  font-size: var(--fs-sm);
+}
+
+.demo-comments .demo-comment-privacy {
+  margin-top: var(--sp-3);
+}
+
+.demo-comments [data-comment-widget]:not(:empty) {
+  margin-block: var(--sp-3);
+}
+
+/* Show the desktop fallback before the form script opens the disclosure. */
+@media (width > 56rem) {
+  .demo-comments:not([open], [data-comment-ready])::details-content {
+    content-visibility: visible;
+  }
+}
+
+/* The editing site strips the form script. Show the copy outside the form. */
+.has-editor-banner .demo-comments::details-content {
+  content-visibility: visible;
+}
+
+.has-editor-banner .demo-comments .demo-comment-copy[hidden] {
+  display: block;
+}

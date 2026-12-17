@@ -33,6 +33,16 @@ async function importHmacKey(signingKey) {
   );
 }
 
+export async function hmacHex(signingKey, value) {
+  const signing = await importHmacKey(signingKey);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", signing, enc.encode(value)));
+  return Array.from(signature, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function clientIp(request) {
+  return request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+}
+
 // Today's UTC day string "YYYY-MM-DD".
 export function utcDay(now = new Date()) {
   return now.toISOString().slice(0, 10);

@@ -29,6 +29,11 @@ The normalized SSE event contract is provider-independent:
 - `error` carries `{ "message": "..." }`. A transport, terminal
   frame, or settlement failure emits no `done` and stores no partial replay.
 
+### Reviewer comments
+
+The tour uses a public intake and an edit-scope reading page.
+[Reviewer comments API contract](../../docs/API-CONTRACTS.md#reviewer-comments)
+
 ### Live DEV streaming verification
 
 `test/live-stream-smoke.mjs` verifies one real DEV turn without printing reply

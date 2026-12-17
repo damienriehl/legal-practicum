@@ -109,6 +109,24 @@ export const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_sug_editor_status_created ON suggestions(editor, status, created_at);
   CREATE INDEX IF NOT EXISTS idx_sug_batch ON suggestions(apply_batch_id);
 
+  CREATE TABLE IF NOT EXISTS reviewer_comments (
+    id INTEGER PRIMARY KEY,
+    step TEXT NOT NULL,
+    text TEXT NOT NULL,
+    name TEXT,
+    created_at INTEGER NOT NULL,
+    test INTEGER NOT NULL CHECK (test IN (0, 1))
+  );
+  CREATE INDEX IF NOT EXISTS idx_reviewer_comments_created
+    ON reviewer_comments(created_at DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS reviewer_comment_visitors (
+    day INTEGER NOT NULL,
+    visitor_hash TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (day, visitor_hash)
+  );
+
   CREATE TABLE IF NOT EXISTS suggest_counts (
     editor TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -508,6 +526,31 @@ export class EditorStoreCore {
       (operation_id,source_ref,release_id,candidate_sha,published_at)
       SELECT operation_id,source_ref,release_id,candidate_sha,published_at
       FROM production_published_operations`);
+  }
+
+  recordReviewerComment({ step, text, name, test, visitorHash }, { perVisitor, perSite }) {
+    return this.transactionSync(() => {
+      const dayMs = 86400000;
+      const createdAt = this.now();
+      const day = Math.floor(createdAt / dayMs);
+      const visitor = this._one("SELECT count FROM reviewer_comment_visitors WHERE day=? AND visitor_hash=?",
+        day, visitorHash);
+      if ((visitor?.count || 0) >= perVisitor) return { ok: false };
+      const site = this._one("SELECT COUNT(*) AS count FROM reviewer_comments WHERE created_at>=? AND created_at<?",
+        day * dayMs, (day + 1) * dayMs);
+      if (site.count >= perSite) return { ok: false };
+
+      this.sql.exec("DELETE FROM reviewer_comment_visitors WHERE day<?", day);
+      this.sql.exec(`INSERT INTO reviewer_comment_visitors (day,visitor_hash,count) VALUES (?,?,1)
+        ON CONFLICT(day,visitor_hash) DO UPDATE SET count=count+1`, day, visitorHash);
+      this.sql.exec("INSERT INTO reviewer_comments (step,text,name,created_at,test) VALUES (?,?,?,?,?)",
+        step, text, name, createdAt, Number(test));
+      return { ok: true };
+    });
+  }
+
+  listReviewerComments() {
+    return this._all("SELECT step,text,name,created_at,test FROM reviewer_comments ORDER BY created_at DESC,id DESC");
   }
 
   _migrateClientErrors() {

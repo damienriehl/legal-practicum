@@ -2113,6 +2113,50 @@ def build_demo(corpus, front):
     def step_href(persona, step):
         return f"{persona}/{step}/index.html"
 
+    with open(os.path.join(APP_CHAT, "index.html"), encoding="utf-8") as fh:
+        chat_html = fh.read()
+    api_origin, sitekey = (
+        re.search(f'<meta name="{name}" content="([^"]+)">', chat_html).group(1)
+        for name in ("sonsteng-api", "turnstile-sitekey")
+    )
+
+    def comments_form(step):
+        def copy_leaf(tag, name, attrs=""):
+            return leaf(tag, "comments." + name, attrs)
+
+        messages = {
+            "checking", "sent", "required", "comment_too_long", "name_too_long",
+            "rate_limited", "turnstile_failed", "offline", "send_failed",
+        }
+        labels = ("text_label", "remaining", "name_label", "send", "retry", "another")
+        return (
+            '<details id="tour-comments" class="card demo-comments">'
+            + copy_leaf("summary", "heading", ' class="eb-candidate"')
+            + copy_leaf("p", "script_off", " data-comment-script-off")
+            + f'<form data-reviewer-comments="{esc(step)}" data-comment-api="{esc(api_origin)}" '
+              f'data-comment-sitekey="{esc(sitekey)}" autocomplete="off" novalidate hidden>'
+            + '<fieldset disabled><label for="tour-comment-text" data-comment-label="text_label"></label>'
+            + '<textarea id="tour-comment-text" name="text" rows="4" required maxlength="1000" '
+              'aria-describedby="tour-comment-count"></textarea>'
+            + '<div id="tour-comment-count" data-comment-count><span data-comment-remaining>1000</span> '
+              '<span data-comment-label="remaining"></span></div>'
+            + '<label for="tour-comment-name" data-comment-label="name_label"></label>'
+            + '<input id="tour-comment-name" name="name" type="text" maxlength="80" />'
+            + '<div data-comment-widget></div></fieldset>'
+            + '<div class="demo-comment-actions">'
+              '<p role="status" aria-live="polite" tabindex="-1"></p>'
+            + '<button type="submit" class="btn btn--claret" data-comment-label="send" disabled></button>'
+            + '<button type="button" class="btn btn--ghost" data-comment-label="retry" data-comment-retry hidden></button>'
+            + '<button type="button" class="btn btn--ghost" data-comment-label="another" data-comment-another hidden></button>'
+            + '</div></form>'
+            + '<div class="demo-comment-copy" hidden>'
+            + "".join(copy_leaf("p", name, f' data-comment-label-copy="{name}"') for name in labels)
+            + "".join(copy_leaf("p", name, f' data-comment-message="{name}"') for name in sorted(messages))
+            + '</div>'
+            + copy_leaf("p", "privacy", ' class="demo-comment-privacy"')
+            + '</details>'
+        )
+
     starts = {persona: step_href(persona, steps[0][0]) for persona, steps in DEMO_STEPS.items()}
     def choice_leaf(tag, key, attrs=""):
         raw, source = front_copy_slot(front, f"demo.{key}")
@@ -2163,12 +2207,12 @@ def build_demo(corpus, front):
                 end = persona + ".end"
                 body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
                          + leaf("h2", end + ".heading", ' id="tour-end-heading" tabindex="-1"'))
-                if persona == "faculty":
-                    body += leaf("p", end + ".comments")
+                body += leaf("a", "comments.end_link",
+                             ' class="btn btn--ghost eb-candidate" href="#tour-comments" data-comment-link')
                 body += ('<div class="demo-controls">'
                          + link(end + ".continue", switch, "continue")
                          + link("controls.home", home, "home") + '</div></section>')
-            body += '</div><div class="demo-screens">'
+            body += comments_form(step) + '</div><div class="demo-screens">'
             for screen in screens:
                 screen, fragment, anchor = screen.partition("#")
                 separator = "&" if "?" in screen else "?"
@@ -2183,7 +2227,8 @@ def build_demo(corpus, front):
                      + leaf("p", "controls.label_after", ' class="eyebrow" id="tour-after-label"')
                      + '<nav class="demo-controls" aria-labelledby="tour-after-label">'
                      + controls(rel) + '</div>')
-            body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
+            body += (f'</div></div><script src="{up}demo/tour.js" defer></script>'
+                     f'<script src="{up}demo/reviewer-comments.js" defer></script>')
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 
 
@@ -4771,6 +4816,7 @@ def build_editor_map(spine_build_id, scope_index=None):
                           "normalize spec is frozen in tools/text_norm.py."),
         "counts": {},
         "scopes": scope_index or {},
+        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _ in steps],
         "facts": dict(FACTS_INDEX),
         "overrides": [dict(record) for record in PAGE_OVERRIDES.values()],
         # Include read-only render sites as well as editable candidates. A
