@@ -31,7 +31,7 @@
     },
     "budget_heading": "Budget and teaching assistants",
     "budget": "Set the course budget and decide how many teaching assistants you need. Decide whether they will volunteer or receive a stipend.",
-    "stipend": "Even a small stipend matters. Paid teaching faculty more readily meet the standard the lead faculty sets.",
+    "stipend": "Even a small stipend matters. Paid teaching assistants more readily meet the standard the lead faculty sets.",
     "budget_link": "See the cost per credit"
   },
   "class_setup": {
@@ -41,6 +41,10 @@
     "attendance": {
       "required": "Attendance required",
       "optional": "Attendance optional"
+    },
+    "attendance_result": {
+      "required": "Students attend the organized class time.",
+      "optional": "Students may skip the organized class time and work from the exercises."
     },
     "attendance_policy": "The lead faculty decides whether students must attend an organized class time.",
     "materials": "Students can get all the materials they need from the exercises. The practicum method works without a formal briefing.",
@@ -71,7 +75,8 @@
     "developing": "Not yet competent",
     "rewrite_open": "Rewrite is open. The student may submit a rewrite within one week.",
     "rewrite_closed": "Rewrite closed.",
-    "window": "The student has one week to rewrite a heading scored below {redo_eligible_below}.",
+    "rewrite_final": "This rewrite score is final.",
+    "refused": "Score not changed.",
     "cap": "A rewrite can score at most {rewrite_cap}.",
     "evidence": "Evidence",
     "feedback": "Feedback"

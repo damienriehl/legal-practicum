@@ -129,7 +129,10 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # screens, update link labels, editor blocks, and their reading order.
     # The five Faculty pages replace their placeholders, advancing text, headings,
     # the planner's links, editor blocks, and reading order; page identities stay fixed.
+    # The Faculty planner, class setup, and grading pages change copy: the stipend line,
+    # the attendance result, and the final rewrite status advance text, editor blocks,
+    # and reading order; links, headings, and page identities stay fixed.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "af679aa766ef93097e6ffbd1392f82bfae707bb9c9d8898b105cd37c475adb69"
-    assert baseline["fields"]["editor_blocks"] == "62bc0129ca2026bbb19d30f219c0ad8849ab58fbae8b271cdf9f0c96b4aa60ed"
-    assert baseline["fields"]["reading_order"] == "7c631f02986993bdb4f40c50658bbf51975e8ac552a097678a1b033319992e82"
+    assert baseline["fields"]["editor_blocks"] == "4d01cbd464eafdebaed9ccad26c1a48070adc1bf6259d55740b806833e870b77"
+    assert baseline["fields"]["reading_order"] == "3fcd770fc453dfa45cb0ff1db02f386b5a24a4f54bfe37524bcf045d5135bcec"

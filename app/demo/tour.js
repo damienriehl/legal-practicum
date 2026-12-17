@@ -16,6 +16,11 @@
     if (event.persisted) focusHeading();
   });
 
+  // A frame reports no focus of its own to the page's styles, so Tab marks it here.
+  let keyboard = false;
+  document.addEventListener('keydown', () => { keyboard = true; });
+  document.addEventListener('pointerdown', () => { keyboard = false; });
+
   document.querySelectorAll('.demo-screen').forEach((frame) => {
     let sizeObserver;
     let typeObserver;
@@ -35,6 +40,13 @@
         const height = Math.ceil(Math.max(doc.body.getBoundingClientRect().height, doc.body.scrollHeight));
         frame.style.height = height + 'px';
       }
+
+      const view = frame.contentWindow;
+      view.addEventListener('focus', () => {
+        frame.classList.toggle('is-focused', keyboard && doc.activeElement === doc.body);
+      });
+      view.addEventListener('blur', () => frame.classList.remove('is-focused'));
+      doc.addEventListener('focusin', () => frame.classList.remove('is-focused'));
 
       syncType();
       fitContent();

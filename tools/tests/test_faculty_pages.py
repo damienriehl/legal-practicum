@@ -78,7 +78,6 @@ def test_faculty_selects_can_shrink_to_their_card_content_width():
 @pytest.mark.parametrize(("leaf", "field"), [
     ("oral.total", "points"),
     ("oral.total", "maximum"),
-    ("grading.window", "redo_eligible_below"),
     ("grading.cap", "rewrite_cap"),
 ])
 def test_production_build_rejects_a_required_template_field_removal(leaf, field, monkeypatch, capsys):
@@ -145,6 +144,24 @@ def test_class_setup_has_the_sample_and_names_the_policy_owner(faculty_site):
     assert 'value="required" selected' in markup
 
 
+def test_class_setup_states_the_result_of_each_attendance_choice(faculty_site):
+    markup = faculty_page(faculty_site, "class-setup").read_text()
+    copy = json.loads((ROOT / "data/copy/faculty.json").read_text())["class_setup"]
+    assert set(copy["attendance_result"]) == set(copy["attendance"])
+    region = markup.split('</select>', 1)[1].split('</section>', 1)[0]
+    assert '<div aria-live="polite">' in region
+    shown = re.search(r'<p data-faculty-attendance-result="required"(?! hidden)[^>]*>([^<]+)</p>', region)
+    hidden = re.search(r'<p data-faculty-attendance-result="optional" hidden[^>]*>([^<]+)</p>', region)
+    assert shown and unescape(shown[1]) == copy["attendance_result"]["required"]
+    assert hidden and unescape(hidden[1]) == copy["attendance_result"]["optional"]
+
+
+def test_stipend_line_names_teaching_assistants(faculty_site):
+    markup = faculty_page(faculty_site, "planner").read_text()
+    assert "Paid teaching assistants more readily meet" in markup
+    assert "teaching faculty" not in markup
+
+
 @pytest.mark.parametrize("screen", ["planner", "class-setup"])
 def test_planning_screens_render_with_controls_locked(faculty_site, screen):
     page = faculty_page(faculty_site, screen)
@@ -192,6 +209,41 @@ def test_grading_contains_draft_and_returned_memos_with_sample_scores(faculty_si
     assert 'aria-live="polite"' in markup
 
 
+def test_returned_rewrite_is_final_and_offers_no_second_rewrite(faculty_site):
+    markup = faculty_page(faculty_site, "grading").read_text()
+    first, rewrite = markup.split('<div id="faculty-rewrite">', 1)
+    rewrite = rewrite.split("</main>", 1)[0]
+    returned = SAMPLE["rewrite"]["result"]["assessment"]["headings"]
+    assert 'data-grade-rewrite="open"' in first and "data-grade-final" not in first
+    assert "data-grade-rewrite=" not in rewrite
+    assert "rewrite is open" not in rewrite.lower() and "one week" not in rewrite
+    assert rewrite.count(">This rewrite score is final.<") == len(returned)
+    for heading in returned:
+        anchor = f'returned-{heading["heading_id"]}'
+        assert re.search(rf'<div class="faculty-status" id="{anchor}-rewrite"><span[^>]*data-grade-final', rewrite)
+        assert re.search(rf'id="{anchor}-score">.*?data-grade-competence="competent"', rewrite, re.S)
+    cap = INSTRUMENT["scale"]["maximum"] - 1
+    assert re.match(rf'<p data-grade-cap[^>]*>A rewrite can score at most {cap}\.</p><div class="faculty-columns">', rewrite)
+
+
+def test_cap_refusal_is_a_labelled_message_beside_each_returned_score(faculty_site):
+    markup = faculty_page(faculty_site, "grading").read_text()
+    first, rewrite = markup.split('<div id="faculty-rewrite">', 1)
+    cap = INSTRUMENT["scale"]["maximum"] - 1
+    refusals = re.findall(
+        r'</select><div class="faculty-refusal" data-grade-refusal hidden>'
+        r'<span[^>]*class="eb-candidate faculty-refusal__label"[^>]*>([^<]+)</span> <span[^>]*>([^<]+)</span></div>', rewrite)
+    assert refusals == [("Score not changed.", f"A rewrite can score at most {cap}.")] * len(
+        SAMPLE["rewrite"]["result"]["assessment"]["headings"])
+    assert "data-grade-refusal" not in first
+    # Routine score changes reach assistive technology without a second visible line.
+    regions = re.findall(r'<p([^>]*)role="status" aria-live="polite"></p>', markup)
+    assert regions and all('class="faculty-announce"' in attrs for attrs in regions)
+    css = (ROOT / "app/demo/tour.css").read_text()
+    rule = re.search(r"\.faculty-announce\s*\{([^}]+)\}", css)
+    assert rule and "clip-path: inset(50%)" in rule[1] and "position: absolute" in rule[1]
+
+
 def test_grading_thresholds_are_supplied_by_the_instrument(faculty_site):
     markup = faculty_page(faculty_site, "grading").read_text()
     thresholds = INSTRUMENT["thresholds"]
@@ -202,7 +254,6 @@ def test_grading_thresholds_are_supplied_by_the_instrument(faculty_site):
     source = (ROOT / "app/demo/faculty-grade.js").read_text()
     assert not re.search(r"(?:[<>]=?|===?)\s*\d+\b", source)
     copy = json.loads((ROOT / "data/copy/faculty.json").read_text())["grading"]
-    assert "{redo_eligible_below}" in copy["window"]
     assert "{rewrite_cap}" in copy["cap"]
 
 

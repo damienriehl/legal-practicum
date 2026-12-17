@@ -30,5 +30,9 @@
     connectChoice('faculty-length', 'data-faculty-deliverables');
   }
 
+  if (document.getElementById('faculty-attendance')) {
+    connectChoice('faculty-attendance', 'data-faculty-attendance-result');
+  }
+
   document.querySelectorAll('main select').forEach((control) => { control.disabled = false; });
 })();

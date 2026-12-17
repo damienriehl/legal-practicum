@@ -21,7 +21,6 @@
   const board = document.querySelector('[data-faculty-grading]');
   const firstPass = document.getElementById('faculty-first-pass');
   const rewriteView = document.getElementById('faculty-rewrite');
-  const capNotice = board.querySelector('[data-grade-cap]');
 
   function showState(card, attribute, value) {
     const states = card.querySelectorAll('[' + attribute + ']');
@@ -29,22 +28,31 @@
     return card.querySelector('[' + attribute + ']:not([hidden])').textContent;
   }
 
+  // A returned rewrite is final, so its card carries one fixed line in place of the two states.
+  function showEligibility(card, rewriteOpen) {
+    const final = card.querySelector('[data-grade-final]');
+    return final ? final.textContent : showState(card, 'data-grade-rewrite', rewriteOpen ? 'open' : 'closed');
+  }
+
   function connectScore(control, rules) {
     const card = control.closest('article');
     const heading = card.querySelector('h3').textContent;
     const live = card.querySelector('[role="status"]');
+    const refusal = card.querySelector('[data-grade-refusal]');
     let previous = control.value;
 
     control.addEventListener('change', () => {
       const result = scoreChange(Number(control.value), rules);
       if (!result) {
         control.value = previous;
-        live.textContent = heading + '. ' + capNotice.textContent;
+        refusal.hidden = false;
+        live.textContent = heading + '. ' + refusal.textContent;
         return;
       }
+      if (refusal) refusal.hidden = true;
       previous = control.value;
       const competence = showState(card, 'data-grade-competence', result.competent ? 'competent' : 'developing');
-      const eligibility = showState(card, 'data-grade-rewrite', result.rewriteOpen ? 'open' : 'closed');
+      const eligibility = showEligibility(card, result.rewriteOpen);
       live.textContent = [heading, control.labels[0].textContent + ' ' + control.selectedOptions[0].text,
         competence, eligibility].join('. ');
     });

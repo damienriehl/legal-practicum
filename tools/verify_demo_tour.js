@@ -248,6 +248,46 @@ async function homeCommentsButton(page, base) {
   await page.evaluate(() => localStorage.removeItem('sonsteng-type-lg'));
 }
 
+// The step title is the page's lead heading, so a framed page's own title must sit clearly beneath it.
+async function assertStepTitleLeads(page, label) {
+  const step = await page.$eval('#tour-heading', (heading) => parseFloat(getComputedStyle(heading).fontSize));
+  const childFrames = page.frames().filter((frame) => frame.parentFrame() === page.mainFrame());
+  let titles = 0;
+  for (const frame of childFrames) {
+    const sizes = await frame.evaluate(() => Object.fromEntries(['h1', 'h2', 'h3'].map((tag) =>
+      [tag, [...document.querySelectorAll(tag)].filter((heading) => heading.getClientRects().length)
+        .map((heading) => parseFloat(getComputedStyle(heading).fontSize))])));
+    titles += sizes.h1.length;
+    for (const size of sizes.h1) {
+      assert(size <= step * 0.9, `${label}: framed title ${size}px against step title ${step}px in ${frame.url()}`);
+    }
+    // Inside the frame the page keeps its own order: title, then sections, then their parts.
+    if (!sizes.h1.length) continue;
+    const title = Math.min(...sizes.h1);
+    const section = sizes.h2.length ? Math.max(...sizes.h2) : null;
+    if (section !== null) {
+      assert(section < title, `${label}: framed h2 ${section}px against framed h1 ${title}px in ${frame.url()}`);
+    }
+    for (const size of sizes.h3) {
+      assert(size < title && (section === null || size < section),
+        `${label}: framed h3 ${size}px against h2 ${section}px and h1 ${title}px in ${frame.url()}`);
+    }
+  }
+  return titles;
+}
+
+// Room a closed native select keeps for its arrow, beyond its padding and border.
+const SELECT_ARROW = 16;
+
+function selectedLabelFits(control) {
+  const style = getComputedStyle(control);
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = style.font;
+  const room = control.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+  return {label: control.selectedOptions[0].text, needs: Math.ceil(pen.measureText(control.selectedOptions[0].text).width), room};
+}
+
 async function checkScreenLayout(page) {
   await page.waitForFunction(() => {
     const frames = [...document.querySelectorAll('.demo-screen')];
@@ -273,6 +313,7 @@ async function checkScreenLayout(page) {
     assert.equal(state.large, await page.evaluate(() => document.documentElement.classList.contains('type-lg')));
   }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await assertStepTitleLeads(page, `${page.viewport().width}px`);
   if (page.viewport().width === 390) {
     assert(await page.$eval('.demo-story', (story) =>
       story.getBoundingClientRect().bottom <= document.querySelector('.demo-screen').getBoundingClientRect().top));
@@ -323,6 +364,17 @@ async function keyboard(page, base) {
       return document.activeElement === link && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
     }), `missing focus or focus ring on ${action}`);
   }
+  // Every control in the framed screen is locked, so the next stop is the frame itself.
+  const resting = await page.$eval('.demo-screen', (frame) => getComputedStyle(frame).outlineColor);
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.activeElement?.matches('.demo-screen'));
+  await page.waitForFunction((resting) => {
+    const style = getComputedStyle(document.activeElement);
+    return style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2 && style.outlineColor !== resting;
+  }, {timeout: 2000}, resting);
+  await page.keyboard.press('Tab');
+  await page.waitForFunction((selector) => document.activeElement?.matches(selector), {}, AFTER('back'));
+  assert.equal(await page.$eval('.demo-screen', (frame) => getComputedStyle(frame).outlineColor), resting);
   await follow(page, NAV('switch'));
   assert.match(page.url(), /\/student\/start-week\//);
   await follow(page, NAV('exit'));
@@ -335,6 +387,18 @@ async function withoutScripts(page, base) {
   await follow(page, '[data-tour-start="student"]');
   assert(await page.$eval('.demo-story .lede', (story) => story.innerText.length > 20));
   await assertAtTop(page, 'first student step without JavaScript');
+  for (const viewport of ARRIVAL_VIEWPORTS) {
+    await page.setViewport(viewport);
+    for (const [persona, steps] of Object.entries(STEPS)) {
+      for (const step of steps) {
+        await go(page, base + stepPath(persona, step));
+        const titles = await assertStepTitleLeads(page, `${step} at ${viewport.width}px without JavaScript`);
+        if (['pick-matter', 'class-setup'].includes(step)) assert.equal(titles, 1);
+      }
+    }
+  }
+  await page.setViewport(ARRIVAL_VIEWPORTS[0]);
+  await go(page, base + stepPath('student', 'start-week'));
   await follow(page, NAV('next'));
   await assertAtTop(page, 'second student step without JavaScript');
   await follow(page, NAV('back'));
@@ -646,6 +710,13 @@ async function facultyPlanning(page, base) {
   const length = '#faculty-length';
   await page.waitForSelector(subject + ':not(:disabled)', {visible: true});
   assert.equal(await page.$eval(subject, (control) => control.selectedOptions[0].text), 'Criminal law and procedure');
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  for (const large of [false, true]) {
+    await page.evaluate((large) => document.documentElement.classList.toggle('type-lg', large), large);
+    const fit = await page.$eval(length, selectedLabelFits);
+    assert(fit.needs + SELECT_ARROW <= fit.room, 'standalone planner cuts off its length label: ' + JSON.stringify(fit));
+  }
+  await page.evaluate(() => document.documentElement.classList.remove('type-lg'));
   const matters = '[data-faculty-subject-result]:not([hidden]) .faculty-matters a';
   async function assertMatterTargets() {
     const heights = await page.$$eval(matters, (links) => links.map((link) => link.getBoundingClientRect().height));
@@ -665,8 +736,16 @@ async function facultyPlanning(page, base) {
   assert((await count()) < semester);
   await go(page, base + '/platform/faculty/class-setup/index.html');
   await page.waitForSelector('#faculty-attendance:not(:disabled)', {visible: true});
+  const attendance = () => page.$$eval('[data-faculty-attendance-result]', (lines) => lines
+    .filter((line) => line.getClientRects().length)
+    .map((line) => [line.dataset.facultyAttendanceResult, line.closest('[aria-live]').getAttribute('aria-live')]));
+  assert.deepEqual(await attendance(), [['required', 'polite']]);
+  const required = await page.$eval('[data-faculty-attendance-result="required"]', (line) => line.innerText);
   await page.select('#faculty-attendance', 'optional');
   assert.equal(await page.$eval('#faculty-attendance', (control) => control.value), 'optional');
+  assert.deepEqual(await attendance(), [['optional', 'polite']]);
+  const optional = await page.$eval('[data-faculty-attendance-result="optional"]', (line) => line.innerText);
+  assert(optional.trim() && optional !== required);
 
   await go(page, base + stepPath('faculty', 'plan-course'));
   const frame = await (await page.$('.demo-screen')).contentFrame();
@@ -683,6 +762,20 @@ async function facultyPlanning(page, base) {
     };
   });
   assert.deepEqual(geometry, {value: 'semester', fits: true, overflow: false});
+  await frame.evaluate(() => document.fonts.ready.then(() => true));
+  for (const large of [false, true]) {
+    await page.evaluate((large) => document.documentElement.classList.toggle('type-lg', large), large);
+    await frame.waitForFunction((large) => document.documentElement.classList.contains('type-lg') === large, {}, large);
+    const fit = await frame.$eval(length, selectedLabelFits);
+    assert(fit.needs + SELECT_ARROW <= fit.room, 'framed planner cuts off its length label: ' + JSON.stringify(fit));
+  }
+  // A locked link goes nowhere, so it must not keep the look of a link.
+  const locked = await frame.$$eval('main a[aria-disabled="true"]', (links) => links.map((link) => {
+    const style = getComputedStyle(link);
+    return style.color === getComputedStyle(link.parentElement).color && style.textDecorationLine === 'none'
+      && getComputedStyle(link, '::after').content === 'none' && !link.hasAttribute('href');
+  }));
+  assert(locked.length >= 5 && locked.every(Boolean), JSON.stringify(locked));
 }
 
 async function facultyGrading(page, base) {
@@ -717,6 +810,14 @@ async function facultyGrading(page, base) {
     assert.equal(status, open ? 'open' : 'closed');
     assert.match(await page.$eval('#faculty-first-pass [role="status"]', (live) => live.textContent),
       open ? /rewrite is open/i : /rewrite closed/i);
+    // The card already shows both states, so the announcement must not print a third line.
+    const live = await page.$eval(score, (control) => {
+      const region = control.closest('article').querySelector('[role="status"]');
+      const box = region.getBoundingClientRect();
+      const style = getComputedStyle(region);
+      return {area: box.width * box.height, clipped: style.clipPath, overflow: style.overflow, position: style.position};
+    });
+    assert.deepEqual(live, {area: 1, clipped: 'inset(50%)', overflow: 'hidden', position: 'absolute'});
   }
 
   await page.reload({waitUntil: 'load'});
@@ -750,11 +851,44 @@ async function facultyGrading(page, base) {
   await page.waitForSelector(returned + ':not(:disabled)', {visible: true});
   await page.waitForSelector('#faculty-first-pass', {hidden: true});
   assert(await page.$eval(score, (control) => control.disabled));
+  // A returned rewrite is final at every score, so no score may offer another rewrite.
+  const returnedCard = () => page.$eval(returned, (control) => {
+    const card = control.closest('article');
+    const refusal = card.querySelector('[data-grade-refusal]');
+    const box = refusal.getBoundingClientRect();
+    const select = control.getBoundingClientRect();
+    const style = getComputedStyle(refusal);
+    return {
+      heading: card.querySelector('h3').innerText,
+      text: card.querySelector('header').innerText,
+      live: card.querySelector('[role="status"]').textContent,
+      refusal: box.height ? refusal.innerText : null,
+      beside: box.top >= select.bottom && box.top - select.bottom <= 16,
+      marked: style.borderLeftStyle === 'solid' && parseFloat(style.borderLeftWidth) >= 4
+        && style.color !== getComputedStyle(card).color
+        && getComputedStyle(refusal.querySelector('.faculty-refusal__label'), '::before').content !== 'none',
+    };
+  });
+  for (const value of [instrument.scale.minimum, cutoff - 1, cutoff]) {
+    if (value > cap) continue;
+    await page.select(returned, String(value));
+    const card = await returnedCard();
+    assert.doesNotMatch(card.text + card.live, /rewrite is open|one week/i);
+    assert.match(card.text, /final/i);
+    assert.match(card.live, /final/i);
+    assert.equal(card.refusal, null);
+  }
+  assert.doesNotMatch(await page.$eval('#faculty-rewrite', (view) => view.innerText), /one week/i);
   const previous = await page.$eval(returned, (control) => control.value);
   await page.select(returned, String(maximum));
   assert.equal(await page.$eval(returned, (control) => control.value), previous);
-  assert.match(await page.$eval('#faculty-rewrite [role="status"]', (live) => live.textContent),
-    new RegExp('at most ' + cap + '\\b', 'i'));
+  const refused = await returnedCard();
+  assert.match(refused.live, new RegExp('^' + refused.heading + '\\. .*at most ' + cap + '\\b', 'i'));
+  assert.match(refused.refusal, new RegExp('at most ' + cap + '\\b', 'i'));
+  assert(!refused.refusal.includes(refused.heading), 'the visible refusal must not repeat the heading name');
+  assert(refused.beside && refused.marked, JSON.stringify(refused));
+  await page.select(returned, previous === String(cap) ? String(cap - 1) : String(cap));
+  assert.equal((await returnedCard()).refusal, null);
   await page.evaluate(() => { location.hash = ''; });
   await page.waitForSelector(score + ':not(:disabled)', {visible: true});
   await page.waitForSelector('#faculty-rewrite', {hidden: true});
@@ -793,6 +927,43 @@ async function facultyOral(page, base) {
   assert.equal(await page.$eval(selector, (control) => +control.value), sample.sections[item]);
   assert.equal(await page.$eval('#oral-letter-grade', (control) => control.value), sample.letter_grade);
   assert.equal(await page.$eval('#oral-critique', (field) => field.value), sample.critique);
+}
+
+// At desktop width the form is the wide column, with the short summary above it and no empty half.
+async function facultyOralLayout(page, base) {
+  await page.setViewport({width: 1280, height: 800});
+  const measure = () => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const criteria = document.querySelector('[data-oral-section] p');
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = getComputedStyle(criteria).font;
+    const average = pen.measureText(criteria.textContent).width / criteria.textContent.length;
+    const [summary, form, main] = [box('.faculty-oral__summary'), box('[data-faculty-oral]'), box('main')];
+    return {
+      stacked: summary.bottom <= form.top,
+      summaryShare: summary.height / form.height,
+      formShare: form.width / main.width,
+      characters: Math.round(criteria.getBoundingClientRect().width / average),
+      scoreBeside: [...document.querySelectorAll('[data-oral-section]')].every((section) =>
+        section.querySelector('select').getBoundingClientRect().left >= section.querySelector('p').getBoundingClientRect().right),
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+    };
+  };
+  await go(page, base + '/platform/faculty/oral/index.html');
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const alone = await page.evaluate(measure);
+  assert(alone.stacked && alone.scoreBeside && !alone.overflow && alone.summaryShare < 0.35
+    && alone.characters >= 55 && alone.characters <= 75, JSON.stringify(alone));
+  await go(page, base + stepPath('faculty', 'oral-exercise'));
+  const frame = await (await page.$('.demo-screen')).contentFrame();
+  await frame.evaluate(() => document.fonts.ready.then(() => true));
+  const framed = await frame.evaluate(measure);
+  assert(framed.stacked && framed.scoreBeside && !framed.overflow && framed.summaryShare < 0.35
+    && framed.formShare > 0.9 && framed.characters >= 45 && framed.characters <= 75, JSON.stringify(framed));
+  await page.setViewport({width: 390, height: 844});
+  await go(page, base + '/platform/faculty/oral/index.html');
+  const phone = await page.evaluate(measure);
+  assert(phone.stacked && !phone.scoreBeside && !phone.overflow, JSON.stringify(phone));
 }
 
 async function facultyOralBack(page, base) {
@@ -852,6 +1023,7 @@ async function facultyWatch(page, base) {
       if (!readOnly) assert(state.locked, step);
       assert.equal(state.first, step === 'grade-submission');
       assert.equal(state.rewrite, step === 'rewrite-cycle');
+      assert.equal(await assertStepTitleLeads(page, `${step} with scripts ${scripts ? 'on' : 'off'}`), 1);
       if (!scripts && step === 'plan-course') {
         const tour = page.url();
         for (const selector of ['.faculty-matters a[href*="m05-dwi-meridian"]', '.faculty-action a']) {
@@ -968,6 +1140,7 @@ async function run() {
     await check('Faculty planner subject and length choices and class attendance', facultyPlanning);
     await check('Faculty grading layout, keyboard scores, rewrite eligibility, cap and reload', facultyGrading);
     await check('Faculty oral scoring targets, totals, incomplete scores and reload', facultyOral);
+    await check('Faculty oral form is the wide column at desktop width, alone and in its frame', facultyOralLayout);
     await check('Browser Back restores the Faculty oral sample after a cached visit', facultyOralBack);
     await check('Faculty frames use locked Watch controls and hide chrome with and without JavaScript', facultyWatch);
     await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);

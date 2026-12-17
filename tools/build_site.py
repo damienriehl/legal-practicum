@@ -2285,7 +2285,12 @@ def build_faculty_planning(corpus, sample):
             + leaf("p", "class_setup.attendance_policy") + leaf("p", "class_setup.materials")
             + faculty_select(leaf, "faculty-attendance", "class_setup.attendance_label",
                              choices("class_setup.attendance", copy["class_setup"]["attendance"]),
-                             "required") + '</section><section class="card">'
+                             "required")
+            + '<div aria-live="polite">'
+            + "".join(leaf("p", "class_setup.attendance_result." + state,
+                           f' data-faculty-attendance-result="{state}"' + ("" if state == "required" else " hidden"))
+                      for state in copy["class_setup"]["attendance"])
+            + '</div></section><section class="card">'
             + leaf("h2", "class_setup.firms") + leaf("p", "class_setup.partners")
             + leaf("p", "class_setup.witnesses") + '</section><section class="card">'
             + leaf("h2", "class_setup.collaboration") + leaf("p", "class_setup.collaboration_policy")
@@ -2416,7 +2421,6 @@ def faculty_copy(corpus, screen):
 def validate_faculty_templates(copy):
     for section, name, fields in (
         ("oral", "total", ("points", "maximum")),
-        ("grading", "window", ("redo_eligible_below",)),
         ("grading", "cap", ("rewrite_cap",)),
     ):
         for field in fields:
@@ -2441,13 +2445,13 @@ def build_faculty_grading(corpus, sample):
     leaf = faculty_copy(corpus, "grading")
     copy = corpus["copy"]["faculty"]["grading"]
 
-    def score_summary(anchor, score):
+    def score_summary(anchor, score, *, final=False):
         control = faculty_select(leaf, anchor + "-input", "grading.score",
                                  choices, str(score), heading=anchor + "-label", edit_options=False)
         rows = []
         for field, states, active in (
                 ("competence", ("competent", "developing"), "competent" if score >= competence else "developing"),
-                ("rewrite", ("open", "closed"), "open" if score < redo_below else "closed")):
+                ("rewrite", () if final else ("open", "closed"), "open" if score < redo_below else "closed")):
             options = []
             for state in states:
                 hidden = "" if state == active else " hidden"
@@ -2455,8 +2459,18 @@ def build_faculty_grading(corpus, sample):
                 options.append(leaf("span", "grading." + path,
                                     f' class="eb-candidate" data-grade-{field}="{state}"{hidden}'))
             suffix = "score" if field == "competence" else field
+            if final and field == "rewrite":
+                # A returned rewrite is the one rewrite the rule allows.
+                options.append(leaf("span", "grading.rewrite_final", ' class="eb-candidate" data-grade-final'))
             rows.append(f'<div class="faculty-status" id="{anchor}-{suffix}">{"".join(options)}</div>')
-        return control + "".join(rows) + '<p role="status" aria-live="polite"></p>'
+        refusal = ""
+        if final:
+            refusal = ('<div class="faculty-refusal" data-grade-refusal hidden>'
+                       + leaf("span", "grading.refused", ' class="eb-candidate faculty-refusal__label"') + " "
+                       + leaf("span", "grading.cap", ' class="eb-candidate"', fields={"rewrite_cap": cap})
+                       + '</div>')
+        return (control + refusal + "".join(rows)
+                + '<p class="faculty-announce" role="status" aria-live="polite"></p>')
 
     def memo(excerpt, title):
         return ('<section class="faculty-memo">' + leaf("h2", "grading." + title)
@@ -2467,7 +2481,7 @@ def build_faculty_grading(corpus, sample):
         return ('<section class="faculty-feedback">' + leaf("h2", "grading." + title)
                 + render_assessment_cards(
                     excerpt["result"], view, labels, copy, competence, redo_below, scale["maximum"],
-                    score_summary=score_summary,
+                    score_summary=lambda anchor, score: score_summary(anchor, score, final=view == "returned"),
                     observation_label=lambda name: leaf("p", f"grading.{name}", ' class="card__meta"'))
                 + '</section>')
 
@@ -2479,7 +2493,6 @@ def build_faculty_grading(corpus, sample):
             '<div id="faculty-first-pass" class="faculty-columns">'
             + memo(first, "memo") + feedback(first, "original", "draft_feedback")
             + '</div><div id="faculty-rewrite">'
-            + leaf("p", "grading.window", fields={"redo_eligible_below": redo_below})
             + leaf("p", "grading.cap", ' data-grade-cap', fields={"rewrite_cap": cap})
             + '<div class="faculty-columns">'
             + memo(first, "memo") + memo(rewrite, "returned_memo") + '</div>'
@@ -2518,14 +2531,14 @@ def build_faculty_oral(corpus, sample):
     maximum = len(oral["sections"]) * scale["maximum"]
     choices = [("", "oral.unscored", copy["unscored"])] + faculty_score_choices(corpus, scale)
     grades = [(value, "oral.grades." + value, label) for value, label in copy["grades"].items()]
-    body = ('<div class="faculty-columns"><section class="card">'
+    body = ('<div class="faculty-oral"><section class="card faculty-oral__summary"><div>'
             + leaf("h2", "oral.summary_heading") + leaf("p", "oral.performance_summary")
-            + leaf("h3", "oral.scale_heading"))
+            + '</div><div>' + leaf("h3", "oral.scale_heading"))
     for name, number, value in (("top", "maximum", scale["maximum"]),
                                 ("middle", "middle", (scale["minimum"] + scale["maximum"]) // 2),
                                 ("bottom", "minimum", scale["minimum"])):
         body += leaf("p", "oral.scale." + name, fields={number: value})
-    body += (f'</section><form class="card" autocomplete="off" data-faculty-oral '
+    body += (f'</div></section><form class="card" autocomplete="off" data-faculty-oral '
              f'data-total-maximum="{maximum}" data-total-template="{esc(copy["total"])}">'
              + leaf("h2", "oral.form_heading") + f'<p>{esc(oral["exercise"])}</p>')
     for name, points in oral["sections"].items():
@@ -2536,9 +2549,10 @@ def build_faculty_oral(corpus, sample):
         body += (f'<section data-oral-section="{name}">'
                  + leaf("h3", path + ".heading", f' id="{heading}"')
                  + leaf("p", path + ".criteria", f' id="{criteria}"')
+                 + '<div class="faculty-oral__score">'
                  + faculty_select(leaf, control, "oral.score", choices, str(points), heading=heading,
                                   description=criteria, control_attrs=" data-oral-score", edit_options=False)
-                 + '</section>')
+                 + '</div></section>')
     body += (leaf("h3", "oral.total_heading")
              + '<div class="faculty-status" data-oral-total role="status" aria-live="polite">'
              + leaf("span", "oral.total", ' class="eb-candidate" data-oral-complete',

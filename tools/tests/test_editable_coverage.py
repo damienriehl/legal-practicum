@@ -424,7 +424,6 @@ class NewCoverageTest(unittest.TestCase):
             "rewrite_cap": build_site.assessment_rewrite_cap(instrument),
         }
         faculty_fields = {
-            "grading.window": {"redo_eligible_below": rewrite_rules["redo_eligible_below"]},
             "grading.cap": {"rewrite_cap": rewrite_rules["rewrite_cap"]},
             "standing.points": {"maximum": sample["class_standing"]["points_possible"]},
             "oral.total": {"points": oral["point_total"], "maximum": len(oral["sections"]) * scale["maximum"]},
