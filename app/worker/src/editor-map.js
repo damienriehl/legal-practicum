@@ -20,6 +20,7 @@ export const MAP_VERSION = EDITOR_MAP.spine_build_id || "";
 // json_add validation reads. Build-time truth from compute_scope_index's
 // sibling FACTS_INDEX in build_site.py.
 export const EDITOR_MAP_FACTS = EDITOR_MAP.facts || {};
+export const DEMO_STEP_IDS = new Set(EDITOR_MAP.demo_steps || []);
 export const INSTRUCTOR_VERSION = INSTRUCTOR_BUNDLE.spine_build_id || "";
 
 // ---- Page-path allowlist (proxy SSRF guard) ---------------------------------

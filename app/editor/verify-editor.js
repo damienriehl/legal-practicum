@@ -294,6 +294,27 @@ async function run() {
     await john.evaluate(() => Array.from(document.querySelectorAll('.editor-banner button')).find(b => b.textContent === 'Help').click());
     assert('J R4 help without configured contact at ' + width,
       await john.$eval('.editor-help', n => !n.hidden && n.textContent.includes('Leave a comment - Damien reads every one.')));
+    await john.evaluate(() => Array.from(document.querySelectorAll('.editor-banner button')).find(b => b.textContent === 'Help').focus());
+    await john.keyboard.press('Tab');
+    assert('Reviewer comments has an accessible target, focus ring, and contrast at ' + width,
+      await john.$eval('.editor-help', panel => {
+        const link = panel.querySelector('a[href="/edit/reviewer-comments"]');
+        if (!link) return false;
+        const target = link.getBoundingClientRect();
+        const style = getComputedStyle(link);
+        function luminance(color) {
+          const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(Number).map(value => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return r * 0.2126 + g * 0.7152 + b * 0.0722;
+        }
+        const background = luminance(getComputedStyle(panel.closest('.editor-banner')).backgroundColor);
+        const foreground = luminance(style.color);
+        return link.textContent === 'Reviewer comments' && target.height >= 44 && target.width >= 44 &&
+          document.activeElement === link && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 &&
+          (foreground + 0.05) / (background + 0.05) >= 4.5;
+      }));
     await john.waitForSelector('.editor-banner .segmented-toggle button:first-child', { visible: true });
     await john.evaluate(() => document.querySelector('.editor-banner .segmented-toggle button:first-child').click());
     await john.reload({ waitUntil: 'load' });
@@ -649,6 +670,11 @@ async function run() {
       studentView.outline !== 'none' &&
       studentView.href === 'https://sonsteng-dev.damienriehl.com/platform/matters/m05-dwi-meridian/',
       JSON.stringify(studentView));
+    assert('Edit-scope admins can open Reviewer comments from the banner',
+      await page.$eval('.editor-banner', banner => {
+        const link = banner.querySelector('a[href="/edit/reviewer-comments"]');
+        return link?.textContent === 'Reviewer comments' && link.getClientRects().length > 0;
+      }));
     // C4 (revised 2026-07-27): the explanation used to stand permanently under
     // every formatted block — the same sentence repeated dozens of times down a
     // matter packet. It now travels with the control that can act on it: the

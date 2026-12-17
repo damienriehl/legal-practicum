@@ -6,6 +6,7 @@
   const endHeading = document.getElementById('tour-end-heading');
 
   function focusHeading() {
+    if (location.hash === '#tour-comments') return;
     const completion = location.hash === '#tour-end' && endHeading;
     (completion || heading).focus({preventScroll: true});
   }

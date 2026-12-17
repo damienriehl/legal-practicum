@@ -377,3 +377,53 @@ def test_templates_intro_uses_plain_assessment_sentence(built_tour):
     site, _ = built_tour
     templates = (site / "templates/index.html").read_text(encoding="utf-8")
     assert "Each includes a note on assessment and feedback." in templates
+
+
+def test_comment_form_on_all_fourteen_steps(built_tour):
+    site, bundle = built_tour
+    pages = [(f"demo/{path}/{step}/index.html", step) for path, steps in PATHS.items()
+             for step in steps]
+    assert sorted(bundle.get("demo_steps", [])) == sorted(step for _, step in pages)
+    for rel, step in pages:
+        page = Tags(site / rel)
+        assert len([details for details in page.tags["details"]
+                    if details.get("id") == "tour-comments"]) == 1
+        [form] = [form for form in page.tags["form"] if form.get("data-reviewer-comments") == step]
+        assert "hidden" in form
+        [text] = [field for field in page.tags["textarea"] if field.get("name") == "text"]
+        assert text["maxlength"] == "1000" and "required" in text
+        [name] = [field for field in page.tags["input"] if field.get("name") == "name"]
+        assert name["maxlength"] == "80" and "required" not in name
+
+
+def test_comment_script_off_message_and_end_links(built_tour):
+    site, _ = built_tour
+    for path, steps in PATHS.items():
+        for step in steps:
+            markup = (site / "demo" / path / step / "index.html").read_text()
+            assert "Sending a comment needs JavaScript." in markup
+            assert "A comment form is planned for this tour." not in markup
+        last = Tags(site / "demo" / path / steps[-1] / "index.html")
+        assert any(link.get("href") == "#tour-comments" for link in last.tags["a"])
+
+
+def test_comment_copy_has_one_editor_entry_per_leaf_on_each_step(built_tour):
+    _, bundle = built_tour
+    repo = Path(__file__).resolve().parents[2]
+    copy = json.loads((repo / "data/copy/demo.json").read_text())["comments"]
+    for path, steps in PATHS.items():
+        for step in steps:
+            page = f"demo/{path}/{step}/index.html"
+            refs = [block["json_path"] for block in bundle["pages"][page]
+                    if block["source_ref"].startswith("data/copy/demo.json#comments.")]
+            expected = {"comments." + leaf for leaf in copy if leaf != "end_link"}
+            if step == steps[-1]:
+                expected.add("comments.end_link")
+            assert len(refs) == len(expected)
+            assert set(refs) == expected
+
+
+def test_comment_script_never_uses_browser_storage(built_tour):
+    site, _ = built_tour
+    script = (site / "demo/reviewer-comments.js").read_text()
+    assert not re.search(r"\b(?:localStorage|sessionStorage|cookie|cookieStore|indexedDB)\b", script)

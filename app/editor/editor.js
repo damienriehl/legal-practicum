@@ -2234,6 +2234,13 @@
     histLink.setAttribute('title', 'Redline change history for every document');
     if (IS_ADMIN) banner.appendChild(histLink);
 
+    var commentsLink;
+    if (MAP_ISLAND.page) {
+      commentsLink = el('a', 'editor-banner__comments', 'Reviewer comments');
+      commentsLink.setAttribute('href', '/edit/reviewer-comments');
+      if (IS_ADMIN) banner.appendChild(commentsLink);
+    }
+
     // U8: the request-level verb — "ask for a bigger change in your own words".
     // Every scoped change waits for Damien (R6/KD3), and the dialog says so.
     var bigBtn = el('button', 'editor-banner__bigger', IS_ADMIN ? 'Bigger change…' : 'Suggest a bigger change');
@@ -2247,6 +2254,7 @@
       var panel = el('div', 'editor-help'); panel.hidden = true;
       panel.appendChild(el('p', null, 'EDIT changes the words in a paragraph. COMMENT leaves a note for Damien. You cannot break anything.'));
       panel.appendChild(el('p', null, HELP_CONTACT || 'Leave a comment - Damien reads every one.'));
+      if (commentsLink) panel.appendChild(commentsLink);
       help.setAttribute('aria-expanded', 'false');
       help.addEventListener('click', function () { panel.hidden = !panel.hidden; help.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true'); });
       banner.appendChild(help); banner.appendChild(panel);
