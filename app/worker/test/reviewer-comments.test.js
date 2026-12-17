@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { worker, EditorStore, durableObject } from "./coverage-runtime-helper.mjs";
 import { mintSession } from "../src/session.js";
@@ -19,12 +20,14 @@ async function fixture(t, overrides = {}) {
   const store = await durableObject(EditorStore);
   t.after(store.close);
   const verifications = [];
+  const verifiedIps = [];
   const claims = new Map();
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(url, "https://challenges.cloudflare.com/turnstile/v0/siteverify");
     const fields = new URLSearchParams(options.body);
     const token = fields.get("response");
     verifications.push(token);
+    verifiedIps.push(fields.get("remoteip"));
     const claim = claims.get(token);
     claims.delete(token);
     return Response.json(claim || { success: false });
@@ -65,7 +68,7 @@ async function fixture(t, overrides = {}) {
   }), env);
   const readAsEditor = (path = READING) => get(path, { Authorization: "Bearer " + EDIT_TOKEN });
   const query = (sql) => store.sql.exec(sql).toArray();
-  return { post, request, issueToken, get, preflight, readAsEditor, query, verifications, store };
+  return { post, request, issueToken, get, preflight, readAsEditor, query, verifications, verifiedIps, store };
 }
 
 async function error(response, status, code, message) {
@@ -250,14 +253,59 @@ test("per-visitor and shared attempt ceilings bound verification even for failed
   assert.equal((await f.post()).status, 201);
 });
 
-test("comments require a valid edge IP and count equivalent IPv6 spellings together", async (t) => {
+test("addresses in one IPv6 /64 share an attempt ceiling before the site ceiling", async (t) => {
+  const f = await fixture(t, {
+    REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR: "1",
+    REVIEWER_COMMENTS_ATTEMPTS_PER_SITE: "2",
+  });
+  f.store.object.core.now = () => Date.parse("2026-12-17T12:00:00Z");
+  const invalid = { token: "invalid" };
+  assert.equal((await f.post(invalid, { ip: "2001:db8:0:1::1" })).status, 403);
+  await error(await f.post(invalid, { ip: "2001:db8:0:1:1::2" }), 429,
+    "attempt_limited", "Too many attempts. Try again in a few minutes.");
+  assert.equal((await f.post({}, { ip: "2001:db8:0:2::1" })).status, 201);
+  assert.deepEqual(f.verifiedIps, ["2001:db8:0:1::1", "2001:db8:0:2::1"]);
+});
+
+test("comments require a valid edge IP and share the daily ceiling within an IPv6 /64", async (t) => {
   const f = await fixture(t, { REVIEWER_COMMENTS_PER_VISITOR_DAY: "1" });
   for (const ip of [null, "invalid", "192.0.2.12, 192.0.2.13", "[2001:db8::1]", "fe80::1%eth0"]) {
     await error(await f.post({}, { ip, forwarded: IP }), 403, "turnstile_failed", "The human check failed. Try again.");
   }
   assert.deepEqual(f.verifications, []);
-  assert.equal((await f.post({}, { ip: "2001:DB8::1" })).status, 201);
-  await error(await f.post({}, { ip: "2001:0db8:0:0:0:0:0:1" }), 429, "rate_limited", "The daily comment limit has been reached.");
+  assert.equal((await f.post({}, { ip: "2001:DB8::2:0:0:0:1" })).status, 201);
+  await error(await f.post({}, { ip: "2001:0db8:0:2:0:0:0:1" }), 429, "rate_limited", "The daily comment limit has been reached.");
+  await error(await f.post({}, { ip: "2001:db8::2:3:4:5:6" }), 429, "rate_limited", "The daily comment limit has been reached.");
+  assert.equal((await f.post({}, { ip: "2001:db8::3:0:0:0:1" })).status, 201);
+});
+
+test("default visitor limits allow 40 attempts per two minutes and 60 comments per UTC day", async (t) => {
+  const f = await fixture(t);
+  let now = Date.parse("2026-12-17T12:00:00Z");
+  f.store.object.core.now = () => now;
+  for (let i = 0; i < 40; i++) assert.equal((await f.post()).status, 201, "Comment " + (i + 1));
+  now += 119999;
+  await error(await f.post(), 429, "attempt_limited", "Too many attempts. Try again in a few minutes.");
+  now += 1;
+  for (let i = 40; i < 60; i++) assert.equal((await f.post()).status, 201, "Comment " + (i + 1));
+  await error(await f.post(), 429, "rate_limited", "The daily comment limit has been reached.");
+});
+
+test("all Worker environments set the review class limits", () => {
+  const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")
+    .replace(/^\s*\/\/.*$/gm, ""));
+  const limits = {
+    REVIEWER_COMMENTS_PER_VISITOR_DAY: "60",
+    REVIEWER_COMMENTS_PER_SITE_DAY: "300",
+    REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS: "120",
+    REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR: "40",
+    REVIEWER_COMMENTS_ATTEMPTS_PER_SITE: "600",
+  };
+  for (const [environment, { vars }] of Object.entries({ default: config, ...config.env })) {
+    for (const [name, value] of Object.entries(limits)) {
+      assert.equal(vars[name], value, environment + " " + name);
+    }
+  }
 });
 
 test("only a verified comment action for the requesting hostname can post", async (t) => {

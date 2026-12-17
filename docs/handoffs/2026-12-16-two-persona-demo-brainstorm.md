@@ -16,6 +16,7 @@ Damien reviewed John's and Abby's December correspondence and the Dec 9 call, th
 
 Run `ce-work` on `docs/plans/2026-12-16-0735-feat-two-persona-demo-plan.md` for PR3 (U10–U12).
 
+- **In progress (2026-12-17).** PR3 is being built as two branches from `main` at `eede1601`: `feat/demo-pr3-comments` (reviewer comments, U10) and `feat/demo-pr3-live-ai` (spend counter, models, key safety, U11; Try mode, U12, follows on it). Each ships as its own pull request after the full preflight and a Codex review. Review verdicts and worker reports are in each worktree's untracked `.codex-out/`. Until both merge, check `git branch -r` for these branches before starting PR3 work again.
 - **Order.** Build U11 (spend counter, models, key safety) and U10 (reviewer comments) first; U12 (Try mode) depends on U11.
 - **Worker deploys are live for production.** One Worker serves DEV and production. Run the Worker tests before every Worker deploy.
 - **Implementation waves.** Assign implementation to Codex workers in a worktree. Have the host rerun every gate.

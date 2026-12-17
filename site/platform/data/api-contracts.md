@@ -47,12 +47,12 @@ success and errors. Other origins receive 403 without CORS headers.
 
 The JSON body is limited to 16 KiB. A new post or a matching retry returns
 `201 {"ok":true}`. Every attempt requires a valid Cloudflare connecting IP.
-The store uses a namespaced HMAC of that IP for both visitor limits. Incoming
-requests consume a short-window attempt slot before Siteverify with a ceiling
-per visitor and one shared across the public origins. Accepted comments
-consume a daily slot in the same SQLite transaction that stores the comment.
-A matching retry with a fresh token returns success without consuming another
-daily slot or creating another row.
+The store uses a namespaced HMAC of the IPv4 address or IPv6 /64 prefix for
+both visitor limits. Incoming requests consume a short-window attempt slot
+before Siteverify with a ceiling per visitor and one shared across the public
+origins. Accepted comments consume a daily slot in the same SQLite transaction
+that stores the comment. A matching retry with a fresh token returns success
+without consuming another daily slot or creating another row.
 
 | HTTP | Code | Condition |
 | --- | --- | --- |
@@ -69,9 +69,9 @@ daily slot or creating another row.
 Errors use `{"error":{"code":"…","message":"…"}}`. A rejected preflight has
 an empty body. The configurable positive integer limits are
 `REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS` (120 by default, up to 3,600),
-`REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR` (12 per window),
-`REVIEWER_COMMENTS_ATTEMPTS_PER_SITE` (120 per window),
-`REVIEWER_COMMENTS_PER_VISITOR_DAY` (10), and
+`REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR` (40 per window),
+`REVIEWER_COMMENTS_ATTEMPTS_PER_SITE` (600 per window),
+`REVIEWER_COMMENTS_PER_VISITOR_DAY` (60), and
 `REVIEWER_COMMENTS_PER_SITE_DAY` (300). Attempt counters expire at the window
 boundary and daily visitor counters expire at midnight UTC.
 

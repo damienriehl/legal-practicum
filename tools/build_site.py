@@ -4854,6 +4854,8 @@ def write_build_stamp(spine_build_id):
 _HREF_RE = re.compile(r'(?:href|src)="([^"]+)"')
 _MD_DEST_RE = re.compile(r"\[[^\]\n]+\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)")
 _MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", re.M | re.S)
+# Indented code starts at the document start or after a blank line.
+_MD_INDENTED_CODE_RE = re.compile(r"(?:\A|^[ \t]*\n)(?:^ {4}[^\n]*(?:\n|$))+", re.M)
 
 # The site is otherwise fully self-contained. Turnstile is the only sanctioned
 # external runtime dependency; the CC BY and public source-repository URLs are
@@ -4893,8 +4895,12 @@ def check_links():
         with open(page, "r", encoding="utf-8") as fh:
             content = fh.read()
         markdown_page = page.endswith(".md")
-        urls = (_MD_DEST_RE.findall(_INLINE_CODE.sub("", _MD_FENCE_RE.sub("", content)))
-                if markdown_page else _HREF_RE.findall(content))
+        if markdown_page:
+            prose = _MD_FENCE_RE.sub("", content)
+            prose = _MD_INDENTED_CODE_RE.sub("\n", prose)
+            urls = _MD_DEST_RE.findall(_INLINE_CODE.sub("", prose))
+        else:
+            urls = _HREF_RE.findall(content)
         for url in urls:
             if url.startswith(("http://", "https://", "mailto:", "data:", "javascript:")):
                 if url.startswith(("http://", "https://")) and not url.startswith(_EXTERNAL_ALLOW):

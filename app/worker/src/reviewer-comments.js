@@ -26,6 +26,17 @@ function trustedIp(request) {
   return version === 6 ? new URL("http://[" + ip + "]/").hostname.slice(1, -1) : ip;
 }
 
+function visitorAddress(ip) {
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const suffix = tail ? tail.split(":") : [];
+    groups.push(...Array(8 - groups.length - suffix.length).fill("0"), ...suffix);
+  }
+  return groups.slice(0, 4).join(":") + "::/64";
+}
+
 export async function reviewerCommentEndpoint(request, env, origin) {
   if (!origin) return errorEnvelope("origin_forbidden", "Origin not allowed.", 403);
   const parsed = await readBoundedJson(request, MAX_REQUEST_BYTES);
@@ -59,12 +70,12 @@ export async function reviewerCommentEndpoint(request, env, origin) {
   if (!ip) return errorEnvelope("turnstile_failed", CHECK_FAILED, 403);
 
   try {
-    const visitorHash = await hmacHex(env.SESSION_SIGNING_KEY, "reviewer-comments:" + ip);
+    const visitorHash = await hmacHex(env.SESSION_SIGNING_KEY, "reviewer-comments:" + visitorAddress(ip));
     const store = env.EDITOR.getByName("global-v1");
     const attempt = await store.reserveReviewerCommentAttempt(visitorHash, {
       windowMs: ceiling(env.REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS, 120, 3600) * 1000,
-      perVisitor: ceiling(env.REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR, 12),
-      perSite: ceiling(env.REVIEWER_COMMENTS_ATTEMPTS_PER_SITE, 120),
+      perVisitor: ceiling(env.REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR, 40),
+      perSite: ceiling(env.REVIEWER_COMMENTS_ATTEMPTS_PER_SITE, 600),
     });
     if (!attempt.ok) return errorEnvelope("attempt_limited", ATTEMPT_LIMIT, 429);
 
@@ -79,7 +90,7 @@ export async function reviewerCommentEndpoint(request, env, origin) {
       test: body.text.startsWith("[test]"), visitorHash,
       submissionId: body.submissionId?.toLowerCase() || null,
     }, {
-      perVisitor: ceiling(env.REVIEWER_COMMENTS_PER_VISITOR_DAY, 10),
+      perVisitor: ceiling(env.REVIEWER_COMMENTS_PER_VISITOR_DAY, 60),
       perSite: ceiling(env.REVIEWER_COMMENTS_PER_SITE_DAY, 300),
     });
     if (result.conflict) return errorEnvelope("validation_error", "Invalid comment request.", 400);
