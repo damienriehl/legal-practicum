@@ -14,6 +14,8 @@
 // SECURITY: this module NEVER logs. Request headers/urls carry API keys (hosted
 // or the user's BYOK key) and must not reach any logging path.
 
+import { utcDay } from "../session.js";
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -82,12 +84,14 @@ export async function completeWithRetry(
     } catch {
       return { ok: false, kind: "upstream", status: res.status };
     }
+    const completedDay = hosted ? utcDay() : undefined;
     try {
       const { text, usage, stop_reason, usageMetadata } = parseResp(data);
       return {
         ok: true,
         text,
         usage: usage || {},
+        ...(completedDay ? { completedDay } : {}),
         ...(stop_reason ? { stop_reason } : {}),
         ...(usageMetadata ? { usageMetadata } : {}),
       };

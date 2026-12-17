@@ -595,14 +595,20 @@ test("midnight UTC carries hosted chat reservations and fences their finalizers"
 
 test("upgrading a ledger at midnight preserves the existing charge and opens a fresh admission", () => {
   const core = makeCore(() => new Date("2026-08-21T00:00:00Z"));
+  core.sql.exec("DROP INDEX chat_hold_expiry");
+  core.sql.exec("ALTER TABLE sessions DROP COLUMN last_expires_at");
   core.sql.exec("ALTER TABLE sessions DROP COLUMN last_admission_id");
   core.sql.exec("INSERT INTO budget VALUES (1,'2026-08-20',5,0)");
-  core.sql.exec("INSERT INTO sessions VALUES ('old','2026-08-20',1,'old-turn',5,'public',NULL)");
+  core.sql.exec(`INSERT INTO sessions (sid,day,turns,last_turn_id,last_reserve,last_pool) VALUES
+    ('old','2026-08-20',1,'old-turn',5,'public'),
+    ('own-key','2026-08-21',1,'own-key-turn',0,'public')`);
 
   core.initSchema();
+  assert.equal(core.preflight("own-key", { ...BASE, turnId: "own-key-turn", skipBudget: true }).ok, true);
   assert.equal(spent(core), 5);
   const admission = core.preflight("old", { ...BASE, turnId: "fresh-turn" });
   assert.ok(admission.admissionId);
   assert.equal(admission.turn, 1);
-  assert.equal(spent(core), 10);
+  assert.equal(spent(core), 5);
+  assert.equal(core._one("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").public_cents, 5);
 });

@@ -109,9 +109,10 @@ for (const successful of [true, false]) test(`fragmented Anthropic stream ${succ
     const usage = { input_tokens: 10_000, output_tokens: 500 };
     const wire = frame({ type: 'message_start', message: { usage: { input_tokens: usage.input_tokens } } })
       + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'A measured answer 🦉' } })
-      + frame({ type: 'message_delta', usage: { output_tokens: usage.output_tokens } })
+      + frame({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: usage.output_tokens } })
       + frame(successful ? { type: 'message_stop' } : { error: { message: 'provider interrupted' } });
     const events = await consume(wire.replaceAll('\n', '\r\n').trimEnd(), {
+      hosted: true,
       onSettle: async (payload, actual) => core.settle('stream-session', actual, pre.admissionId, payload, "claude-haiku-4-5"),
       onFailure: async (actual, _text, { usageComplete }) => core.fail('stream-session', actual, pre.admissionId, options.personaId, "claude-haiku-4-5", !usageComplete),
     }, true);

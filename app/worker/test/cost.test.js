@@ -17,10 +17,9 @@ test("Haiku 5.5 prices the entire request at the higher tier above 100,000 promp
   };
   assert.equal(centsForUsage("claude-haiku-5-5", usage), 2);
   for (const field of ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
-    assert.equal(centsForUsage("claude-haiku-5-5", { ...usage, [field]: usage[field] + 1 }), 10);
+    assert.equal(centsForUsage("claude-haiku-5-5", { ...usage, [field]: usage[field] - 1 }), 2, `99,999 prompt tokens (${field})`);
+    assert.equal(centsForUsage("claude-haiku-5-5", { ...usage, [field]: usage[field] + 1 }), 10, `100,001 prompt tokens (${field})`);
   }
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 100_000, 20_000), 3);
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 100_001, 20_000), 12);
 });
 
 test("Haiku 4.5 pinned and alias rates agree, and no unknown model is priced", () => {
@@ -38,11 +37,13 @@ test("input bound covers the exact serialized request in UTF-8 plus framing", ()
   };
   const wire = JSON.stringify(body);
   assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire, "utf8") + 64);
-  const short = JSON.stringify({ ...body, system: "x" });
-  const below = JSON.stringify({ ...body, system: "x".repeat(100_000 - 64 - Buffer.byteLength(short) + 1) });
-  const above = JSON.stringify({ ...JSON.parse(below), system: JSON.parse(below).system + "x" });
-  // A provider fixture reports 100,001 tokens independently of the estimator.
-  const actual = centsForUsage("claude-haiku-5-5", { input_tokens: 1, cache_creation_input_tokens: 100_000, output_tokens: 300 });
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", hostedInputTokenUpperBound(below), 300), 2);
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", hostedInputTokenUpperBound(above), 300), actual);
+
+  const emptySystem = JSON.stringify({ ...body, system: "" });
+  const baseBound = Buffer.byteLength(emptySystem, "utf8") + 64;
+  for (const [expectedBound, expectedCents] of [[89_999, 2], [90_000, 2], [90_001, 6]]) {
+    const request = JSON.stringify({ ...body, system: "x".repeat(expectedBound - baseBound) });
+    const bound = hostedInputTokenUpperBound(request);
+    assert.equal(bound, expectedBound);
+    assert.equal(worstCaseReserveCents(body.model, bound, body.max_tokens), expectedCents, `${bound}-token bound`);
+  }
 });

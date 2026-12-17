@@ -18,7 +18,18 @@ export class BudgetCounter extends DurableObject {
     this.core = new BudgetCore(ctx.storage.sql);
     ctx.blockConcurrencyWhile(async () => {
       ctx.storage.transactionSync(() => this.core.initSchema());
+      await this._scheduleHoldExpiry();
     });
+  }
+
+  async _scheduleHoldExpiry() {
+    const expiresAt = this.core.nextHoldExpiry();
+    if (expiresAt !== null) await this.ctx.storage.setAlarm(expiresAt);
+  }
+
+  async alarm() {
+    this.ctx.storage.transactionSync(() => this.core.sweepExpired());
+    await this._scheduleHoldExpiry();
   }
 
   mint(ipHash, opts) {
@@ -26,15 +37,17 @@ export class BudgetCounter extends DurableObject {
   }
 
   preflight(sid, opts) {
-    return this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
+    const result = this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
+    if (result.ok && !result.replay && !opts.skipBudget) this.ctx.waitUntil(this._scheduleHoldExpiry());
+    return result;
   }
 
-  settle(sid, usage, admissionId, result, model, retainReserve) {
-    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, admissionId, result, model, retainReserve));
+  settle(sid, usage, admissionId, result, model, retainReserve, completedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, admissionId, result, model, retainReserve, completedDay));
   }
 
-  fail(sid, usage, admissionId, personaId, model, retainReserve) {
-    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, admissionId, personaId, model, retainReserve));
+  fail(sid, usage, admissionId, personaId, model, retainReserve, completedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, admissionId, personaId, model, retainReserve, completedDay));
   }
 
   committedTurnsForPersona(sid, personaId) {
@@ -46,10 +59,12 @@ export class BudgetCounter extends DurableObject {
   }
 
   reserveOneShot(id, opts) {
-    return this.core.reserveOneShot(id, opts);
+    const result = this.ctx.storage.transactionSync(() => this.core.reserveOneShot(id, opts));
+    if (result.ok) this.ctx.waitUntil(this._scheduleHoldExpiry());
+    return result;
   }
 
-  settleOneShot(id, usage, retainReserve, model) {
-    return this.core.settleOneShot(id, usage, retainReserve, model);
+  settleOneShot(id, usage, retainReserve, model, completedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.settleOneShot(id, usage, retainReserve, model, completedDay));
   }
 }

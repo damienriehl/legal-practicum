@@ -25,10 +25,13 @@ The normalized SSE event contract is provider-independent:
 
 - `delta` carries `{ "text": "..." }`.
 - `done` carries the same successful reply payload as the JSON path, after
-  terminal provider usage and server-side budget settlement complete.
+  the provider completion marker and server-side settlement. Hosted settlement
+  uses terminal accounting when valid and the full reservation when usage is unknown.
 - `error` carries a Worker-owned `{ "message": "..." }`. A refusal or a completed
   answer with no visible text also includes `"code": "model_refusal"`. Transport,
   provider, and unconfirmed settlement failures emit no `done` and store no partial replay.
+- If the browser disconnects from a hosted stream, the Worker keeps reading
+  the provider response in the background under the same fetch deadline.
 
 ### Live DEV streaming verification
 
@@ -426,10 +429,18 @@ seven-point feedback and the legacy critique. `PUBLIC_BUDGET_CENTS` (500) and
 the corresponding pool. Missing or malformed caps and unpriced models return
 `503 upstream_unavailable` before contacting the provider. Both pools share a
 hard combined allowance of 500 cents per UTC day. Before each hosted POST the
-Worker reserves the worst-case cost of the serialized request, including retries.
-Unresolved reservations count against the next day if they cross midnight.
-Settlement uses complete provider usage or releases a confirmed rejection.
-Unconfirmed spend retains its reservation.
+Worker uses serialized UTF-8 bytes plus 64 as the prompt token bound and
+reserves the higher Haiku 5.5 rate above 90,000 tokens. Settlement uses the
+provider's actual rate and complete usage, the full reservation when usage is
+unknown, or zero for a confirmed rejection.
+
+Unresolved holds count against the next day at midnight. The Worker settles a
+response observed complete on its reservation day against that day and releases
+any carry. A boundary call without a confirmed completion day remains charged
+conservatively. The spend counter sweeps 15-minute holds on alarm and admission,
+booking the full amount on the reservation day and releasing the carry and chat
+replay slot. Each POST, including a retry, has its own 60-second fetch deadline
+and hold. Admission must leave enough time for the full fetch deadline.
 
 Secrets (set with `wrangler secret put`, never in source): `SESSION_SIGNING_KEY`,
 `DEMO_BYPASS_TOKEN`, `TURNSTILE_SECRET` (the Turnstile verification secret — the

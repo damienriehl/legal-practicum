@@ -1,3 +1,5 @@
+import { HOLD_TTL_MS } from "./budget-core.js";
+import { PROVIDER_TIMEOUT_MS } from "./providers/common.js";
 import { worstCaseReserveCents } from "./cost.js";
 import { errorEnvelope } from "./errors.js";
 import { TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
@@ -42,6 +44,12 @@ export async function reconcileBudgetTransition(transition) {
   return null;
 }
 
+// Capture before admission so even a late RPC acknowledgment leaves a full
+// fetch timeout before the durable hold expires. Each retry admits a new hold.
+export function hostedLatestPostStart() {
+  return Date.now() + HOLD_TTL_MS - PROVIDER_TIMEOUT_MS;
+}
+
 export async function completeBudgetedOneShot({
   budget,
   reservationId,
@@ -63,7 +71,9 @@ export async function completeBudgetedOneShot({
     capDemoCents: caps.capDemoCents,
     hostedDay,
     reserveCents,
+    inputBound: inputTokens,
   };
+  const latestPostStart = hostedLatestPostStart();
   let reserveUnconfirmed = false;
   const reserved = await reconcileBudgetTransition(async () => {
     try {
@@ -90,6 +100,8 @@ export async function completeBudgetedOneShot({
   let retain = false;
   if (hostedDay && hostedDay !== utcDay()) {
     completion = { ok: false, kind: TOUR_SESSION_EXPIRED.code };
+  } else if (Date.now() >= latestPostStart) {
+    completion = { ok: false, kind: "upstream", subtype: "admission_timed_out" };
   } else {
     try {
       completion = await complete();
@@ -100,7 +112,7 @@ export async function completeBudgetedOneShot({
     }
   }
   const settled = await reconcileBudgetTransition(() => budget.settleOneShot(
-    reservationId, completion.usage ?? null, retain, model,
+    reservationId, completion.usage ?? null, retain, model, completion.completedDay,
   ));
   if (!settled) {
     return { ok: false, kind: "upstream", subtype: "settle_unconfirmed" };

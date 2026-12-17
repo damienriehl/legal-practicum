@@ -40,3 +40,9 @@ test("worst-case reserve assumes cache creation + full output", () => {
   // Bigger: 50,000 input @125 + 1500 out @500 = 6.25 + 0.75 = 7.
   assert.equal(worstCaseReserveCents("claude-haiku-4-5", 50_000, 1500), 7);
 });
+
+test("Haiku reserves the long-context rate above a 90,000-token prompt bound", () => {
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 89_999, 300), 2);
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 90_000, 300), 2);
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 90_001, 300), 6);
+});

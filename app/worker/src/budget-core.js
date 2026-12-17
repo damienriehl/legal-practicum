@@ -16,9 +16,10 @@
 // BYOK skips MONEY only: turn caps, dedupe, per-persona counts, mint throttle,
 // and the ≥6-turn debrief guard all still apply.
 
-import { centsForUsage, hasCompleteHostedUsage } from "./cost.js";
+import { centsForUsage, hasCompleteHostedUsage, warnIfPromptExceedsBound } from "./cost.js";
 
 const COMBINED_CAP_CENTS = 500;
+export const HOLD_TTL_MS = 15 * 60_000;
 
 function charge(model, usage, reserve, retainReserve) {
   if (retainReserve || (usage != null && !hasCompleteHostedUsage(usage))) return reserve;
@@ -32,6 +33,11 @@ export const SCHEMA_SQL = `
     public_cents INTEGER NOT NULL,
     demo_cents INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS closed_budget (
+    day TEXT PRIMARY KEY,
+    public_cents INTEGER NOT NULL,
+    demo_cents INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY,
     day TEXT NOT NULL,
@@ -40,7 +46,9 @@ export const SCHEMA_SQL = `
     last_admission_id TEXT,
     last_reserve INTEGER NOT NULL DEFAULT 0,
     last_pool TEXT,
-    last_result TEXT
+    last_result TEXT,
+    last_expires_at INTEGER,
+    last_input_bound INTEGER
   );
   CREATE TABLE IF NOT EXISTS persona_turns (
     sid TEXT NOT NULL,
@@ -60,14 +68,17 @@ export const SCHEMA_SQL = `
     id TEXT PRIMARY KEY,
     day TEXT NOT NULL,
     pool TEXT NOT NULL,
-    reserve_cents INTEGER NOT NULL
+    reserve_cents INTEGER NOT NULL,
+    expires_at INTEGER,
+    input_bound INTEGER
   );
   CREATE TABLE IF NOT EXISTS one_shot_settlements (
     id TEXT PRIMARY KEY,
     day TEXT NOT NULL,
     pool TEXT NOT NULL,
     reserve_cents INTEGER NOT NULL,
-    actual_cents INTEGER NOT NULL
+    actual_cents INTEGER NOT NULL,
+    completed_day TEXT
   );
   CREATE TRIGGER IF NOT EXISTS one_shot_reserve_budget
   AFTER INSERT ON one_shot_reservations
@@ -76,17 +87,6 @@ export const SCHEMA_SQL = `
       public_cents = public_cents + CASE WHEN NEW.pool = 'demo' THEN 0 ELSE NEW.reserve_cents END,
       demo_cents = demo_cents + CASE WHEN NEW.pool = 'demo' THEN NEW.reserve_cents ELSE 0 END
     WHERE id = 1;
-  END;
-  CREATE TRIGGER IF NOT EXISTS one_shot_settle_budget
-  AFTER INSERT ON one_shot_settlements
-  BEGIN
-    UPDATE budget SET
-      public_cents = MAX(0, public_cents + CASE
-        WHEN NEW.pool = 'demo' THEN 0 ELSE NEW.actual_cents - NEW.reserve_cents END),
-      demo_cents = MAX(0, demo_cents + CASE
-        WHEN NEW.pool = 'demo' THEN NEW.actual_cents - NEW.reserve_cents ELSE 0 END)
-    WHERE id = 1;
-    DELETE FROM one_shot_reservations WHERE id = NEW.id;
   END;
   CREATE TABLE IF NOT EXISTS assessment_requests (
     sid TEXT PRIMARY KEY,
@@ -103,14 +103,84 @@ export class BudgetCore {
 
   initSchema() {
     this.sql.exec(SCHEMA_SQL);
-    if (!this._one("SELECT name FROM pragma_table_info('sessions') WHERE name='last_admission_id'")) {
-      this.sql.exec("ALTER TABLE sessions ADD COLUMN last_admission_id TEXT");
-      // Old in-flight turns have no admission ID. Book their outstanding charge
-      // before clearing the replay slot so an old callback cannot spend again.
-      this._rollover(this._today());
-      this.sql.exec(`UPDATE sessions SET last_reserve=0, last_pool=NULL, last_turn_id=NULL
-        WHERE last_result IS NULL`);
+    const addColumn = (table, name, type) => {
+      if (this._one(`SELECT name FROM pragma_table_info('${table}') WHERE name=?`, name)) return false;
+      this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+      return true;
+    };
+    if (addColumn("sessions", "last_admission_id", "TEXT")) {
+      // Old in-flight own-key turns have no admission ID and cannot settle.
+      this.sql.exec(`UPDATE sessions SET last_turn_id=NULL, last_pool=NULL
+        WHERE last_reserve=0 AND last_result IS NULL`);
     }
+    addColumn("sessions", "last_input_bound", "INTEGER");
+    addColumn("one_shot_reservations", "input_bound", "INTEGER");
+    const now = this.now();
+    // Legacy holds lack a timestamp. Give them at most one window after upgrade
+    // and cap that window at 15 minutes after their reservation day ended.
+    if (addColumn("sessions", "last_expires_at", "INTEGER")) {
+      this.sql.exec(`UPDATE sessions SET last_expires_at =
+        CASE WHEN last_admission_id IS NULL THEN ?
+        ELSE MIN(?, strftime('%s', day, '+1 day') * 1000 + ?) END
+        WHERE last_reserve > 0`, now.valueOf(), now.valueOf() + HOLD_TTL_MS, HOLD_TTL_MS);
+    }
+    if (addColumn("one_shot_reservations", "expires_at", "INTEGER")) {
+      this.sql.exec(`UPDATE one_shot_reservations SET expires_at =
+        MIN(?, strftime('%s', day, '+1 day') * 1000 + ?)`, now.valueOf() + HOLD_TTL_MS, HOLD_TTL_MS);
+    }
+    if (addColumn("one_shot_settlements", "completed_day", "TEXT")) {
+      this.sql.exec("DROP TRIGGER IF EXISTS one_shot_settle_budget");
+    }
+    this.sql.exec(`
+      CREATE TRIGGER IF NOT EXISTS one_shot_settle_budget
+      AFTER INSERT ON one_shot_settlements
+      BEGIN
+        UPDATE budget SET
+          public_cents = public_cents + CASE WHEN NEW.pool <> 'demo' THEN
+            (CASE WHEN NEW.completed_day IS NULL OR NEW.completed_day = day
+              THEN NEW.actual_cents ELSE 0 END) - NEW.reserve_cents ELSE 0 END,
+          demo_cents = demo_cents + CASE WHEN NEW.pool = 'demo' THEN
+            (CASE WHEN NEW.completed_day IS NULL OR NEW.completed_day = day
+              THEN NEW.actual_cents ELSE 0 END) - NEW.reserve_cents ELSE 0 END
+        WHERE id = 1;
+        UPDATE closed_budget SET
+          public_cents = public_cents + CASE WHEN NEW.pool <> 'demo'
+            THEN NEW.actual_cents - NEW.reserve_cents ELSE 0 END,
+          demo_cents = demo_cents + CASE WHEN NEW.pool = 'demo'
+            THEN NEW.actual_cents - NEW.reserve_cents ELSE 0 END
+        WHERE day = NEW.completed_day;
+        DELETE FROM one_shot_reservations WHERE id = NEW.id;
+      END;
+      CREATE INDEX IF NOT EXISTS chat_hold_expiry ON sessions(last_expires_at) WHERE last_expires_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS one_shot_hold_expiry ON one_shot_reservations(expires_at);
+    `);
+    this.sweepExpired(now);
+  }
+
+  nextHoldExpiry() {
+    return this._one(`SELECT MIN(expires_at) AS next FROM (
+      SELECT MIN(last_expires_at) AS expires_at FROM sessions WHERE last_expires_at IS NOT NULL
+      UNION ALL SELECT MIN(expires_at) FROM one_shot_reservations
+    )`).next;
+  }
+
+  sweepExpired(now = this.now()) {
+    const at = now.valueOf();
+    const next = this.nextHoldExpiry();
+    if (next === null || next > at) return;
+    const chats = this.sql.exec(`SELECT sid,day,last_reserve,last_pool FROM sessions
+      WHERE last_expires_at <= ?`, at).toArray();
+    for (const chat of chats) {
+      // The reserved day already includes the full hold. Remove only a carry
+      // from the active ledger and clear the slot; the turn may have been used.
+      this._bookChatCharge(chat, chat.last_reserve, chat.day);
+      this.sql.exec(`UPDATE sessions SET last_reserve=0, last_pool=NULL, last_turn_id=NULL,
+        last_admission_id=NULL, last_expires_at=NULL, last_input_bound=NULL WHERE sid=?`, chat.sid);
+    }
+    // The terminal marker prevents using the same reservation for another POST.
+    this.sql.exec(`INSERT INTO one_shot_settlements (id,day,pool,reserve_cents,actual_cents,completed_day)
+      SELECT id,?,pool,reserve_cents,reserve_cents,day FROM one_shot_reservations WHERE expires_at <= ?`,
+      now.toISOString().slice(0, 10), at);
   }
 
   _today() {
@@ -126,6 +196,11 @@ export class BudgetCore {
     if (!row) {
       this.sql.exec("INSERT INTO budget (id,day,public_cents,demo_cents) VALUES (1,?,0,0)", today);
     } else if (row.day !== today) {
+      // Keep the last closed totals so a known completion can replace its
+      // original reserve with actual usage after midnight.
+      this.sql.exec("DELETE FROM closed_budget");
+      this.sql.exec("INSERT INTO closed_budget SELECT day,public_cents,demo_cents FROM budget WHERE id=1");
+      // Expiry sweeps precede rollover, so only recent holds can carry.
       // Until a boundary call settles, hold its full reservation against the new day.
       this.sql.exec(`
         WITH outstanding AS (
@@ -195,11 +270,13 @@ export class BudgetCore {
 
   // ---- Chat turn accounting ------------------------------------------------
   // opts: { personaId, pool, capPublicCents, capDemoCents, maxTurns,
-  //         reserveCents, turnId, skipBudget }
+  //         reserveCents, inputBound, turnId, skipBudget, hostedDay }
   preflight(sid, opts) {
-    const today = this._today();
+    const now = this.now();
+    const today = now.toISOString().slice(0, 10);
+    this.sweepExpired(now);
     const {
-      personaId, pool, maxTurns, reserveCents, turnId, skipBudget, hostedDay,
+      personaId, pool, maxTurns, reserveCents, turnId, skipBudget, hostedDay, inputBound,
     } = opts;
     if (!skipBudget && hostedDay && hostedDay !== today) {
       return { ok: false, reason: "tour_session_expired" };
@@ -235,14 +312,16 @@ export class BudgetCore {
     const admissionId = crypto.randomUUID();
     const effectiveReserve = skipBudget ? 0 : reserveCents;
     const newTurns = turns + 1;
+    const expiresAt = skipBudget ? null : now.valueOf() + HOLD_TTL_MS;
     this.sql.exec(
-      "INSERT INTO sessions (sid,day,turns,last_turn_id,last_admission_id,last_reserve,last_pool,last_result) " +
-        "VALUES (?,?,?,?,?,?,?,NULL) " +
+      "INSERT INTO sessions (sid,day,turns,last_turn_id,last_admission_id,last_reserve,last_pool,last_result,last_expires_at,last_input_bound) " +
+        "VALUES (?,?,?,?,?,?,?,NULL,?,?) " +
         "ON CONFLICT(sid) DO UPDATE SET " +
         "turns = CASE WHEN day=? THEN turns+1 ELSE 1 END, " +
-        "day=?, last_turn_id=?, last_admission_id=?, last_reserve=?, last_pool=?, last_result=NULL",
-      sid, today, newTurns, turnId || null, admissionId, effectiveReserve, pool,
-      today, today, turnId || null, admissionId, effectiveReserve, pool
+        "day=excluded.day, last_turn_id=excluded.last_turn_id, last_admission_id=excluded.last_admission_id, " +
+        "last_reserve=excluded.last_reserve, last_pool=excluded.last_pool, last_result=NULL, " +
+        "last_expires_at=excluded.last_expires_at, last_input_bound=excluded.last_input_bound",
+      sid, today, newTurns, turnId || null, admissionId, effectiveReserve, pool, expiresAt, inputBound ?? null, today
     );
 
     this.sql.exec(
@@ -259,23 +338,39 @@ export class BudgetCore {
     return { ok: true, admissionId, turn: newTurns, remaining: Math.max(0, maxTurns - newTurns) };
   }
 
-  _finishChatSpend(sess, usage, model, retainReserve) {
-    if (sess.last_reserve === 0) return 0;
-    this._rollover(this._today());
-    const actual = charge(model, usage, sess.last_reserve, retainReserve);
+  _bookChatCharge(sess, actual, completedDay) {
     const col = this._poolCol(sess.last_pool);
-    this.sql.exec(`UPDATE budget SET ${col} = ${col} - ? + ? WHERE id=1`, sess.last_reserve, actual);
+    this.sql.exec(`UPDATE budget SET ${col} = ${col} - ? +
+      CASE WHEN ? IS NULL OR day=? THEN ? ELSE 0 END WHERE id=1`,
+      sess.last_reserve, completedDay, completedDay, actual);
+    if (completedDay && actual !== sess.last_reserve) {
+      this.sql.exec(`UPDATE closed_budget SET ${col} = ${col} - ? + ? WHERE day=?`,
+        sess.last_reserve, actual, completedDay);
+    }
+  }
+
+  _pendingChat(sid, admissionId, now) {
+    this.sweepExpired(now);
+    const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
+    return admissionId && sess?.last_admission_id === admissionId && sess.last_result == null ? sess : null;
+  }
+
+  _finishChatSpend(sess, usage, model, retainReserve, completedDay, now) {
+    if (sess.last_reserve === 0) return 0;
+    this._rollover(now.toISOString().slice(0, 10));
+    warnIfPromptExceedsBound(usage, sess.last_input_bound);
+    const actual = charge(model, usage, sess.last_reserve, retainReserve);
+    this._bookChatCharge(sess, actual, actual === 0 || completedDay === sess.day ? sess.day : null);
     return actual;
   }
 
-  settle(sid, usage, admissionId, result, model, retainReserve = false) {
-    const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
-    if (!admissionId || sess?.last_admission_id !== admissionId || sess.last_result != null) {
-      return { ok: true, replay: true };
-    }
-    const actual = this._finishChatSpend(sess, usage, model, retainReserve);
+  settle(sid, usage, admissionId, result, model, retainReserve = false, completedDay) {
+    const now = this.now();
+    const sess = this._pendingChat(sid, admissionId, now);
+    if (!sess) return { ok: true, replay: true };
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now);
     this.sql.exec(
-      "UPDATE sessions SET last_reserve=0, last_result=? WHERE sid=?",
+      "UPDATE sessions SET last_reserve=0, last_expires_at=NULL, last_input_bound=NULL, last_result=? WHERE sid=?",
       JSON.stringify(result), sid
     );
     return { ok: true, actualCents: actual };
@@ -283,14 +378,15 @@ export class BudgetCore {
 
   // A lost settlement acknowledgment can reach this fallback after commit.
   // Only an admission still pending in the replay slot can change its state.
-  fail(sid, usage, admissionId, personaId, model, retainReserve = false) {
-    const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
-    if (!admissionId || sess?.last_admission_id !== admissionId || sess.last_result != null) return { ok: true };
+  fail(sid, usage, admissionId, personaId, model, retainReserve = false, completedDay) {
+    const now = this.now();
+    const sess = this._pendingChat(sid, admissionId, now);
+    if (!sess) return { ok: true };
 
-    const actual = this._finishChatSpend(sess, usage, model, retainReserve);
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve, completedDay, now);
     this.sql.exec(
       "UPDATE sessions SET turns = MAX(0, turns - 1), last_reserve=0, " +
-        "last_turn_id=NULL, last_admission_id=NULL, last_pool=NULL WHERE sid=?",
+        "last_turn_id=NULL, last_admission_id=NULL, last_pool=NULL, last_expires_at=NULL, last_input_bound=NULL WHERE sid=?",
       sid
     );
     if (personaId) {
@@ -337,7 +433,9 @@ export class BudgetCore {
   }
 
   reserveOneShot(id, opts) {
-    const today = this._today();
+    const now = this.now();
+    const today = now.toISOString().slice(0, 10);
+    this.sweepExpired(now);
     if (opts.hostedDay && opts.hostedDay !== today) {
       return { ok: false, reason: "tour_session_expired" };
     }
@@ -348,7 +446,7 @@ export class BudgetCore {
     }
     const existing = this._one("SELECT * FROM one_shot_reservations WHERE id=?", id);
     if (existing) {
-      if (existing.day === today && existing.pool === pool && existing.reserve_cents === reserveCents) {
+      if (existing.day === today && existing.pool === pool && existing.reserve_cents === reserveCents && existing.input_bound === (opts.inputBound ?? null)) {
         return { ok: true, replay: true };
       }
       return { ok: false, reason: "duplicate" };
@@ -358,14 +456,16 @@ export class BudgetCore {
     const gate = this._reservationGate(today, opts);
     if (!gate.ok) return gate;
     this.sql.exec(
-      "INSERT INTO one_shot_reservations (id,day,pool,reserve_cents) VALUES (?,?,?,?)",
-      id, today, pool, reserveCents
+      "INSERT INTO one_shot_reservations (id,day,pool,reserve_cents,expires_at,input_bound) VALUES (?,?,?,?,?,?)",
+      id, today, pool, reserveCents, now.valueOf() + HOLD_TTL_MS, opts.inputBound ?? null
     );
     return { ok: true };
   }
 
-  settleOneShot(id, usage, retainReserve = false, model) {
-    const today = this._today();
+  settleOneShot(id, usage, retainReserve = false, model, completedDay) {
+    const now = this.now();
+    const today = now.toISOString().slice(0, 10);
+    this.sweepExpired(now);
     this._rollover(today);
     if (typeof retainReserve !== "boolean") {
       return { ok: false, reason: "validation_error" };
@@ -374,15 +474,17 @@ export class BudgetCore {
     if (settled) return { ok: true, replay: true, actualCents: settled.actual_cents };
     const row = this._one("SELECT * FROM one_shot_reservations WHERE id=?", id);
     if (!row) return { ok: true, replay: true };
+    warnIfPromptExceedsBound(usage, row.input_bound);
     const actual = charge(model, usage, row.reserve_cents, retainReserve);
     this.sql.exec(
-      "INSERT INTO one_shot_settlements (id,day,pool,reserve_cents,actual_cents) " +
-        "VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+      "INSERT INTO one_shot_settlements (id,day,pool,reserve_cents,actual_cents,completed_day) " +
+        "VALUES (?,?,?,?,?,?)",
       row.id,
       today,
       row.pool,
       row.reserve_cents,
-      actual
+      actual,
+      actual === 0 || completedDay === row.day ? row.day : null,
     );
     return { ok: true, actualCents: actual };
   }

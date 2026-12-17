@@ -69,6 +69,10 @@ share its spend counter. The separate `--env production` release activates
 4. Store the key as the `ANTHROPIC_API_KEY` secret on the default `sonsteng-chat`
    Worker verified above. Keep its value out of source, deployment receipts, and logs.
 
+The spend counter books abandoned holds at their full amount after 15 minutes.
+Search Worker logs for `hosted_prompt_bound_exceeded` to detect provider-reported
+prompt usage above the reserved bound. The warning contains only its fixed code.
+
 # Access door runbook (`edit.legalpracticum.org`)
 
 *Added 2026-07-27 with the Cloudflare Access door and moved to the de-named

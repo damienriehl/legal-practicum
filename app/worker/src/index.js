@@ -24,7 +24,7 @@ import { gateSessionMint } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
 import { usesAdaptiveThinking } from "./providers/anthropic.js";
 import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents } from "./cost.js";
-import { hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
+import { hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
 import { modelJson, scrubModelText, scrubModelValue } from "./model-output.js";
 import { callUpstream, completeEvaluation } from "./llm-completion.js";
 import { DEBRIEF_PROVIDER_MAX_ATTEMPTS } from "./providers/common.js";
@@ -41,7 +41,7 @@ import { resolveAssessmentThresholdConfig } from "./assessment-config.js";
 import { json, errorEnvelope, MODEL_REFUSAL_MESSAGE } from "./errors.js";
 import { editorFetch, accessDoorwayRedirect } from "./editor.js";
 import { legacyEditorHostRedirect, publicHostRedirect } from "./host-routing.js";
-import { buildStreamingRequest, streamingEnabled, supportsStreaming, startProviderStream, makeChatTransform, pipeProviderStream } from "./chat-stream.js";
+import { buildStreamingRequest, streamingEnabled, supportsStreaming, startProviderStream, makeChatTransform, pipeProviderStream, drainHostedStream } from "./chat-stream.js";
 
 export { BudgetCounter } from "./budget.js";
 export { EditorStore } from "./editor-store.js";
@@ -188,7 +188,7 @@ function validMessages(messages) {
 }
 
 // ---- POST /v1/chat ----------------------------------------------------------
-async function handleChat(request, env, origin) {
+async function handleChat(request, env, ctx) {
   const body = await readJson(request);
   if (!body) return errorEnvelope("validation_error", "Malformed JSON body.", 400);
 
@@ -221,22 +221,23 @@ async function handleChat(request, env, origin) {
   const opts = { up, system, messages, maxTokens: CHAT_MAX_TOKENS };
   let requestBody;
   let reserveCents = 0;
+  let inputBound;
   if (!up.skipBudget) {
     requestBody = stream ? buildStreamingRequest(opts) : getProvider(up.provider).buildRequest({
       ...opts, providerCfg: up,
     });
     requestBody.body = JSON.stringify(requestBody.body);
-    reserveCents = worstCaseReserveCents(
-      up.model, hostedInputTokenUpperBound(requestBody.body), CHAT_MAX_TOKENS,
-    );
+    inputBound = hostedInputTokenUpperBound(requestBody.body);
+    reserveCents = worstCaseReserveCents(up.model, inputBound, CHAT_MAX_TOKENS);
   }
 
   // BYOK: skipBudget — no spend gate, no reserve (their key, their money). Turn
   // cap, turn_id dedupe, and persona-turn counting still enforced in the DO.
+  const latestPostStart = hostedLatestPostStart();
   const pre = await stub.preflight(session.sid, {
     personaId, pool: session.p,
     ...up.caps, hostedDay: up.skipBudget ? undefined : session.d,
-    maxTurns: caps.maxTurns, reserveCents, turnId, skipBudget: up.skipBudget,
+    maxTurns: caps.maxTurns, reserveCents, inputBound, turnId, skipBudget: up.skipBudget,
   });
 
   if (pre.replay) return json(pre.result); // idempotent: never re-bill
@@ -269,12 +270,12 @@ async function handleChat(request, env, origin) {
     },
   });
 
-  const fail = (usage, retainReserve) => reconcileBudgetTransition(() => stub.fail(
-    session.sid, up.skipBudget ? null : usage, pre.admissionId, personaId, up.model, retainReserve,
+  const fail = (usage, retainReserve, completedDay) => reconcileBudgetTransition(() => stub.fail(
+    session.sid, up.skipBudget ? null : usage, pre.admissionId, personaId, up.model, retainReserve, completedDay,
   ));
-  const settle = async (payload, usage, retainReserve) => {
+  const settle = async (payload, usage, retainReserve, completedDay) => {
     const settled = await reconcileBudgetTransition(() => stub.settle(
-      session.sid, up.skipBudget ? null : usage, pre.admissionId, payload, up.model, retainReserve,
+      session.sid, up.skipBudget ? null : usage, pre.admissionId, payload, up.model, retainReserve, completedDay,
     ));
     if (!settled?.ok) throw new Error("Chat settlement could not be confirmed.");
   };
@@ -286,34 +287,46 @@ async function handleChat(request, env, origin) {
     return errorEnvelope(TOUR_SESSION_EXPIRED.code, TOUR_SESSION_EXPIRED.message, TOUR_SESSION_EXPIRED.status);
   }
 
+  if (!up.skipBudget && Date.now() >= latestPostStart) {
+    await fail(null, false);
+    return upstreamFailureResponse(up, { kind: "upstream" }, "chat_admission_timed_out");
+  }
+
   if (stream) {
     const started = await startProviderStream({ ...opts, request: requestBody });
     if (!started.ok) {
       await fail(null, !!started.ambiguous);
       return upstreamFailureResponse(up, started, "chat_upstream_fail");
     }
+    let terminalUsage;
+    let terminalDay;
     const transform = makeChatTransform({
+      hosted: !up.skipBudget,
       provider: up.provider,
       hostedSecret: env.ANTHROPIC_API_KEY,
       holdForRefusal: adaptive,
       buildDonePayload: buildPayload,
-      onSettle: async (payload, usage, _text, { usageComplete }) => {
-        await settle(payload, usage, !usageComplete);
+      onAccounting: (usage, completedDay) => {
+        terminalUsage = usage;
+        terminalDay = completedDay;
+      },
+      onSettle: async (payload, usage, _text, { usageComplete, completedDay }) => {
+        await settle(payload, usage, !usageComplete, completedDay);
         logMeta({ ev: "chat_ok", stream: true, mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
       },
-      onFailure: async (usage, _text, { refused, usageComplete }) => {
-        const finalized = await fail(usage, !usageComplete);
+      onFailure: async (usage, _text, { refused, usageComplete, completedDay }) => {
+        const finalized = await fail(usage, !usageComplete, completedDay);
         if (!finalized?.ok) throw new Error("Chat failure settlement could not be confirmed.");
         logMeta({ ev: "chat_stream_fail", kind: refused ? "refusal" : "provider", mode: up.mode, provider: up.provider, pool: session.p, turn });
       },
     });
-    const clientStream = pipeProviderStream({
+    const normalized = pipeProviderStream({
       upstreamBody: started.upstream.body,
       transform,
-      onFailure: () => fail(null, true),
+      onFailure: () => fail(terminalUsage ?? null, !terminalUsage, terminalDay),
     });
     // withCors() (applied by the router) preserves this streaming body + headers.
-    return new Response(clientStream, {
+    return new Response(up.skipBudget ? normalized : drainHostedStream(normalized, ctx), {
       status: 200,
       headers: {
         "content-type": "text/event-stream; charset=utf-8",
@@ -333,15 +346,15 @@ async function handleChat(request, env, origin) {
   }
   const retainReserve = !!result.ambiguous_attempts;
   if (!result.ok) {
-    await fail(result.usage, retainReserve);
+    await fail(result.usage, retainReserve, result.completedDay);
     return upstreamFailureResponse(up, result, "chat_upstream_fail");
   }
 
   const payload = buildPayload(scrubModelText(result.text, env.ANTHROPIC_API_KEY), result.usage);
   try {
-    await settle(payload, result.usage, retainReserve);
+    await settle(payload, result.usage, retainReserve, result.completedDay);
   } catch {
-    await fail(result.usage, retainReserve);
+    await fail(result.usage, retainReserve, result.completedDay);
     return upstreamFailureResponse(up, { kind: "upstream" }, "chat_settle_unconfirmed");
   }
   logMeta({ ev: "chat_ok", mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
@@ -646,7 +659,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/session") {
         response = await handleSession(request, env, origin);
       } else if (request.method === "POST" && url.pathname === "/v1/chat") {
-        response = await handleChat(request, env, origin);
+        response = await handleChat(request, env, ctx);
       } else if (request.method === "POST" && url.pathname === "/v1/debrief") {
         response = await handleDebrief(request, env, origin);
       } else if (request.method === "POST" && url.pathname === "/v1/memo-assessment") {

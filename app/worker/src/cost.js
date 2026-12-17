@@ -41,7 +41,8 @@ export function centsForUsage(model, usage) {
 }
 
 export function worstCaseReserveCents(model, inputTokens, maxTokens) {
-  const rates = ratesFor(model, inputTokens);
+  const rates = model === "claude-haiku-5-5" && inputTokens > 90_000
+    ? HAIKU_55_LONG : ratesFor(model, inputTokens);
   // All input could create a new cache entry, and max_tokens also bounds thinking.
   return Math.ceil((inputTokens * rates.cacheWrite + maxTokens * rates.output) / 1_000_000);
 }
@@ -58,4 +59,12 @@ export function hasCompleteHostedUsage(usage) {
     [usage.cache_creation_input_tokens, usage.cache_read_input_tokens].every(
       (value) => value == null || valid(value),
     );
+}
+
+export function warnIfPromptExceedsBound(usage, inputBound) {
+  if (inputBound == null || !usage) return;
+  const promptTokens = normalizeTokenCount(usage.input_tokens) +
+    normalizeTokenCount(usage.cache_read_input_tokens) +
+    normalizeTokenCount(usage.cache_creation_input_tokens);
+  if (promptTokens > inputBound) console.warn("hosted_prompt_bound_exceeded");
 }

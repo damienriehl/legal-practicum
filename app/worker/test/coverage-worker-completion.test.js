@@ -29,9 +29,11 @@ async function setup(t, overrides = {}, { tour = !!overrides.ANTHROPIC_API_KEY }
     HOSTED_INTERVIEW_MODEL: 'claude-haiku-5-5', HOSTED_DEBRIEF_MODEL: 'claude-haiku-5-5',
     HOSTED_FEEDBACK_MODEL: 'claude-sonnet-5-5', PUBLIC_BUDGET_CENTS: '500', DEMO_RESERVE_CENTS: '300',
     ALLOWED_ORIGINS: ORIGIN, SESSION_SIGNING_KEY: SECRET, BUDGET: { getByName: () => new Proxy(budget.object, { get(target, key) { const value = target[key]; return typeof value === 'function' ? async (...args) => value.apply(target, args) : value; } }) }, ...overrides };
+  const background = [];
+  const ctx = { waitUntil(task) { background.push(task); } };
   const input = { session_token: token, persona_id: personaId, matter_id: persona.matter_id, messages: [{ role: 'user', content: 'Tell me what happened.', injected: 'discard' }], byok, turn_id: 'completion-turn' };
-  return { budget, env, input, async call(path = '/v1/chat', extra = {}) {
-    return worker.fetch(new Request(`https://worker.example.test${path}`, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...extra }) }), env);
+  return { budget, env, input, background, async call(path = '/v1/chat', extra = {}) {
+    return worker.fetch(new Request(`https://worker.example.test${path}`, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...extra }) }), env, ctx);
   } };
 }
 function spent(budget) { return budget.sql.exec('SELECT public_cents FROM budget WHERE id=1').toArray()[0]?.public_cents || 0; }
@@ -93,7 +95,7 @@ for (const hosted of [false, true]) for (const streaming of [false, true]) test(
 
 function sse({ hosted = false, complete = true, fail = false } = {}) {
   const frame = (data, event) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`;
-  if (hosted) return frame({ type: 'message_start', message: { usage } }, 'message_start') + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hello client' } }, 'content_block_delta') + frame({ type: 'message_delta', usage: { output_tokens: 25 } }, 'message_delta') + (fail ? frame({ type: 'error', error: { type: 'overloaded_error' } }, 'error') : '') + (complete ? frame({ type: 'message_stop' }, 'message_stop') : '');
+  if (hosted) return frame({ type: 'message_start', message: { usage } }, 'message_start') + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hello client' } }, 'content_block_delta') + frame({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 25 } }, 'message_delta') + (fail ? frame({ type: 'error', error: { type: 'overloaded_error' } }, 'error') : '') + (complete ? frame({ type: 'message_stop' }, 'message_stop') : '');
   return frame({ choices: [{ delta: { content: 'Hello client' } }] }) + frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + frame({ choices: [], usage: { prompt_tokens: 10_050, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } }) + (fail ? frame({ error: { message: 'overloaded' } }) : '') + (complete ? 'data: [DONE]\n\n' : '');
 }
 for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} settles normalized deltas and replays as JSON`, async t => {
@@ -614,12 +616,12 @@ test('expired signed tours must remint for hosted calls while own-key requests s
   assert.equal(transport.mock.callCount(), 1);
 });
 
-test('an own-key turn from a tour never reads or writes the hosted ledger', async t => {
+test('an own-key turn with no expired holds leaves the hosted ledger untouched', async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
   const exec = f.budget.sql.exec.bind(f.budget.sql);
   const ledgerQueries = [];
   t.mock.method(f.budget.sql, 'exec', (query, ...args) => {
-    if (/\b(?:budget|one_shot_reservations|one_shot_settlements)\b/i.test(query)) ledgerQueries.push(query);
+    if (!/^\s*SELECT\b/i.test(query) && /\b(?:budget|one_shot_reservations|one_shot_settlements)\b/i.test(query)) ledgerQueries.push(query);
     return exec(query, ...args);
   });
   t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
@@ -706,4 +708,150 @@ for (const streaming of [false, true]) test(`HTTP 500 with unknown usage retains
   assert.ok(reserved > 0);
   assert.equal(spent(f.budget), reserved);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
+});
+
+test('a lost chat admission expires via the store alarm and frees the replay slot', async t => {
+  const reservedAt = new Date('2026-08-20T12:00:00Z').valueOf();
+  t.mock.timers.enable({ apis: ['Date'], now: reservedAt });
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const preflight = f.budget.object.preflight.bind(f.budget.object);
+  t.mock.method(f.budget.object, 'preflight', (...args) => {
+    assert.equal(preflight(...args).ok, true);
+    throw new Error('lost admission acknowledgment');
+  }, { times: 1 });
+  const provider = t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
+
+  assert.equal((await f.call('/v1/chat', { byok: null })).status, 500);
+  const held = spent(f.budget);
+  assert.ok(held > 0);
+  assert.equal(provider.mock.callCount(), 0);
+  assert.equal(f.budget.alarms.at(-1), reservedAt + 15 * 60_000);
+
+  t.mock.timers.setTime(reservedAt + 15 * 60_000 - 1);
+  assert.equal((await f.call()).status, 409);
+  t.mock.timers.setTime(reservedAt + 15 * 60_000);
+  await f.budget.object.alarm();
+  assert.equal(spent(f.budget), held);
+  assert.equal((await f.call()).status, 200);
+  assert.equal(provider.mock.callCount(), 1);
+});
+
+test('an evaluator with exhausted settlement retries releases its midnight carry at expiry', async t => {
+  const reservedAt = new Date('2026-08-20T23:57:00Z').valueOf();
+  t.mock.timers.enable({ apis: ['Date'], now: reservedAt });
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const settle = t.mock.method(f.budget.object, 'settleOneShot', () => {
+    throw new Error('failed settlement RPC');
+  }, { times: 2 });
+  const provider = t.mock.method(globalThis, 'fetch', async () => upstream(JSON.stringify(critiqueCard()), true));
+  await error(await f.call('/v1/critique', {
+    byok: null, matter_id: critiqueMatter, deliverable_text: 'Synthetic submission',
+  }), 503, 'upstream_unavailable');
+  assert.equal(provider.mock.callCount(), 1);
+  assert.equal(settle.mock.callCount(), 2);
+  const held = spent(f.budget);
+  assert.ok(held > 0);
+
+  const opts = { pool: 'public', capPublicCents: 500, capDemoCents: 300, reserveCents: 500 };
+  t.mock.timers.setTime(reservedAt + 15 * 60_000 - 1);
+  assert.equal(f.budget.object.reserveOneShot('next', opts).reason, 'cap_exceeded');
+  assert.equal(spent(f.budget), held);
+  t.mock.timers.setTime(reservedAt + 15 * 60_000);
+  assert.equal(f.budget.object.reserveOneShot('next', opts).ok, true);
+  assert.equal(spent(f.budget), 500);
+  const yesterday = f.budget.sql.exec("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").toArray()[0];
+  assert.equal(yesterday.public_cents, held);
+  t.mock.timers.setTime(new Date('2026-08-22T00:00:00Z').valueOf());
+  assert.equal(f.budget.object.reserveOneShot('third', opts).ok, true);
+  assert.equal(spent(f.budget), 500);
+});
+
+for (const known of [true, false]) test(`a canceled hosted stream settles ${known ? 'reported usage' : 'the full hold when accounting is absent'}`, async t => {
+  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
+  let source;
+  let canceled = false;
+  const encoder = new TextEncoder();
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { source = controller; },
+    cancel() { canceled = true; },
+  })));
+  const messages = Array.from({ length: 6 }, () => ({ role: 'user', content: '\u0800'.repeat(4000) }));
+  const extra = { byok: null, messages };
+  const response = await f.call('/v1/chat', extra);
+  const held = spent(f.budget);
+  assert.ok(held > 1);
+  const frames = sse({ hosted: true });
+  const terminal = frames.indexOf('event: message_delta');
+  source.enqueue(encoder.encode(frames.slice(0, terminal)));
+  await response.body.cancel();
+  assert.equal(canceled, false);
+  assert.equal(f.background.length, 1);
+  if (known) source.enqueue(encoder.encode(frames.slice(terminal)));
+  source.close();
+  await Promise.all(f.background);
+  assert.equal(spent(f.budget), known ? 1 : held);
+  assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), known ? 1 : 0);
+  if (known) assert.equal((await (await f.call('/v1/chat', extra)).json()).reply, 'Hello client');
+});
+
+for (const terminal of [
+  '',
+  'event: message_delta\ndata: {invalid json}\n\n',
+  'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+  'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":-1}}\n\n',
+]) test(`a stale output sample cannot settle hosted usage with terminal delta ${JSON.stringify(terminal)}`, async t => {
+  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
+  let held;
+  t.mock.method(globalThis, 'fetch', async () => {
+    held = spent(f.budget);
+    const frames = sse({ hosted: true });
+    return new Response(frames.slice(0, frames.indexOf('event: message_delta')) +
+      'data: {"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":1}}\n\n' +
+      terminal + 'data: {"type":"message_stop"}\n\n');
+  });
+  const messages = Array.from({ length: 6 }, () => ({ role: 'user', content: '\u0800'.repeat(4000) }));
+  await (await f.call('/v1/chat', { byok: null, messages })).text();
+  assert.ok(held > 1);
+  assert.equal(spent(f.budget), held);
+});
+
+for (const mode of ['json chat', 'streaming chat', 'evaluator']) test(`late ${mode} settlement releases carry after known prior-day completion`, async t => {
+  const date = new Date('2026-08-20T23:59:59Z');
+  t.mock.timers.enable({ apis: ['Date'], now: date });
+  const streaming = mode === 'streaming chat';
+  const evaluator = mode === 'evaluator';
+  const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const target = evaluator ? 'settleOneShot' : 'settle';
+  t.mock.method(f.budget.object, target, () => {
+    t.mock.timers.setTime(date.valueOf() + 1_000);
+    throw new Error('settlement RPC failed before commit');
+  }, { times: 1 });
+  t.mock.method(globalThis, 'fetch', async () => streaming ? new Response(sse({ hosted: true }))
+    : upstream(evaluator ? JSON.stringify(critiqueCard()) : 'Hello client', true));
+
+  const extra = evaluator
+    ? { matter_id: critiqueMatter, deliverable_text: '\u0800'.repeat(17_000) }
+    : { messages: Array.from({ length: 6 }, () => ({ role: 'user', content: '\u0800'.repeat(4000) })) };
+  const response = await f.call(evaluator ? '/v1/critique' : '/v1/chat', { byok: null, ...extra });
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  if (streaming) assert.match(body, /event: done/);
+  assert.equal(spent(f.budget), 0);
+  const yesterday = f.budget.sql.exec("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").toArray()[0];
+  assert.equal(yesterday.public_cents, evaluator ? 3 : 1);
+});
+
+for (const mode of ['chat', 'evaluator']) test(`hosted ${mode} warns when reported prompt usage exceeds the reserved bound`, async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const warn = t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (_url, options) => Response.json({
+    content: [{ type: 'text', text: mode === 'chat' ? 'Hello client' : JSON.stringify(critiqueCard()) }],
+    usage: { input_tokens: 1, output_tokens: 25, cache_creation_input_tokens: Buffer.byteLength(options.body) + 64 },
+    stop_reason: 'end_turn',
+  }));
+  const response = await f.call(mode === 'chat' ? '/v1/chat' : '/v1/critique', {
+    byok: null, matter_id: mode === 'chat' ? persona.matter_id : critiqueMatter, deliverable_text: 'Synthetic submission',
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [['hosted_prompt_bound_exceeded']]);
 });

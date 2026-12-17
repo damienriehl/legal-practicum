@@ -29,7 +29,7 @@ export async function durableObject(Class, env = {}) {
     sql, transactionSync: sql.transactionSync.bind(sql),
     async setAlarm(at) { alarms.push(at); },
   };
-  const ctx = { storage, blockConcurrencyWhile(fn) { initializers.push(fn()); } };
+  const ctx = { storage, waitUntil() {}, blockConcurrencyWhile(fn) { initializers.push(fn()); } };
   const object = new Class(ctx, env);
   await Promise.all(initializers);
   return { object, sql, alarms, close: () => sql.db.close() };

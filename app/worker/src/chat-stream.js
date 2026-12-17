@@ -23,8 +23,20 @@ import { MODEL_REFUSAL_MESSAGE } from "./errors.js";
 import { modelTextFilter } from "./model-output.js";
 import { isUnbilledRejection, postProviderRequest } from "./providers/common.js";
 import { hasCompleteHostedUsage } from "./cost.js";
+import { utcDay } from "./session.js";
 
 const INTERRUPTED = "The interview stream was interrupted.";
+const ANTHROPIC_INPUT_FIELDS = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+
+function readAnthropicInputs(usage) {
+  return Object.fromEntries(ANTHROPIC_INPUT_FIELDS
+    .filter((field) => usage && Object.hasOwn(usage, field))
+    .map((field) => [field, usage[field]]));
+}
+
+function validTokenCounts(usage) {
+  return Object.values(usage).every((value) => Number.isSafeInteger(value) && value >= 0);
+}
 
 // The flag. Default OFF everywhere (wrangler.jsonc vars: "STREAMING":"false").
 export function streamingEnabled(env) {
@@ -81,7 +93,7 @@ export function sseFrame(event, dataObj) {
 // onFailure(usage, fullText) -> async; the router clears the in-flight turn
 //   without storing a replay result. Both terminal callbacks run from flush(),
 //   after the last complete provider frame has been parsed.
-export function makeChatTransform({ provider = "anthropic", buildDonePayload, onSettle, onFailure, holdForRefusal = false, hostedSecret }) {
+export function makeChatTransform({ provider = "anthropic", hosted = false, buildDonePayload, onSettle, onFailure, onAccounting, holdForRefusal = false, hostedSecret }) {
   const dec = new TextDecoder();
   const enc = new TextEncoder();
 
@@ -94,7 +106,9 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
   let sawError = false;
   let sawTerminalUsage = false;
   let sawTerminal = false;
-  let finalAnthropicOutput;
+  let anthropicInputs;
+  let finalAnthropicUsage;
+  let completedDay;
   const providerAdapter = getProvider(provider);
 
   function sendDelta(text, controller) {
@@ -117,7 +131,7 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
   }
 
   function handleFrame(frame, controller) {
-    if (sawError) return;
+    if (sawError || (hosted && sawTerminal)) return;
     const parsed = parseSSEFrame(frame);
     if (!parsed) return;
     if (provider === "openai" && parsed.data.trim() === "[DONE]") {
@@ -125,27 +139,51 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       return;
     }
     const data = safeJson(parsed.data);
-    if (!data) return;
+    if (!data) {
+      if (hosted) finalAnthropicUsage = undefined;
+      return;
+    }
 
     if (captureError(data, controller)) return;
 
     if (provider === "anthropic") {
-      // Anthropic delivers usage across message_start (inputs) + message_delta
-      // (final output_tokens). Merge into the canonical usage object.
-      if (data.type === "message_start" && data.message && data.message.usage) {
-        for (const field of ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
-          if (Object.hasOwn(data.message.usage, field)) usage[field] = data.message.usage[field];
+      if (data.type === "message_start") {
+        const inputs = readAnthropicInputs(data.message?.usage);
+        if (!hosted) Object.assign(usage, inputs);
+        else if (Object.hasOwn(inputs, "input_tokens") && validTokenCounts(inputs)) {
+          anthropicInputs = inputs;
+          Object.assign(usage, inputs);
+        } else {
+          anthropicInputs = undefined;
         }
-      } else if (data.type === "content_block_delta" && data.delta && data.delta.type === "text_delta") {
+      } else if (data.type === "content_block_delta" && data.delta?.type === "text_delta") {
         emitDelta(data.delta.text || "", controller);
       } else if (data.type === "message_delta") {
-        refused ||= data.delta?.stop_reason === "refusal";
-        for (const field of ["output_tokens", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
-          if (data.usage && Object.hasOwn(data.usage, field)) usage[field] = data.usage[field];
+        const reason = data.delta?.stop_reason;
+        refused ||= reason === "refusal";
+        if (!hosted) {
+          Object.assign(usage, readAnthropicInputs(data.usage));
+          if (data.usage && Object.hasOwn(data.usage, "output_tokens")) usage.output_tokens = data.usage.output_tokens;
+          return;
         }
-        if (data.usage && Object.hasOwn(data.usage, "output_tokens")) finalAnthropicOutput = data.usage.output_tokens;
+        // Only the stop-bearing delta can finish accounting. Earlier deltas
+        // may contain cumulative samples that omit later billable output.
+        finalAnthropicUsage = undefined;
+        if (anthropicInputs && typeof reason === "string" && reason.trim()) {
+          const terminalUsage = {
+            ...anthropicInputs,
+            ...readAnthropicInputs(data.usage),
+            output_tokens: data.usage?.output_tokens,
+          };
+          if (validTokenCounts(terminalUsage)) finalAnthropicUsage = terminalUsage;
+        }
       } else if (data.type === "message_stop") {
         sawTerminal = true;
+        if (hosted) {
+          completedDay = utcDay();
+          if (finalAnthropicUsage) Object.assign(usage, finalAnthropicUsage);
+          onAccounting?.(finalAnthropicUsage, completedDay);
+        }
       }
       return;
     }
@@ -202,10 +240,10 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       // maps the missing `done` to "stream ended early". Await finalization so a
       // same-turn retry cannot race the Durable Object's in-flight marker.
       const usageComplete = sawTerminal && !sawError && (provider !== "anthropic" ||
-        (Number.isSafeInteger(finalAnthropicOutput) && hasCompleteHostedUsage(usage)));
+        (hosted ? !!finalAnthropicUsage : hasCompleteHostedUsage(usage)));
       const pendingText = holdForRefusal ? "" : filter.flush();
       const noReply = sawTerminal && !(holdForRefusal ? heldText : fullText + pendingText).trim();
-      const status = { refused: refused || noReply, sawError, sawTerminal, usageComplete };
+      const status = { refused: refused || noReply, sawError, sawTerminal, usageComplete, completedDay };
       if (status.refused || sawError || !sawTerminal) {
         if (onFailure) await onFailure(usage, fullText, status);
         if (status.refused && !sawError) {
@@ -250,6 +288,26 @@ export function pipeProviderStream({ upstreamBody, transform, onFailure }) {
     }
   });
   return readable;
+}
+
+// The hosted POST already has a fetch deadline. Keep draining normalized
+// output after the browser disconnects so backpressure or cancellation from
+// that client cannot interrupt provider accounting. Hosted output is capped.
+export function drainHostedStream(readable, ctx) {
+  let client;
+  const responseBody = new ReadableStream({
+    start(controller) { client = controller; },
+    cancel() { client = undefined; },
+  });
+  const drain = readable.pipeTo(new WritableStream({
+    write(chunk) { client?.enqueue(chunk); },
+    close() { client?.close(); },
+    abort(error) { client?.error(error); },
+  })).catch(() => {
+    // pipeProviderStream finalizes first, then forwards transport errors.
+  });
+  ctx?.waitUntil?.(drain);
+  return responseBody;
 }
 
 // ---- Fire the upstream streaming request ------------------------------------
