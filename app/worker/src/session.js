@@ -1,7 +1,7 @@
 // session.js — stateless HMAC-signed session token (Web Crypto only).
 //
 // The token authenticates a `sid` cheaply and unforgeably at GET /v1/session
-// with no DO round-trip to mint. Payload is {sid, d} (d = UTC day the token was
+// with no DO round-trip to mint. Payload is {sid, d, p, tour?} (d = UTC day the token was
 // minted); signature = HMAC-SHA256(SESSION_SIGNING_KEY, payload). The turn count
 // is NEVER in the token (the client would replay a low count) — the authoritative
 // turn counter lives in the BudgetCounter DO, keyed by sid. Signed token =
@@ -48,7 +48,12 @@ export function utcDay(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
-// Mint a signed token for a fresh sid. Payload {sid, d, p} — p is the spend pool
+export const TOUR_SESSION_EXPIRED = {
+  code: "tour_session_expired", status: 401,
+  message: "This demo tour session has expired. Verify again to continue.",
+};
+
+// Mint a signed token for a fresh sid. Payload {sid, d, p, tour?} — p is the spend pool
 // ("public" | "demo") decided at mint time and carried unforgeably so /chat knows
 // which counter to bill (the client can't upgrade itself to the demo reserve).
 // Returns { token, sid }.
@@ -56,13 +61,15 @@ export async function mintSession(signingKey, opts = {}) {
   const sid = opts.sid || crypto.randomUUID();
   const day = opts.day || utcDay();
   const pool = opts.pool === "demo" ? "demo" : "public";
-  const payload = b64urlEncode(enc.encode(JSON.stringify({ sid, d: day, p: pool })));
+  const payload = b64urlEncode(enc.encode(JSON.stringify({
+    sid, d: day, p: pool, ...(opts.tour === true ? { tour: true } : {}),
+  })));
   const key = await importHmacKey(signingKey);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(payload)));
   return { token: payload + "." + b64urlEncode(sig), sid };
 }
 
-// Verify a token. Returns { sid, d } on success, or null on any failure
+// Verify a token. Returns the signed claims on success, or null on any failure
 // (malformed, bad signature, tampered payload). Uses crypto.subtle.verify, which
 // is a constant-time comparison.
 export async function verifySession(signingKey, token) {

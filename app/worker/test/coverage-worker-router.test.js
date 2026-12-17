@@ -23,7 +23,7 @@ async function assertError(response, status, code) {
   assert.equal((await response.json()).error.code, code);
 }
 async function body(extra = {}) {
-  const { token } = await mintSession(SECRET, { sid: 'router-session' });
+  const { token } = await mintSession(SECRET, { sid: 'router-session', tour: extra.byok === null });
   return { session_token: token, persona_id: personaId, matter_id: persona.matter_id,
     messages: [{ role: 'user', content: 'Hello' }], byok: BYOK, turn_id: 'fixture-turn', ...extra };
 }
@@ -111,9 +111,10 @@ test('chat uses SQLite replay and duplicate fences without invoking a provider',
     const input = await body();
     const opts = { personaId, pool: 'public', maxTurns: 20, capPublicCents: 700, capDemoCents: 300,
       reserveCents: 0, skipBudget: true, turnId: input.turn_id };
-    assert.equal(fixture.object.preflight('router-session', opts).ok, true);
+    const pre = await fixture.object.preflight('router-session', opts);
+    assert.equal(pre.ok, true);
     await assertError(await worker.fetch(request('/v1/chat', input), env), 409, 'validation_error');
-    fixture.object.settle('router-session', null, input.turn_id, { reply: 'Already completed', turn: 1 });
+    fixture.object.settle('router-session', null, pre.admissionId, { reply: 'Already completed', turn: 1 });
     const replay = await worker.fetch(request('/v1/chat', input), env);
     assert.equal(replay.status, 200);
     assert.deepEqual(await replay.json(), { reply: 'Already completed', turn: 1 });
@@ -123,15 +124,15 @@ test('chat uses SQLite replay and duplicate fences without invoking a provider',
 
 test('chat rejects exhausted turn and spending caps through the real budget wrapper', async () => {
   await withBudget(async (env, fixture) => {
-    fixture.object.preflight('router-session', { personaId, pool: 'public', turnId: 'previous',
+    const pre = await fixture.object.preflight('router-session', { personaId, pool: 'public', turnId: 'previous',
       maxTurns: 1, capPublicCents: 700, capDemoCents: 300, skipBudget: true, reserveCents: 0 });
-    fixture.object.settle('router-session', null, 'previous', { reply: 'done' });
+    fixture.object.settle('router-session', null, pre.admissionId, { reply: 'done' });
     await assertError(await worker.fetch(request('/v1/chat', await body()), env), 429, 'turn_limit');
   }, { MAX_TURNS: '1' });
   await withBudget(async (env, fixture) => {
-    fixture.object.charge('public', { input_tokens: 7_000_000 });
+    fixture.sql.exec('INSERT INTO budget VALUES (1,?,500,0)', fixture.object.core._today());
     await assertError(await worker.fetch(request('/v1/chat', await body({ byok: null })), env), 429, 'cap_exceeded');
-  }, { ANTHROPIC_API_KEY: 'hosted-fixture-key' });
+  }, { ANTHROPIC_API_KEY: 'hosted-fixture-key', HOSTED_INTERVIEW_MODEL: 'claude-haiku-5-5', PUBLIC_BUDGET_CENTS: '500', DEMO_RESERVE_CENTS: '300' });
 });
 
 test('debrief cannot reveal oracle data without committed persona turns', async () => {

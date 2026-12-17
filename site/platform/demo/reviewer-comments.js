@@ -10,6 +10,7 @@
   const text = form.elements.text;
   const name = form.elements.name;
   const remaining = form.querySelector('[data-comment-remaining]');
+  const countFormat = new Intl.NumberFormat(document.documentElement.lang || undefined);
   const status = form.querySelector('[role="status"]');
   const send = form.querySelector('button[type="submit"]');
   const retry = form.querySelector('[data-comment-retry]');
@@ -77,6 +78,8 @@
     clearTimeout(timer);
     attempt++;
     token = '';
+    container.hidden = true;
+    delete container.dataset.commentWidgetSize;
     if (widget !== null) {
       window.turnstile.remove(widget);
       widget = null;
@@ -101,6 +104,7 @@
     if (phase !== 'idle' && phase !== 'failed') return;
     phase = 'checking';
     const current = ++attempt;
+    container.hidden = false;
     announce('checking', document.activeElement === retry ? container : null);
     retry.hidden = true;
     try {
@@ -156,7 +160,7 @@
   }
 
   function updateCount() {
-    remaining.textContent = String(text.maxLength - text.value.length);
+    remaining.textContent = countFormat.format(text.maxLength - text.value.length);
   }
 
   details.dataset.commentReady = '';
@@ -175,7 +179,6 @@
   retry.addEventListener('click', checkHuman);
   another.addEventListener('click', () => {
     phase = 'idle';
-    delete container.dataset.commentWidgetSize;
     fields.hidden = false;
     send.hidden = false;
     another.hidden = true;

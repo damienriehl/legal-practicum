@@ -25,9 +25,16 @@ The normalized SSE event contract is provider-independent:
 
 - `delta` carries `{ "text": "..." }`.
 - `done` carries the same successful reply payload as the JSON path, after
-  terminal provider usage and server-side budget settlement complete.
-- `error` carries `{ "message": "..." }`. A transport, terminal
-  frame, or settlement failure emits no `done` and stores no partial replay.
+  the provider completion marker and server-side settlement. Hosted settlement
+  uses terminal accounting when valid and the full reservation when usage is unknown.
+- `error` carries a Worker-owned `{ "message": "..." }`. A refusal or a completed
+  answer with no visible text also includes `"code": "model_refusal"`. Transport,
+  provider, and unconfirmed settlement failures emit no `done` and store no partial replay.
+- If the browser disconnects from a hosted stream, the Worker keeps reading
+  the provider response in the background under the same fetch deadline,
+  for up to 25 seconds after disconnection. The Worker settles terminal usage
+  as soon as it arrives. If usage is still unknown at the deadline, the
+  Worker books the full reservation.
 
 ### Reviewer comments
 
@@ -202,9 +209,9 @@ supervised `damienadmin` acts documented in Packet A2.
   scans every logging call site).
 - A provider 4xx on a BYOK call (bad key, unavailable model) returns a plain
   `validation_error` naming the provider + HTTP status — never in-character.
-- **When `byok` is absent:** the hosted demo pool is used as documented — but if
-  the deployment has no `ANTHROPIC_API_KEY` secret (the hosted pool is dormant),
-  every such request returns:
+- **When `byok` is absent:** only sessions minted with the signed tour claim
+  can use hosted AI, and only when the Worker secret is installed. Other keyless
+  requests return `503`:
 
 ```json
 { "error": { "code": "no_hosted_key", "message": "This deployment has no hosted demo key. Add your own API key to interview the client." } }
@@ -221,23 +228,44 @@ supervised `damienadmin` acts documented in Packet A2.
 
 ---
 
+## GET /v1/demo-status
+
+Send a request with an `Origin` in the public `ALLOWED_ORIGINS` list. Missing
+or unmatched origins receive 403 without CORS headers.
+
+The optional `step` query selects `interview` or `feedback` and defaults to
+`feedback`. The 200 JSON body has exactly two boolean fields.
+
+- `hosted` is true when the selected step has a priced model and hosted
+  credentials, valid caps, and Turnstile verification are configured.
+- `limit_reached` is true when the global daily mint ceiling is exhausted
+  or the public or combined allowance cannot cover the tour admission
+  reserve for the selected step's model. The calculation includes relevant
+  holds and charges. When hosted mode is unavailable, this field is false.
+
+Every status response uses `Cache-Control: no-store`. Status reads leave the
+ledger unchanged. Each live request still has to fit its own reservation
+when it is made.
+
 ## GET /v1/session
 
 Mint a signed, stateless session token.
 
-**Query:** `?bypass=<token>` (optional) — the demo bypass. Compared with
-`crypto.subtle.timingSafeEqual`; a valid bypass yields pool `"demo"` and skips
-the per-IP mint ceiling (for the two professors). Scrubbed from all logs.
+**Query:** `?bypass=<token>` (optional). A valid professor bypass selects the
+`"demo"` pool. Ordinary sessions with the bypass skip the bot and mint gates.
 
-**Query:** `?cf_ts=<turnstile-token>` — the Cloudflare Turnstile token from the
-managed widget rendered client-side (WP6 bot-gate). The Worker calls Turnstile
-`siteverify` **before** minting; a missing/invalid token → `403 turnstile_failed`
-(retryable — the client reloads to re-run the widget). **Skipped** (no
-`siteverify` call) when (a) a valid `?bypass` is present — keyless demo/professor
-flows never see a challenge — or (b) the gate is disabled via
-`TURNSTILE_ENABLED="false"`. Like `bypass`, the token is query-only and scrubbed
-from logs. A widget that fails to load client-side degrades to the retryable
-`turnstile_failed` prompt, never a hard brick.
+**Query:** `?tour=1` (optional). A tour mint always requires successful Turnstile
+verification and counts toward both the per-IP and global mint ceilings. The
+optional `step` query selects the model validated before minting and defaults
+to `feedback`. The tour claim authorizes hosted calls through the end of its signed UTC mint day.
+If the verified tour cannot start because the hosted limit is reached, minting
+returns `429 cap_exceeded` with the next midnight UTC in `error.reset_at`.
+
+**Query:** `?cf_ts=<turnstile-token>`. The Worker verifies the challenge with
+Turnstile before minting. A missing or failed challenge returns
+`403 turnstile_failed`. If verification is disabled or its secret is missing,
+a tour mint returns `503 turnstile_failed`. Setting
+`TURNSTILE_ENABLED="false"` skips verification for ordinary sessions.
 
 **200:**
 ```json
@@ -249,7 +277,7 @@ from logs. A widget that fails to load client-side degrades to the retryable
   per-IP issuance ceiling (~20/day, HMAC-of-IP counter). Over either →
   `429 rate_limited` (bypass is exempt from the per-IP ceiling).
 
-The token payload is `{sid, d, p}` signed HMAC-SHA256. The **turn count is never
+The token payload is `{sid, d, p, tour?}` signed HMAC-SHA256. The **turn count is never
 in the token** — the authoritative counter lives in the BudgetCounter DO keyed by
 `sid`. Signed token = identity; DO = enforcement. This is the NAT-safe primary
 limit: caps key off `sid`, so students behind one classroom NAT each get their
@@ -273,8 +301,12 @@ One interview turn (user message + client reply).
 ```
 - `messages`: `role` ∈ `user|assistant`, `content` a string. Server caps: per
   message ≤4000 chars, ≤60 messages, ≤24000 total chars (else `validation_error`).
-- `turn_id`: replaying the **same** `turn_id` returns the stored result **without
-  re-billing** (DO dedupe; retries never double-count).
+- `turn_id` deduplicates retries of the most recent turn. Ordinary sessions
+  return the stored result after that turn settles. Tour sessions return
+  `409 tour_turn_pending` while the turn is in progress. A settled duplicate
+  returns `409 tour_reply_unavailable` with a text-free `receipt` containing
+  completion, turn, remaining turns, state, and usage. Duplicates do not bill
+  again.
 
 **200:**
 ```json
@@ -293,7 +325,7 @@ One interview turn (user message + client reply).
 **Errors:** `cap_exceeded` (429), `turn_limit` (429), `upstream_unavailable`
 (503; retry-once then in-character "bad phone connection", **no turn burned**),
 `session_invalid` (401), `validation_error` (400), `no_hosted_key` (503; no
-`byok` supplied and the deployment has no hosted key).
+`byok` supplied and hosted AI is unavailable to the session).
 
 ---
 
@@ -368,8 +400,16 @@ A true multi-provider panel is explicit and closed:
 - `byok_panel` contains exactly three explicit credentials: one each for
   Anthropic, OpenAI, and Google. Duplicate providers fail.
 - `byok_panel` and the ordinary single `byok` record are mutually exclusive.
-- Hosted and ordinary single-BYOK requests run exactly one grader and return
-  `reduced_assurance`; one credential is never fanned out into a synthetic panel.
+- A tour session uses one hosted Sonnet grader and returns `reduced_assurance`.
+  It accepts neither `byok` nor `byok_panel`. The response omits
+  `assessment_audit_id`, and the Worker does not write an audit record.
+  Send a version 4 UUID as `request_id` and reuse it for retries of that memo,
+  including across a renewed session. The Worker stores the ID and outcome
+  state. A duplicate returns a text-free `receipt.state` with
+  `409 tour_feedback_pending` while in progress or
+  `409 tour_feedback_unavailable` after completion or failure.
+- An ordinary session with a single BYOK credential still runs one grader and
+  records an audit. An explicit panel retains its multi-provider behavior.
 - Hosted and BYOK requests share an atomic per-session/day request cap. The
   default is 20; exhaustion returns `429 rate_limited` before provider work.
 
@@ -424,8 +464,8 @@ The request MAY include a locally supplied threshold envelope:
 }
 ```
 
-The complete resolved configuration is returned with the result and persisted
-byte-equivalently in audit provenance. Under canonical defaults, score 4 is
+The complete resolved configuration is returned with the result. For ordinary
+sessions, audit provenance stores the same configuration. Under canonical defaults, score 4 is
 competent and score 5 remains redo-eligible.
 
 ---
@@ -438,11 +478,19 @@ Always JSON, always with CORS headers (for allowlisted origins):
 ```
 - `code` ∈ `cap_exceeded` | `turn_limit` | `rate_limited` | `validation_error` |
   `upstream_unavailable` | `origin_forbidden` | `session_invalid` |
-  `no_hosted_key` | `turnstile_failed`.
+  `no_hosted_key` | `turnstile_failed` | `model_refusal` | `tour_session_expired`.
+- `cap_exceeded` (429) includes `error.reset_at`, the next midnight UTC as an
+  ISO 8601 timestamp, for example `2026-12-18T00:00:00.000Z`.
+- `model_refusal` (422) carries a plain message. A streamed interview already
+  returning HTTP 200 sends the code and message in an SSE `error` frame.
+  A completed interview with no visible reply uses the same code. The Worker
+  returns the interview turn and settles the paid attempt.
+- `tour_session_expired` (401) says “This demo tour session has expired. Verify
+  again to continue.” Mint another tour through the bot check before making a
+  hosted request. A caller's own key can still use the ordinary interview flow.
 - `turnstile_failed` (`GET /v1/session` only): the bot-gate could not verify the
-  request — missing/invalid Turnstile token (`403`) or the gate is enabled but
-  its secret is unset (`503`, deploy error). Always **retryable**: the client
-  reloads to re-run the widget.
+  request. Missing or invalid tokens return `403`. Unavailable verification
+  returns `503`, including tour mints while the bot check is disabled.
 - `in_character` is supplied for `cap_exceeded` / `turn_limit` /
   `upstream_unavailable` (the UI renders the in-character line, e.g. the
   bad-phone-connection message, instead of a raw error).
@@ -451,29 +499,52 @@ Always JSON, always with CORS headers (for allowlisted origins):
 
 ## Config (wrangler.jsonc `vars`) + secrets
 
-`vars`: `ALLOWED_ORIGINS`, `PUBLIC_BUDGET_USD` (7), `DEMO_RESERVE_USD` (3),
+`vars`: `ALLOWED_ORIGINS`,
 `MAX_TURNS` (20), `MAX_SESSIONS_PER_DAY` (200),
 `MAX_ASSESSMENTS_PER_SESSION_DAY` (20), plus the per-provider model
 config `MODEL_DEFAULT_ANTHROPIC` / `MODEL_DEFAULT_OPENAI` /
 `MODEL_DEFAULT_GOOGLE` and allowlists `MODEL_ALLOW_ANTHROPIC` /
 `MODEL_ALLOW_OPENAI` / `MODEL_ALLOW_GOOGLE` (comma-separated; see the BYOK
 section table). **Turnstile (WP6):** `TURNSTILE_ENABLED` (`"true"` default;
-`"false"` disables the session-mint bot-gate) and `TURNSTILE_SITEKEY` (public;
+`"false"` skips the bot check for ordinary sessions and disables tour minting) and `TURNSTILE_SITEKEY` (public;
 mirrored in the chat page's `<meta name="turnstile-sitekey">`, which is what the
 client actually reads).
+
+Hosted configuration uses `HOSTED_INTERVIEW_MODEL` and `HOSTED_DEBRIEF_MODEL`
+(`claude-haiku-5-5`), and `HOSTED_FEEDBACK_MODEL` (`claude-sonnet-5-5`) for
+seven-point feedback and the legacy critique. `PUBLIC_BUDGET_CENTS` (500) and
+`DEMO_RESERVE_CENTS` (300) are nonnegative integer cent amounts. Zero disables
+the corresponding pool. Missing or malformed caps and unpriced models return
+`503 upstream_unavailable` before contacting the provider. Both pools share a
+hard combined allowance of 500 cents per UTC day. Before each hosted POST the
+Worker uses serialized UTF-8 bytes plus 1,024 as the reservation's prompt
+allowance and always reserves at the higher Haiku 5.5 rate. Settlement uses
+reported usage and the higher Haiku rate only above 100,000 reported prompt
+tokens. Unknown usage retains the full reservation. A confirmed rejection
+releases it.
+
+Unresolved holds count against the next day at midnight. The Worker settles a
+response observed complete on its reservation day against that day and releases
+any carry. A boundary call without a confirmed completion day remains charged
+conservatively. The spend counter sweeps 15-minute holds on alarm and admission,
+booking the full amount on each UTC day the hold covered and freeing the chat
+replay slot. A late finalizer with confirmed usage and a completion day replaces
+those charges with actual usage on the completion day. Each POST, including a
+retry, has its own 60-second fetch deadline
+and hold. Admission must leave enough time for the full fetch deadline.
 
 Secrets (set with `wrangler secret put`, never in source): `SESSION_SIGNING_KEY`,
 `DEMO_BYPASS_TOKEN`, `TURNSTILE_SECRET` (the Turnstile verification secret — the
 gate rejects with `turnstile_failed` when enabled but unset), and **optionally**
 `ANTHROPIC_API_KEY` (gated on Damien; while unset the hosted demo pool is dormant
-and non-BYOK requests get `no_hosted_key`).
+and keyless requests get `no_hosted_key`).
 
 ## Privacy / logging
 
-Transcripts are never stored server-side (browser-only). The Worker logs
-**metadata only** — HMAC-of-IP (server-salted), token counts, timestamps, event
-names — never message content and never query strings (the bypass token).
-Conversations transit Anthropic's API (disclosed to users).
+Tour transcripts live in the browser frame. The tour replay slot carries only
+a completion marker and token usage. Ordinary sessions keep the latest reply
+in the replay slot. The Worker logs metadata such as salted IP hashes, token
+counts, timestamps and event names. Conversations transit the model provider.
 
 ---
 
@@ -557,7 +628,7 @@ proxy. **Uniform 404 for BOTH a missing doc AND insufficient scope** (no oracle)
 
 ## Assessment signer review (Access-authenticated `damienadmin`)
 
-Every successful `POST /v1/memo-assessment` writes a reconstructable audit record
+Every successful ordinary `POST /v1/memo-assessment` writes a reconstructable audit record
 before returning. The response includes `assessment_audit_id`; persistence keeps
 the submitted evidence, derived 1–7 section result, provider/config/instrument
 provenance, summative blockers, and a declared retention period (30 days by

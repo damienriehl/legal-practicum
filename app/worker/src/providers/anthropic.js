@@ -7,12 +7,16 @@
 // last message (the conversation-history breakpoint). Evaluator calls pass
 // system=null + the whole prompt as one user message — no caching (they vary).
 //
-// jsonMode: no request flag exists; the prompt's own OUTPUT CONTRACT already
-// pins JSON-only output. Unchanged by design.
+// Evaluators use prompt-defined JSON and server-side validation. They send no
+// tools, sampling overrides, manual thinking budget, or assistant prefill.
 
 import { completeWithRetry, normalizeStopReason } from "./common.js";
 
 const URL_ = "https://api.anthropic.com/v1/messages";
+export function usesAdaptiveThinking(model) {
+  return model === "claude-haiku-5-5" || model === "claude-sonnet-5-5";
+}
+
 const VERSION = "2023-06-01";
 const EPHEMERAL = { type: "ephemeral" };
 
@@ -42,6 +46,9 @@ export function buildRequest({ system, messages, maxTokens, providerCfg }) {
   };
   const sys = systemBlocks(system);
   if (sys) body.system = sys;
+  if (chatMode && providerCfg.model === "claude-haiku-5-5") {
+    body.output_config = { effort: "low" };
+  }
   return {
     url: URL_,
     headers: { "x-api-key": providerCfg.apiKey, "anthropic-version": VERSION },
@@ -57,6 +64,8 @@ export function buildStreamingRequest(opts) {
 
 // Pure response parser: Anthropic usage already has the canonical shape.
 export function parseResponse(data) {
+  const stop_reason = normalizeStopReason(data.stop_reason);
+  if (stop_reason === "refusal") return { text: "", usage: data.usage || {}, stop_reason };
   const text = (data.content || [])
     .filter((b) => b.type === "text")
     .map((b) => b.text)
@@ -64,10 +73,12 @@ export function parseResponse(data) {
   return {
     text,
     usage: data.usage || {},
-    stop_reason: normalizeStopReason(data.stop_reason),
+    stop_reason,
   };
 }
 
 export function complete(opts) {
-  return completeWithRetry(() => buildRequest(opts), parseResponse, opts.providerMaxAttempts);
+  return completeWithRetry(
+    () => opts.request ?? buildRequest(opts), parseResponse, opts.providerMaxAttempts, opts.hosted,
+  );
 }

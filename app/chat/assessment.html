@@ -12,6 +12,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <script src="type-preference.js"></script>
+<script src="../demo/try.js" defer></script>
+<script src="session-check.js" defer></script>
 <script src="assessment.js"></script>
 <link rel="stylesheet" href="../assets/fonts.css">
 <link rel="stylesheet" href="../assets/theme.css">
@@ -38,6 +40,7 @@
   /* The tour frames this page with #demo-rewrite: a hidden target cannot scroll the page that frames it. */
   .assessment-rewrite #rewrite, #rewrite:target, #demo-rewrite:target ~ #rewrite { display: block; }
   .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass, #demo-rewrite:target ~ #first-pass { display: none; }
+  .assessment-live :is(.assessment-sample, #first-pass, #rewrite) { display: none; }
   @media (max-width: 40rem) {
     .assessment-comparison { grid-template-columns: 1fr; }
   }
@@ -50,10 +53,31 @@
   </header>
   <main class="wrap assessment" {{thresholds}}>
     <h1>{{heading}}</h1>
-    <p class="assessment-notice">{{sample_notice}}</p>
-    <p>{{excerpt_scope}}</p>
-    <p>{{omitted_intro}}</p>
-    <ul class="assessment-omitted">{{omitted_headings}}</ul>
+    <template data-try-template>
+    <section data-try-feedback>
+      <p role="status" aria-live="polite" data-feedback-check></p>
+      <div data-feedback-widget></div>
+      <form autocomplete="off">
+        <label for="try-memo">{{try_memo_label}}</label>
+        <textarea id="try-memo" rows="8" required maxlength="18000">{{try_memo}}</textarea>
+        <button type="submit" class="btn btn--claret">{{try_submit}}</button>
+      </form>
+      <p role="status" aria-live="polite" data-feedback-status></p>
+      <p hidden data-feedback-progress>{{try_progress}}</p>
+      <p hidden data-feedback-failure>{{try_failure}}</p>
+      <section hidden data-live-result>
+        <h2 tabindex="-1">{{try_result}}</h2>
+        <div data-live-feedback class="assessment-results"
+             data-headings="{{try_headings}}" data-maximum="{{try_maximum}}"></div>
+      </section>
+    </section>
+    </template>
+    <div class="assessment-sample">
+      <p class="assessment-notice">{{sample_notice}}</p>
+      <p>{{excerpt_scope}}</p>
+      <p>{{omitted_intro}}</p>
+      <ul class="assessment-omitted">{{omitted_headings}}</ul>
+    </div>
     <span id="demo-rewrite" hidden></span>
     <section id="rewrite">
       <h2>{{comparison}}</h2>

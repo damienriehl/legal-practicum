@@ -16,13 +16,13 @@ test('Anthropic integration prices cache writes, cache reads and output from a r
     stop_reason: 'end_turn',
   }, anthropic.parseResponse);
   assert.equal(result.ok, true); assert.equal(result.text, 'First second.');
-  assert.equal(result.stop_reason, 'stop'); assert.equal(centsForUsage(result.usage), 121);
+  assert.equal(result.stop_reason, 'stop'); assert.equal(centsForUsage("claude-haiku-4-5", result.usage), 121);
 });
 for (const data of [{}, { content: null, usage: null }, { content: [], usage: {} }]) {
   test(`Anthropic empty response normalizes for billing: ${JSON.stringify(data)}`, () => {
     const result = anthropic.parseResponse(data);
     assert.deepEqual(result, { text: '', usage: {}, stop_reason: null });
-    assert.equal(centsForUsage(result.usage), 0);
+    assert.equal(centsForUsage("claude-haiku-4-5", result.usage), 0);
   });
 }
 test('Anthropic malformed content returns an ambiguous upstream result through completion', async () => {
@@ -40,7 +40,7 @@ test('Anthropic plain system and empty cached history do not create an invalid b
   assert.equal(cached.body.stream, true);
   assert.deepEqual(cached.body.system[0], { type: 'text', text: 'Prefix\n\n', cache_control: { type: 'ephemeral' } });
 });
-test('Google integration normalizes cached input and thought tokens before cents calculation', async () => {
+test('Google integration normalizes cached input and preserves separate thought tokens for BYOK', async () => {
   const result = await localCompletion({
     candidates: [
       { finishReason: 'STOP', content: { parts: [{ text: 'Chosen' }, { inlineData: { mimeType: 'image/png', data: '' } }, { text: ' answer' }] } },
@@ -50,14 +50,13 @@ test('Google integration normalizes cached input and thought tokens before cents
   }, google.parseResponse);
   assert.equal(result.ok, true); assert.equal(result.text, 'Chosen answer');
   assert.deepEqual(result.usage, { input_tokens: 800_000, output_tokens: 100_000, cache_read_input_tokens: 200_000, thought_tokens: 50_000 });
-  assert.equal(centsForUsage(result.usage), 157);
   assert.equal(result.usageMetadata, undefined);
 });
 for (const data of [{}, { candidates: null }, { candidates: [] }, { candidates: [null] }, { candidates: [{}] }, { candidates: [{ content: {} }] }]) {
   test(`Google empty candidate response yields zero billable usage: ${JSON.stringify(data)}`, () => {
     const result = google.parseResponse(data);
     assert.deepEqual(result, { text: '', stop_reason: null, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 } });
-    assert.equal(centsForUsage(result.usage), 0);
+    assert.equal(centsForUsage("claude-haiku-4-5", result.usage), 0);
   });
 }
 test('Google clamps thought tokens and cached-input subtraction at zero', () => {
@@ -86,18 +85,17 @@ test('Google request safely encodes model path and retains explicit positive thi
   assert.equal(request.body.systemInstruction, undefined);
   assert.deepEqual(request.body.generationConfig, { maxOutputTokens: 100, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 20 } });
 });
-test('cost accepts absent usage and reservation estimates as zero', () => {
-  for (const usage of [undefined, null]) assert.equal(centsForUsage(usage), 0);
-  assert.equal(worstCaseReserveCents(), 0);
-  assert.equal(worstCaseReserveCents(null, null), 0);
-  assert.equal(worstCaseReserveCents(undefined, 2000), 1);
-  assert.equal(worstCaseReserveCents(10000, undefined), 1);
+test('cost accepts absent usage and prices explicit zero-token reservations', () => {
+  for (const usage of [undefined, null]) assert.equal(centsForUsage("claude-haiku-4-5", usage), 0);
+  assert.equal(worstCaseReserveCents("claude-haiku-4-5", 0, 0), 0);
+  assert.equal(worstCaseReserveCents("claude-haiku-4-5", 0, 2000), 1);
+  assert.equal(worstCaseReserveCents("claude-haiku-4-5", 8000, 0), 1);
 });
 test('cost cent boundary bills exact cents and rounds just-over-boundary usage upward', () => {
-  assert.equal(centsForUsage({ input_tokens: 10000 }), 1);
-  assert.equal(centsForUsage({ input_tokens: 10001 }), 2);
-  assert.equal(centsForUsage({ output_tokens: 2000 }), 1);
-  assert.equal(centsForUsage({ output_tokens: 2001 }), 2);
-  assert.equal(worstCaseReserveCents(10000, 0), 1);
-  assert.equal(worstCaseReserveCents(10001, 0), 2);
+  assert.equal(centsForUsage("claude-haiku-4-5", { input_tokens: 10000 }), 1);
+  assert.equal(centsForUsage("claude-haiku-4-5", { input_tokens: 10001 }), 2);
+  assert.equal(centsForUsage("claude-haiku-4-5", { output_tokens: 2000 }), 1);
+  assert.equal(centsForUsage("claude-haiku-4-5", { output_tokens: 2001 }), 2);
+  assert.equal(worstCaseReserveCents("claude-haiku-4-5", 8000, 0), 1);
+  assert.equal(worstCaseReserveCents("claude-haiku-4-5", 8001, 0), 2);
 });

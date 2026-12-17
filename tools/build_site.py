@@ -2061,22 +2061,22 @@ DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html",
 
 DEMO_STEPS = {
     "student": (
-        ("start-week", ("index.html?watch=1",)),
-        ("pick-matter", ("matters/index.html?watch=1",)),
-        ("case-file", ("matters/m05-dwi-meridian/index.html?watch=1",)),
-        ("interview", (sample_href("index.html"),)),
-        ("draft-memo", ("templates/index.html?watch=1",)),
-        ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
-        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#demo-rewrite",)),
-        ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
+        ("start-week", "local", ("index.html?watch=1",)),
+        ("pick-matter", "local", ("matters/index.html?watch=1",)),
+        ("case-file", "local", ("matters/m05-dwi-meridian/index.html?watch=1",)),
+        ("interview", "interview", (sample_href("index.html"),)),
+        ("draft-memo", "local", ("templates/index.html?watch=1",)),
+        ("feedback", "feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
+        ("rewrite", "watch", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#demo-rewrite",)),
+        ("hours-record", "local", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
     ),
     "faculty": (
-        ("plan-course", ("faculty/planner/index.html?watch=1",)),
-        ("class-setup", ("faculty/class-setup/index.html?watch=1",)),
-        ("grade-submission", ("faculty/grading/index.html?watch=1",)),
-        ("rewrite-cycle", ("faculty/grading/index.html?watch=1&rewrite=1#demo-rewrite",)),
-        ("class-standing", ("faculty/standing/index.html",)),
-        ("oral-exercise", ("faculty/oral/index.html?watch=1",)),
+        ("plan-course", "local", ("faculty/planner/index.html?watch=1",)),
+        ("class-setup", "local", ("faculty/class-setup/index.html?watch=1",)),
+        ("grade-submission", "local", ("faculty/grading/index.html?watch=1",)),
+        ("rewrite-cycle", "local", ("faculty/grading/index.html?watch=1&rewrite=1#demo-rewrite",)),
+        ("class-standing", "watch", ("faculty/standing/index.html",)),
+        ("oral-exercise", "local", ("faculty/oral/index.html?watch=1",)),
     ),
 }
 
@@ -2124,6 +2124,7 @@ def build_demo(corpus, front):
         def copy_leaf(tag, name, attrs=""):
             return leaf(tag, "comments." + name, attrs)
 
+        comment_limit = 1000
         messages = {
             "checking", "sent", "required", "comment_too_long", "name_too_long",
             "rate_limited", "attempt_limited", "turnstile_failed", "interactive",
@@ -2137,13 +2138,14 @@ def build_demo(corpus, front):
             + f'<form data-reviewer-comments="{esc(step)}" data-comment-api="{esc(api_origin)}" '
               f'data-comment-sitekey="{esc(sitekey)}" autocomplete="off" novalidate hidden>'
             + '<fieldset disabled><label for="tour-comment-text" data-comment-label="text_label"></label>'
-            + '<textarea id="tour-comment-text" name="text" rows="4" required maxlength="1000" '
+            + f'<textarea id="tour-comment-text" name="text" rows="4" required maxlength="{comment_limit}" '
               'aria-describedby="tour-comment-count"></textarea>'
-            + '<div id="tour-comment-count" data-comment-count><span data-comment-remaining>1000</span> '
-              '<span data-comment-label="remaining"></span></div>'
+            + '<div id="tour-comment-count" data-comment-count>'
+              f'<span data-comment-remaining>{comment_limit:,}</span> '
+              f'<span data-comment-label="remaining">{esc(copy["comments"]["remaining"])}</span></div>'
             + '<label for="tour-comment-name" data-comment-label="name_label"></label>'
             + '<input id="tour-comment-name" name="name" type="text" maxlength="80" />'
-            + '<div data-comment-widget tabindex="-1"></div></fieldset>'
+            + '<div data-comment-widget tabindex="-1" hidden></div></fieldset>'
             + '<div class="demo-comment-actions">'
               '<p role="status" aria-live="polite" tabindex="-1"></p>'
             + '<button type="submit" class="btn btn--claret" data-comment-label="send" disabled></button>'
@@ -2178,19 +2180,24 @@ def build_demo(corpus, front):
     for persona, steps in DEMO_STEPS.items():
         other = next(path for path in starts if path != persona)
         switch = "../../" + starts[other]
-        for i, (step, screens) in enumerate(steps):
+        for i, (step, mode, screens) in enumerate(steps):
             rel = "demo/" + step_href(persona, step)
             path = f"{persona}.steps.{step}"
             title = copy[persona]["steps"][step]["heading"]
             up = up_prefix(rel)
             home = up + "../index.html"
             final = i + 1 == len(steps)
+            can_try = mode != "watch"
+            live_ai = mode in {"interview", "feedback"}
+            story_attrs = ' class="lede"' + (" data-watch-story" if can_try else "")
             body = ('<div class="demo-step"><div class="demo-story">'
                     + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
                     + leaf("h1", path + ".heading",
                            ' id="tour-heading" tabindex="-1" aria-describedby="tour-position"')
-                    + leaf("p", path + ".story", ' class="lede"',
+                    + leaf("p", path + ".story", story_attrs,
                            fields=rewrite_rules if (persona, step) == ("faculty", "rewrite-cycle") else None))
+            if can_try:
+                body += leaf("p", f"try_mode.story.{mode}", ' class="lede" data-try-story hidden')
             if persona == "student" and i < 3:
                 body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
             nav_label = esc(copy["controls"]["label"])
@@ -2204,6 +2211,31 @@ def build_demo(corpus, front):
                                for action, href in links) + '</nav>'
 
             body += f'<nav class="demo-controls" aria-label="{nav_label}">' + controls()
+            if can_try:
+                availability = f' data-try-api="{esc(api_origin)}" data-try-step="{mode}"' if live_ai else ""
+                hidden = " hidden" if live_ai else ""
+                body += f'<div class="demo-try-controls" data-try-controls{availability}>'
+                body += leaf("a", "try_mode.open",
+                             f' class="btn btn--claret eb-candidate" href="?try=1" data-try-open{hidden}')
+                body += leaf("a", "try_mode.back",
+                             ' class="btn btn--ghost eb-candidate" href="index.html" data-try-back hidden')
+                if live_ai:
+                    body += '<p role="status" aria-live="polite" data-try-status></p>'
+                    body += leaf("a", "try_mode.recorded",
+                                 ' class="btn btn--ghost eb-candidate" href="index.html" data-try-recorded hidden')
+                    body += leaf("button", "try_mode.refresh",
+                                 ' class="btn btn--ghost eb-candidate" type="button" data-try-refresh hidden')
+                    body += leaf("p", "try_mode.limit", " data-try-limit-copy hidden", fields={})
+                    quick_check = "quick_check_feedback" if mode == "feedback" else "quick_check"
+                    body += leaf("p", f"try_mode.{quick_check}", " data-try-quick-copy hidden")
+                    live_copy = ["check_timeout"]
+                    if mode == "interview":
+                        live_copy += ["reply_unavailable", "turn_pending", "reconnect", "debrief_expired", "fresh_interview"]
+                    else:
+                        live_copy += ["feedback_slow", "feedback_read"]
+                    for name in live_copy:
+                        body += leaf("p", f"try_mode.{name}", f' data-try-copy="{name}" hidden')
+                body += '</div>'
             if final:
                 end = persona + ".end"
                 body += ('<section class="card demo-end" id="tour-end" aria-labelledby="tour-end-heading">'
@@ -2228,7 +2260,8 @@ def build_demo(corpus, front):
                      + leaf("p", "controls.label_after", ' class="eyebrow" id="tour-after-label"')
                      + '<nav class="demo-controls" aria-labelledby="tour-after-label">'
                      + controls(rel) + '</div>')
-            body += (f'</div></div><script src="{up}demo/tour.js" defer></script>'
+            body += (f'</div></div><script src="{up}demo/try.js" defer></script>'
+                     f'<script src="{up}demo/tour.js" defer></script>'
                      f'<script src="{up}demo/reviewer-comments.js" defer></script>')
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 
@@ -2426,6 +2459,9 @@ def render_demo_assessment(sample, demo_copy):
         heading=esc(demo_copy["screens"]["assessment"]),
         sample_notice=esc(sample["sample_notice"]),
         thresholds=f'data-competence-score="{competence}" data-redo-eligible-below="{redo_below}"',
+        try_memo=esc("\n\n".join(f"{labels[name]}\n{text}" for name, text in first["memo"].items())),
+        try_headings=esc(json.dumps(labels, ensure_ascii=False)),
+        try_maximum=str(maximum),
         original_memo=render_memo_excerpt(first["memo"], labels, other=rewrite["memo"], mark="del"),
         rewritten_memo=render_memo_excerpt(rewrite["memo"], labels, other=first["memo"], mark="ins"),
         omitted_headings="".join(f"<li>{esc(label)}</li>" for name, label in labels.items()
@@ -2650,7 +2686,7 @@ def build_templates(corpus, sample=None):
   sheet, engagement-letter checklist, client-interview plan, settlement &amp; negotiation plan,
   learning portfolio, and reflective report. Each includes a note on assessment and feedback. These pages are built to print; use your browser&rsquo;s print command for
   a clean, black-on-white handout.</p>
-  <div class="chips" aria-label="Related modules" data-demo-omit>
+  <div class="chips" aria-label="Related modules" data-demo-omit data-try-reveal>
     <a class="chip chip--matter" href="../modules/m1.html">M1 · FOUNDATIONAL</a>
     <a class="chip chip--matter" href="../modules/m2.html">M2 · SUBSTANTIVE + SKILLS</a>
     <a class="chip chip--matter" href="../modules/m3.html">M3 · TRANSITION</a>
@@ -2669,8 +2705,8 @@ def build_templates(corpus, sample=None):
     body = """
 {header}
 {memo}
-<div class="brass-rule" role="presentation" data-demo-omit></div>
-<div class="packet-layout" data-demo-omit>
+<div class="brass-rule" role="presentation" data-demo-omit data-try-reveal></div>
+<div class="packet-layout" data-demo-omit data-try-reveal>
   <nav class="toc-rail" aria-label="Templates">
     {toc}
   </nav>
@@ -2912,8 +2948,8 @@ def build_license_pages():
 # --------------------------------------------------------------------------- #
 CATALOG_JS = r"""(function(){
 'use strict';
-if(document.documentElement.classList.contains('demo-embed')
-   && new URLSearchParams(location.search).get('watch')==='1')return;
+var embed=document.documentElement.classList.contains('demo-embed');
+if(embed&&new URLSearchParams(location.search).get('watch')==='1')return;
 var form=document.querySelector('[data-catalog-form]');if(!form)return;
 var results=document.querySelector('[data-catalog-results]'),status=document.querySelector('[data-catalog-status]');
 var empty=document.querySelector('[data-catalog-empty]'),heading=document.getElementById('catalog-results');
@@ -2922,7 +2958,8 @@ var esc=function(s){return String(s||'').replace(/[&<>"']/g,function(c){return {
 function locationParams(){var p=new URLSearchParams(location.search),m=location.pathname.match(/page-(\d+)\.html$/);if(!p.has('page')&&m)p.set('page',m[1]);return p;}
 function syncForm(p){['q','shape','tier','fee'].forEach(function(k){if(form.elements[k])form.elements[k].value=p.get(k)||'';});}
 var initial=locationParams();syncForm(initial);
-fetch('catalog-index.json').then(function(r){if(!r.ok)throw Error('index');return r.json();}).then(function(index){
+if(embed)form.addEventListener('submit',function(e){e.preventDefault();});
+fetch('catalog-index.json',{credentials:embed?'omit':'same-origin'}).then(function(r){if(!r.ok)throw Error('index');return r.json();}).then(function(index){
  function render(p,push){
   var page=Math.max(1,parseInt(p.get('page')||'1',10)||1),q=(p.get('q')||'').toLowerCase();
   var matches=index.matters.filter(function(m){return (!q||(m.caption+' '+m.history_summary+' '+m.shape_label+' '+m.jurisdiction).toLowerCase().includes(q))&&(!p.get('shape')||m.shape===p.get('shape'))&&(!p.get('tier')||m.tier===p.get('tier'))&&(!p.get('fee')||m.fee_type===p.get('fee'));});
@@ -2930,11 +2967,18 @@ fetch('catalog-index.json').then(function(r){if(!r.ok)throw Error('index');retur
   results.innerHTML=matches.slice((page-1)*index.page_size,page*index.page_size).map(function(m){return '<article class="card catalog-card" data-catalog-id="'+esc(m.id)+'"><div class="chips"><span class="chip">'+esc(m.tier.toUpperCase())+'</span><span class="chip">'+esc(m.shape_label)+'</span><span class="chip">'+esc(m.fee_type.toUpperCase())+'</span></div><h2 class="matter-card__caption"><a href="'+encodeURIComponent(m.slug)+'/index.html">'+esc(m.caption)+'</a></h2><p class="matter-card__premise">'+esc(m.history_summary)+'</p><p><a class="btn" download href="../downloads/'+encodeURIComponent(m.slug)+'-student-materials.zip">Download student materials (.zip)</a></p></article>';}).join('');
   nav.innerHTML=Array.from({length:pages},function(_,i){var n=i+1,next=new URLSearchParams(p);next.set('page',n);var path=n===1?'index.html':'page-'+n+'.html';return '<a href="'+path+'?'+esc(next.toString())+'" aria-current="'+(n===page?'page':'false')+'">Page '+n+'</a>';}).join(' ');
   empty.hidden=matches.length!==0;status.textContent=matches.length+' matters · page '+page+' of '+pages;
-  if(push){var canonical=location.pathname.replace(/page-\d+\.html$/,'index.html');history.pushState({},'',canonical+'?'+p.toString());heading.focus();}
+  if(push){
+   if(!embed){var canonical=location.pathname.replace(/page-\d+\.html$/,'index.html');history.pushState({},'',canonical+'?'+p.toString());}
+   heading.focus();
+  }
  }
  function paramsFromForm(){var p=new URLSearchParams(location.search),fd=new FormData(form);['q','shape','tier','fee'].forEach(function(k){var v=String(fd.get(k)||'').trim();if(v)p.set(k,v);else p.delete(k);});p.set('page','1');return p;}
  render(initial,false);
  form.addEventListener('submit',function(e){e.preventDefault();render(paramsFromForm(),true);});
+ if(embed)nav.addEventListener('click',function(e){
+  var link=e.target.closest('a[href]');if(!link)return;
+  e.preventDefault();render(new URL(link.href).searchParams,true);
+ });
  window.addEventListener('popstate',function(){var p=locationParams();syncForm(p);render(p,false);});
 }).catch(function(){status.textContent+=' · enhanced search unavailable; use page links.';});
 })();"""
@@ -3299,8 +3343,9 @@ def build_one_packet(corpus, m, man):
         if is_rep:
             chips.append('<span class="chip chip--tier-rapport">REPRESENTED · RULE 4.2</span>')
         if is_client:
-            cta = '<a class="btn" href="{h}">Interview the client</a>'.format(
-                h=esc(chat_href(rel, m, p, False)))
+            try_client = ' data-try-client' if p["id"] == SAMPLE_PERSONA_ID else ""
+            cta = '<a class="btn" href="{h}"{try_client}>Interview the client</a>'.format(
+                h=esc(chat_href(rel, m, p, False)), try_client=try_client)
         elif is_rep and represented is not None and p["id"] == represented["id"]:
             cta = '<a class="btn btn--claret" href="{h}">Attempt interview (Rule 4.2)</a>'.format(
                 h=esc(chat_href(rel, m, p, True)))
@@ -4817,7 +4862,7 @@ def build_editor_map(spine_build_id, scope_index=None):
                           "normalize spec is frozen in tools/text_norm.py."),
         "counts": {},
         "scopes": scope_index or {},
-        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _ in steps],
+        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _, _ in steps],
         "facts": dict(FACTS_INDEX),
         "overrides": [dict(record) for record in PAGE_OVERRIDES.values()],
         # Include read-only render sites as well as editable candidates. A

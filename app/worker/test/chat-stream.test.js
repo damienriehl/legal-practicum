@@ -297,7 +297,7 @@ test("PARITY: streamed text + usage equal the non-streaming parseResponse output
     assert.equal((settle.usage[k] || 0), (nonStream.usage[k] || 0), `usage.${k} parity`);
   }
   // And therefore the SAME cents settle against the budget.
-  assert.equal(centsForUsage(settle.usage), centsForUsage(nonStream.usage));
+  assert.equal(centsForUsage("claude-haiku-4-5", settle.usage), centsForUsage("claude-haiku-4-5", nonStream.usage));
 });
 
 test("PARITY: the cache-read signal (worker-llm-facts §2) survives streaming", async () => {
@@ -316,7 +316,7 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
     const nonStream = getProvider(provider).parseResponse(fixture.nonStream);
     assert.equal(settle.fullText, nonStream.text);
     assert.deepEqual(settle.usage, nonStream.usage);
-    assert.equal(centsForUsage(settle.usage), centsForUsage(nonStream.usage));
+    assert.equal(centsForUsage("claude-haiku-4-5", settle.usage), centsForUsage("claude-haiku-4-5", nonStream.usage));
     assert.equal(settle.payload.reply, nonStream.text);
     assert.deepEqual(settle.payload.usage, {
       input_tokens: nonStream.usage.input_tokens || 0,
@@ -327,7 +327,7 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
 
   test(`${provider}: provider error reaches the client without a successful terminal frame`, async () => {
     const { events, settle, failure } = await runTransform(fixture.stream({ includeError: true }), { provider });
-    assert.equal(events.find((e) => e.event === "error").data.message, "Overloaded");
+    assert.equal(events.find((e) => e.event === "error").data.message, "The interview stream was interrupted.");
     assert.equal(events.filter((e) => e.event === "done").length, 0);
     assert.equal(settle, null, "failed partial output is never stored as a replay result");
     assert.equal(failure.fullText, REPLY_TEXT);
@@ -354,14 +354,14 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
 }
 
 // ---- mid-stream error -------------------------------------------------------
-test("transform forwards an upstream error and finalizes failure before closing", async () => {
+test("transform emits a fixed upstream error and finalizes failure before closing", async () => {
   let finalized = false;
   const { events, settle, failure } = await runTransform(anthropicSSE({ includeError: true }), {
     onFailureExtra: async () => { finalized = true; },
   });
   const err = events.find((e) => e.event === "error");
   assert.ok(err, "client sees an error frame");
-  assert.equal(err.data.message, "Overloaded");
+  assert.equal(err.data.message, "The interview stream was interrupted.");
   assert.equal(events.some((e) => e.event === "done"), false);
   assert.equal(settle, null);
   assert.equal(failure.fullText, REPLY_TEXT);
@@ -414,7 +414,7 @@ test("transport abort clears the in-flight turn before the client read rejects",
   await failureStarted;
   assert.equal(inFlightTurn, true, "client is still waiting while failure state is in flight");
   releaseFailure();
-  await assert.rejects(terminalRead, /socket reset/);
+  await assert.rejects(terminalRead, /stream was interrupted/);
   assert.equal(failureCalls, 1);
   assert.equal(inFlightTurn, false, "same turn_id is retryable when the client observes failure");
 });
@@ -465,7 +465,7 @@ test("startProviderStream: Anthropic fetch throw -> upstream error", async () =>
     { up: { provider: "anthropic", apiKey: "sk-x", model: "m" }, system: null, messages: [{ role: "user", content: "hi" }], maxTokens: 300 },
     async () => { throw new Error("network down"); }
   );
-  assert.deepEqual(res, { ok: false, kind: "upstream" });
+  assert.deepEqual(res, { ok: false, kind: "upstream", ambiguous: true });
 });
 
 test("startProviderStream: Anthropic 200 but no body -> upstream error", async () => {
@@ -473,7 +473,7 @@ test("startProviderStream: Anthropic 200 but no body -> upstream error", async (
     { up: { provider: "anthropic", apiKey: "sk-x", model: "m" }, system: null, messages: [{ role: "user", content: "hi" }], maxTokens: 300 },
     async () => ({ ok: true, status: 200, body: null })
   );
-  assert.deepEqual(res, { ok: false, kind: "upstream", status: 200 });
+  assert.deepEqual(res, { ok: false, kind: "upstream", status: 200, ambiguous: true });
 });
 
 for (const [provider, expected] of Object.entries({

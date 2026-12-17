@@ -14,6 +14,8 @@
 // SECURITY: this module NEVER logs. Request headers/urls carry API keys (hosted
 // or the user's BYOK key) and must not reach any logging path.
 
+import { utcDay } from "../session.js";
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -23,6 +25,30 @@ export const PROVIDER_DEFAULT_MAX_ATTEMPTS = 3;
 // Each debrief logical completion gets one initial request plus one retry. The
 // debrief layer itself may run twice, so the end-to-end ceiling is four.
 export const DEBRIEF_PROVIDER_MAX_ATTEMPTS = 2;
+
+export function postProviderRequest({ url, headers, body }, hosted, fetchImpl = fetch) {
+  return fetchImpl(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    ...(hosted ? { redirect: "manual" } : {}),
+  });
+}
+
+const UNBILLED_REJECTIONS = new Set([400, 401, 403, 404, 413, 429]);
+
+export function isUnbilledRejection(status) {
+  return UNBILLED_REJECTIONS.has(status);
+}
+
+export function waitForProviderRetry(status, retryAfter) {
+  if (status === 429) {
+    const seconds = parseInt(retryAfter || "", 10);
+    return sleep(Number.isFinite(seconds) ? Math.min(2000, Math.max(0, seconds * 1000)) : 1000);
+  }
+  return sleep(status ? 500 + Math.floor(Math.random() * 500) : 600);
+}
 
 // buildReq: () => { url, headers, body }   (body = plain object, JSON-encoded here)
 // parseResp: (data) => { text, usage, stop_reason?, usageMetadata? } (usage normalized to the
@@ -35,6 +61,7 @@ export async function completeWithRetry(
   buildReq,
   parseResp,
   maxAttempts = PROVIDER_DEFAULT_MAX_ATTEMPTS,
+  hosted = false,
 ) {
   const attemptLimit = Number.isInteger(maxAttempts) && maxAttempts > 0
     ? maxAttempts
@@ -43,13 +70,7 @@ export async function completeWithRetry(
   let ambiguousAttempts = 0;
   const attempt = async () => {
     attemptCount += 1;
-    const { url, headers, body } = buildReq();
-    return fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    return postProviderRequest(buildReq(), hosted);
   };
 
   const withAmbiguousAttempts = (result) => ambiguousAttempts > 0
@@ -63,12 +84,14 @@ export async function completeWithRetry(
     } catch {
       return { ok: false, kind: "upstream", status: res.status };
     }
+    const completedDay = hosted ? utcDay() : undefined;
     try {
       const { text, usage, stop_reason, usageMetadata } = parseResp(data);
       return {
         ok: true,
         text,
         usage: usage || {},
+        ...(completedDay ? { completedDay } : {}),
         ...(stop_reason ? { stop_reason } : {}),
         ...(usageMetadata ? { usageMetadata } : {}),
       };
@@ -85,7 +108,7 @@ export async function completeWithRetry(
     if (attemptCount >= attemptLimit) {
       return withAmbiguousAttempts({ ok: false, kind: "upstream" });
     }
-    await sleep(600);
+    await waitForProviderRetry();
     try {
       res = await attempt();
     } catch {
@@ -100,18 +123,18 @@ export async function completeWithRetry(
     return withAmbiguousAttempts(result);
   }
   if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+    if (hosted && !isUnbilledRejection(res.status)) ambiguousAttempts += 1;
     return withAmbiguousAttempts({ ok: false, kind: "config", status: res.status });
   }
   if (attemptCount >= attemptLimit) {
-    return withAmbiguousAttempts({ ok: false, kind: "upstream", status: res.status });
+    if (hosted && !isUnbilledRejection(res.status)) ambiguousAttempts += 1;
+    return withAmbiguousAttempts({
+      ok: false, kind: "upstream", status: res.status,
+      ...(hosted && res.status === 429 ? { retryAfter: res.headers.get("retry-after") } : {}),
+    });
   }
 
-  if (res.status === 429) {
-    const ra = parseInt(res.headers.get("retry-after") || "", 10);
-    await sleep(Number.isFinite(ra) ? Math.min(2000, Math.max(0, ra * 1000)) : 1000);
-  } else {
-    await sleep(500 + Math.floor(Math.random() * 500));
-  }
+  await waitForProviderRetry(res.status, res.headers.get("retry-after"));
 
   try {
     res = await attempt();

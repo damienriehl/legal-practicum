@@ -1,3 +1,5 @@
+import { completeBudgetedOneShot } from "../src/hosted-budget.js";
+import { hostedInputTokenUpperBound } from "../src/cost.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -7,8 +9,6 @@ import { centsForUsage } from "../src/cost.js";
 import {
   DEBRIEF_INITIAL_MAX_TOKENS,
   DEBRIEF_RETRY_MAX_TOKENS,
-  completeBudgetedOneShot,
-  debriefInputTokenUpperBound,
   debriefValidationMessage,
   generateDebriefScorecard,
 } from "../src/debrief.js";
@@ -235,8 +235,8 @@ test("a retry reserves and settles each provider attempt exactly once", async ()
       reservations.push({ id, ...options });
       return { ok: true };
     },
-    async settleOneShot(id, usage, retainedCents) {
-      settlements.push({ id, usage, retainedCents });
+    async settleOneShot(id, usage, retainReserve, model) {
+      settlements.push({ id, usage, retainReserve });
       return { ok: true };
     },
   };
@@ -248,6 +248,7 @@ test("a retry reserves and settles each provider attempt exactly once", async ()
       reservationId: `debrief-${++attempt}`,
       pool: "public",
       caps: { capPublicCents: 700, capDemoCents: 300 },
+      model: "claude-haiku-4-5",
       inputTokens: 1000,
       maxTokens,
       complete: async () => responses.shift(),
@@ -258,10 +259,10 @@ test("a retry reserves and settles each provider attempt exactly once", async ()
 
   assert.equal(result.ok, true);
   assert.deepEqual(reservations.map((r) => r.id), ["debrief-1", "debrief-2"]);
-  assert.deepEqual(reservations.map((r) => r.reserveCents), [2, 4]);
+  assert.deepEqual(reservations.map((r) => r.reserveCents), [1, 2]);
   assert.deepEqual(settlements, [
-    { id: "debrief-1", usage: usages[0], retainedCents: 0 },
-    { id: "debrief-2", usage: usages[1], retainedCents: 0 },
+    { id: "debrief-1", usage: usages[0], retainReserve: false },
+    { id: "debrief-2", usage: usages[1], retainReserve: false },
   ]);
 });
 
@@ -273,8 +274,8 @@ test("a lost settle response is retried with the same id and preserves the paid 
     async reserveOneShot() {
       return { ok: true };
     },
-    async settleOneShot(id, settledUsage, retainedCents) {
-      settlements.push({ id, usage: settledUsage, retainedCents });
+    async settleOneShot(id, settledUsage, retainReserve, model) {
+      settlements.push({ id, usage: settledUsage, retainReserve });
       if (settlements.length === 1) throw new Error("response lost after commit");
       return { ok: true, replay: true };
     },
@@ -285,6 +286,7 @@ test("a lost settle response is retried with the same id and preserves the paid 
     reservationId: "stable-reservation-id",
     pool: "public",
     caps: { capPublicCents: 700, capDemoCents: 300 },
+    model: "claude-haiku-4-5",
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => {
@@ -296,8 +298,8 @@ test("a lost settle response is retried with the same id and preserves the paid 
   assert.equal(result.ok, true);
   assert.equal(providerCalls, 1);
   assert.deepEqual(settlements, [
-    { id: "stable-reservation-id", usage, retainedCents: 0 },
-    { id: "stable-reservation-id", usage, retainedCents: 0 },
+    { id: "stable-reservation-id", usage, retainReserve: false },
+    { id: "stable-reservation-id", usage, retainReserve: false },
   ]);
 });
 
@@ -309,9 +311,9 @@ test("a malformed settle acknowledgment replays the same id and preserves the pa
   const completion = { ok: true, text: "paid completion", usage };
   const budget = {
     reserveOneShot: (id, options) => core.reserveOneShot(id, options),
-    settleOneShot(id, settledUsage, retainedCents) {
+    settleOneShot(id, settledUsage, retainReserve, model) {
       settleCalls += 1;
-      const result = core.settleOneShot(id, settledUsage, retainedCents);
+      const result = core.settleOneShot(id, settledUsage, retainReserve, model);
       return settleCalls === 1 ? {} : result;
     },
   };
@@ -321,6 +323,7 @@ test("a malformed settle acknowledgment replays the same id and preserves the pa
     reservationId: "malformed-settle-ack",
     pool: "public",
     caps: { capPublicCents: 5, capDemoCents: 5 },
+    model: "claude-haiku-4-5",
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => {
@@ -332,7 +335,7 @@ test("a malformed settle acknowledgment replays the same id and preserves the pa
   assert.deepEqual(result, completion);
   assert.equal(providerCalls, 1);
   assert.equal(settleCalls, 2);
-  assert.equal(publicSpend(core), centsForUsage(usage));
+  assert.equal(publicSpend(core), centsForUsage("claude-haiku-4-5", usage));
   assert.equal(core._one("SELECT COUNT(*) AS count FROM one_shot_reservations").count, 0);
   assert.equal(core._one("SELECT COUNT(*) AS count FROM one_shot_settlements").count, 1);
 });
@@ -344,9 +347,9 @@ test("persistently malformed settle acknowledgments fail closed without strandin
   const usage = { input_tokens: 1000, output_tokens: 300 };
   const budget = {
     reserveOneShot: (id, options) => core.reserveOneShot(id, options),
-    settleOneShot(id, settledUsage, retainedCents) {
+    settleOneShot(id, settledUsage, retainReserve, model) {
       settleCalls += 1;
-      core.settleOneShot(id, settledUsage, retainedCents);
+      core.settleOneShot(id, settledUsage, retainReserve, model);
       return {};
     },
   };
@@ -356,6 +359,7 @@ test("persistently malformed settle acknowledgments fail closed without strandin
     reservationId: "unconfirmed-settle-ack",
     pool: "public",
     caps: { capPublicCents: 5, capDemoCents: 5 },
+    model: "claude-haiku-4-5",
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => {
@@ -371,7 +375,7 @@ test("persistently malformed settle acknowledgments fail closed without strandin
   });
   assert.equal(providerCalls, 1);
   assert.equal(settleCalls, 2);
-  assert.equal(publicSpend(core), centsForUsage(usage));
+  assert.equal(publicSpend(core), centsForUsage("claude-haiku-4-5", usage));
   assert.equal(core._one("SELECT COUNT(*) AS count FROM one_shot_reservations").count, 0);
   assert.equal(core._one("SELECT COUNT(*) AS count FROM one_shot_settlements").count, 1);
 });
@@ -403,6 +407,7 @@ test("budget transition replies classify every malformed shape before accepting 
       reservationId: `malformed-${shape}`,
       pool: "public",
       caps: { capPublicCents: 5, capDemoCents: 5 },
+      model: "claude-haiku-4-5",
       inputTokens: 1000,
       maxTokens: 1200,
       complete: async () => {
@@ -432,6 +437,7 @@ test("budget transition replies classify every malformed shape before accepting 
     reservationId: "confirmed-rejection",
     pool: "public",
     caps: { capPublicCents: 5, capDemoCents: 5 },
+    model: "claude-haiku-4-5",
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => ({ ok: true, text: "paid completion", usage: {} }),
@@ -452,9 +458,9 @@ test("the debrief reserve bound covers token-dense accepted UTF-16 content", () 
   assert.ok(acceptedMessages.every((message) => message.content.length === 4000));
   assert.equal(denseContent.length, 24_000);
   assert.equal(denseBytes, denseContent.length * 3);
-  assert.ok(debriefInputTokenUpperBound(denseContent) > denseBytes);
+  assert.ok(hostedInputTokenUpperBound(JSON.stringify({ messages: [{ role: "user", content: denseContent }] })) > denseBytes);
   assert.ok(
-    debriefInputTokenUpperBound(denseContent) > Math.ceil(denseContent.length / 3.5),
+    hostedInputTokenUpperBound(JSON.stringify({ messages: [{ role: "user", content: denseContent }] })) > Math.ceil(denseContent.length / 3.5),
   );
 });
 

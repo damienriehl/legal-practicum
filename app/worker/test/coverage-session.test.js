@@ -57,13 +57,14 @@ test('verified session identity and pool drive real SQLite reservation, settleme
     const session = await verifySession(SECRET, token);
     const options = { pool: session.p, personaId: 'fixture.persona', turnId: 'turn-one',
       maxTurns: 1, reserveCents: 5, capPublicCents: 0, capDemoCents: 10, skipBudget: false };
-    assert.equal(core.preflight(session.sid, options).ok, true);
-    core.settle(session.sid, { input_tokens: 10_000 }, options.turnId, { reply: 'stored reply' });
+    const pre = core.preflight(session.sid, options);
+    assert.equal(pre.ok, true);
+    core.settle(session.sid, { input_tokens: 10_000, output_tokens: 0 }, pre.admissionId, { reply: 'stored reply' }, 'claude-haiku-4-5');
     assert.deepEqual(sql.exec('SELECT public_cents, demo_cents FROM budget').toArray().map(r => ({ ...r })),
       [{ public_cents: 0, demo_cents: 1 }]);
     const replay = core.preflight(session.sid, options);
     assert.equal(replay.replay, true);
-    assert.deepEqual(replay.result, { reply: 'stored reply' });
+    assert.deepEqual(replay.result, { reply: 'stored reply' }, 'claude-haiku-4-5');
     assert.equal(core.preflight(session.sid, { ...options, turnId: 'turn-two' }).reason, 'turn_limit');
   } finally {
     sql.db.close();

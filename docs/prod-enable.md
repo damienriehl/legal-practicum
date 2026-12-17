@@ -48,6 +48,31 @@ delete the caller-owned row-level file according to the faculty data-handling pr
 
 ---
 
+## Enable hosted AI for the demo tour
+
+The public chat at `https://legalpracticum.org/platform/` and DEV chat at
+`https://sonsteng-dev.damienriehl.com/platform/` both use the default Wrangler Worker
+`sonsteng-chat` at `https://sonsteng-chat.damienriehl.workers.dev`. The two sites
+share its spend counter. The separate `--env production` release activates
+`sonsteng-chat-production` and does not change either site's chat endpoint.
+
+1. Open the chat page served by each site in a clean browser profile and check its
+   `sonsteng-api` meta tag and the destination of its `/v1/session` request in the
+   Network panel. Both should match the endpoint above. Check the deployed version
+   of the default Worker in Cloudflare against the guarded candidate that passed the
+   full Worker suite. Verify the signed tour restriction, compulsory tour bot check,
+   shared 500-cent UTC-day cap, and key-safety behavior on that candidate before
+   proceeding. A former build allowed two pools totaling $10 per day.
+2. Create a dedicated Anthropic API key in its own workspace.
+3. Set that workspace's monthly spend limit in the Anthropic Console to about
+   $155. The Console limit runs by calendar month.
+4. Store the key as the `ANTHROPIC_API_KEY` secret on the default `sonsteng-chat`
+   Worker verified above. Keep its value out of source, deployment receipts, and logs.
+
+The spend counter books abandoned holds at their full amount after 15 minutes.
+Search Worker logs for `hosted_prompt_bound_exceeded` to detect provider-reported
+prompt usage above the reserved bound. The warning contains only its fixed code.
+
 # Access door runbook (`edit.legalpracticum.org`)
 
 *Added 2026-07-27 with the Cloudflare Access door and moved to the de-named

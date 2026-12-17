@@ -12,6 +12,7 @@ export const SUMMATIVE_BLOCKERS = Object.freeze([
   "human_human_calibration",
   "provider_terms_review",
 ]);
+export const MEMO_GRADER_MAX_TOKENS = 2200;
 const DEFAULT_SCORECARD_TEMPLATE = "{{ASSESSMENT_INSTRUMENT_JSON}}\n\n{{SUBMISSION}}";
 
 function safeProvenance(grader) {
@@ -148,13 +149,6 @@ function addUsage(totals, usage) {
   }
 }
 
-function containsLiveCredential(result, graders) {
-  const serialized = JSON.stringify(result);
-  return graders.some((grader) =>
-    typeof grader.apiKey === "string" && grader.apiKey.length > 0 && serialized.includes(grader.apiKey)
-  );
-}
-
 // Run each explicitly resolved grader once. The first deterministically shuffled
 // grader performs a second blind pass only when at least one heading is
 // contested. `complete` is injected so tests never issue provider requests.
@@ -181,7 +175,7 @@ export async function runFormativeMemoPanel({
       grader,
       kind: "grader",
       prompt: scorecardPrompt,
-      maxTokens: 2200,
+      maxTokens: MEMO_GRADER_MAX_TOKENS,
       jsonMode: true,
     });
     if (!completion || !completion.ok) {
@@ -235,12 +229,6 @@ export async function runFormativeMemoPanel({
     ...(adjudicator ? { adjudicator } : {}),
     headings: aggregate.headings,
   };
-  // Defense in depth: canonical construction excludes credential-shaped fields,
-  // and this value scan ensures a live secret cannot enter evidence/rationale by
-  // way of an anomalous provider response or the untrusted submission.
-  if (containsLiveCredential(result, graders)) {
-    return { ok: false, kind: "validation", errors: ["credential material rejected"] };
-  }
   return {
     ok: true,
     usage,

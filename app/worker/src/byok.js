@@ -9,8 +9,11 @@
 //  * BYOK mode SKIPS the spend counter (their money) but still enforces turn
 //    caps, turn_id dedupe, session validity, input caps, and the debrief guard —
 //    the router passes skipBudget:true to the DO.
-//  * No byok + no hosted ANTHROPIC_API_KEY -> the typed no_hosted_key error.
+//  * Keyless calls require a signed tour session and valid hosted configuration.
 
+import { hasHostedPrice } from "./cost.js";
+import { hostedCaps } from "./hosted-budget.js";
+import { TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
 import { PROVIDER_NAMES } from "./providers/registry.js";
 
 function csv(str) {
@@ -40,7 +43,18 @@ export function providerModelConfig(env) {
 //   { ok:true, mode:"byok",   provider, apiKey, model, skipBudget:true  }
 //   { ok:true, mode:"hosted", provider:"anthropic", apiKey, model, skipBudget:false }
 //   { ok:false, code, message, status }
-export function resolveUpstream(env, byok) {
+const HOSTED_MODEL_VAR = {
+  interview: "HOSTED_INTERVIEW_MODEL",
+  debrief: "HOSTED_DEBRIEF_MODEL",
+  feedback: "HOSTED_FEEDBACK_MODEL",
+};
+
+const HOSTED_CONFIG_ERROR = {
+  ok: false, code: "upstream_unavailable", status: 503,
+  message: "Live demo AI is temporarily unavailable.",
+};
+
+export function resolveUpstream(env, byok, { tour, day, task } = {}) {
   const models = providerModelConfig(env);
 
   if (byok != null) {
@@ -71,16 +85,19 @@ export function resolveUpstream(env, byok) {
     return { ok: true, mode: "byok", provider, apiKey: byok.api_key.trim(), model, skipBudget: true };
   }
 
-  // Hosted demo path — only if this deployment actually has a key.
-  if (!env.ANTHROPIC_API_KEY) {
+  if (tour !== true || !env.ANTHROPIC_API_KEY) {
     return {
       ok: false, code: "no_hosted_key", status: 503,
       message: "This deployment has no hosted demo key. Add your own API key to interview the client.",
     };
   }
+  if (day !== utcDay()) return { ok: false, ...TOUR_SESSION_EXPIRED };
+  const model = env[HOSTED_MODEL_VAR[task]];
+  const caps = hostedCaps(env);
+  if (!hasHostedPrice(model) || !caps) return HOSTED_CONFIG_ERROR;
   return {
     ok: true, mode: "hosted", provider: "anthropic",
-    apiKey: env.ANTHROPIC_API_KEY, model: models.anthropic.default, skipBudget: false,
+    apiKey: env.ANTHROPIC_API_KEY, model, caps, skipBudget: false,
   };
 }
 
@@ -92,7 +109,13 @@ export function resolveUpstream(env, byok) {
 //
 // The returned graders contain live credentials and are request-lifetime only.
 // Callers must pass only provider/model/mode provenance into result data.
-export function resolvePanelUpstreams(env, { byok, byokPanel } = {}) {
+export function resolvePanelUpstreams(env, { byok, byokPanel, tour, day } = {}) {
+  if (tour === true && (byok != null || byokPanel != null)) {
+    return {
+      ok: false, code: "validation_error", status: 400,
+      message: "Tour feedback uses the demo AI service.",
+    };
+  }
   if (byok != null && byokPanel != null) {
     return {
       ok: false, code: "validation_error", status: 400,
@@ -101,7 +124,7 @@ export function resolvePanelUpstreams(env, { byok, byokPanel } = {}) {
   }
 
   if (byokPanel == null) {
-    const grader = resolveUpstream(env, byok);
+    const grader = resolveUpstream(env, byok, { tour, day, task: "feedback" });
     if (!grader.ok) return grader;
     return { ok: true, graders: [grader] };
   }

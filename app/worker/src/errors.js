@@ -9,12 +9,18 @@
 
 export const ERROR_CODES = new Set([
   "cap_exceeded",
+  "model_refusal",
   "turn_limit",
   "rate_limited",
   "validation_error",
   "upstream_unavailable",
   "origin_forbidden",
   "session_invalid",
+  "tour_session_expired",
+  "tour_reply_unavailable",
+  "tour_turn_pending",
+  "tour_feedback_pending",
+  "tour_feedback_unavailable",
   "no_hosted_key",
 ]);
 
@@ -35,5 +41,8 @@ export function errorEnvelope(code, message, status, extra = {}) {
   const err = { code, message };
   if (IN_CHARACTER[code]) err.in_character = IN_CHARACTER[code];
   if (extra.in_character) err.in_character = extra.in_character;
-  return json({ error: err }, status);
+  if (extra.reset_at) err.reset_at = extra.reset_at;
+  return json(extra.receipt ? { error: err, receipt: extra.receipt } : { error: err }, status);
 }
+
+export const MODEL_REFUSAL_MESSAGE = "The AI could not respond to this request. Try rephrasing it.";

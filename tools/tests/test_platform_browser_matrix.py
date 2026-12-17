@@ -133,7 +133,10 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # the attendance result, and the final rewrite status advance text, editor blocks,
     # and reading order; links, headings, and page identities stay fixed.
     # Reviewer comments add editable form copy to the tour steps and links to both end cards.
+    # Try adds links and editor copy on the interactive tour steps.
+    # Try stories, checks, and recovery notices add editable copy and advance reading order.
+    # The interview and feedback recovery copy adds editor blocks on those two pages.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
-    assert baseline["fields"]["links"] == "670b8819e72bac4b3ca6195cd79d92fe70f0dec391fd0949662d59d2a4cf9af5"
-    assert baseline["fields"]["editor_blocks"] == "cfed1b39b8486fd9f0a0f1358f18635718607935135d80fe8acee8a40c76cea2"
-    assert baseline["fields"]["reading_order"] == "ba9fb00071753a7e855ae490059416dc7236bee42eb1814237854f50fe9641b6"
+    assert baseline["fields"]["links"] == "4d542056c114d2e63de01262f933491f53dd12efb2698906546b0cfdc8a2e2a5"
+    assert baseline["fields"]["editor_blocks"] == "00ff6c0bd5ec1faac3ab8d834bf53f5782a282b835340788f2d3a416068b09b0"
+    assert baseline["fields"]["reading_order"] == "46a37b64fbe1188daaa3c9172aebd0aefe233991fc938ec61a7cb2689190ebb9"

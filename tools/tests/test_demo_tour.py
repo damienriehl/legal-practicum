@@ -300,7 +300,8 @@ def test_demo_copy_has_no_unused_leaves(built_tour):
     attribute_labels = {"controls.label", "screens.hours", "screens.record"}
     template = (repo / "app/chat/assessment.html").read_text()
     generated = {"heading", "sample_notice", "thresholds", "original_memo", "rewritten_memo",
-                 "omitted_headings", "first_pass_cards", "rewrite_cards"}
+                 "omitted_headings", "first_pass_cards", "rewrite_cards",
+                 "try_memo", "try_headings", "try_maximum"}
     assessment_slots = set(re.findall(r"\{\{([a-z_]+)\}\}", template)) - generated
     card_slots = {"score", "competent", "developing", "rewrite_open", "rewrite_closed",
                   "evidence", "feedback"}
@@ -370,6 +371,7 @@ def test_watch_omits_templates_toc_and_handout_stack(built_tour):
     for tag, class_name in (("div", "packet-layout"), ("div", "chips"), ("div", "brass-rule")):
         region = next(node for node in page.tags[tag] if class_name in node.get("class", "").split())
         assert "data-demo-omit" in region
+        assert "data-try-reveal" in region
     assert any("demo-memo" in node.get("class", "").split() for node in page.tags["section"])
 
 
@@ -394,6 +396,7 @@ def test_comment_form_on_all_fourteen_steps(built_tour):
         assert text["maxlength"] == "1000" and "required" in text
         [name] = [field for field in page.tags["input"] if field.get("name") == "name"]
         assert name["maxlength"] == "80" and "required" not in name
+        assert '<span data-comment-remaining>1,000</span>' in (site / rel).read_text()
 
 
 def test_comment_script_off_message_and_end_links(built_tour):
@@ -427,3 +430,60 @@ def test_comment_script_never_uses_browser_storage(built_tour):
     site, _ = built_tour
     script = (site / "demo/reviewer-comments.js").read_text()
     assert not re.search(r"\b(?:localStorage|sessionStorage|cookie|cookieStore|indexedDB)\b", script)
+
+
+def test_try_controls_are_server_rendered_only_on_interactive_steps(built_tour):
+    site, bundle = built_tour
+    for who, steps in PATHS.items():
+        for step in steps:
+            rel = f"demo/{who}/{step}/index.html"
+            page = Tags(site / rel)
+            controls = [node for node in page.tags["a"] if "data-try-open" in node]
+            returns = [node for node in page.tags["a"] if "data-try-back" in node]
+            supported = step not in {"rewrite", "class-standing"}
+            ai = step in {"interview", "feedback"}
+            assert len(controls) == len(returns) == supported, step
+            refs = [block["source_ref"] for block in bundle["pages"][rel]]
+            stories = [node for node in page.tags["p"] if "data-try-story" in node]
+            assert len(stories) == supported
+            if supported:
+                assert controls[0]["href"] == "?try=1"
+                assert ("hidden" in controls[0]) == ai
+                assert "hidden" in returns[0]
+                assert "hidden" in stories[0]
+                watch, = [node for node in page.tags["p"] if "data-watch-story" in node]
+                assert "hidden" not in watch
+                story_ref = "data/copy/demo.json#try_mode.story." + (step if ai else "local")
+                assert "data-page-copy" in stories[0]
+                assert refs.count(story_ref) == 1
+                assert refs.count("data/copy/demo.json#try_mode.open") == 1
+                assert refs.count("data/copy/demo.json#try_mode.back") == 1
+                if ai:
+                    quick = "quick_check_feedback" if step == "feedback" else "quick_check"
+                    other_quick = "quick_check" if step == "feedback" else "quick_check_feedback"
+                    assert f"data/copy/demo.json#try_mode.{other_quick}" not in refs
+                    wrapper, = [node for node in page.tags["div"] if "data-try-controls" in node]
+                    assert wrapper["data-try-step"] == step
+                    refresh, = [node for node in page.tags["button"] if "data-try-refresh" in node]
+                    assert "hidden" in refresh and "data-page-copy" in refresh
+                    expected = {"check_timeout"}
+                    if step == "interview":
+                        expected |= {"reply_unavailable", "turn_pending", "reconnect", "debrief_expired", "fresh_interview"}
+                    else:
+                        expected |= {"feedback_slow", "feedback_read"}
+                    recovery = [node for node in page.tags["p"] if "data-try-copy" in node]
+                    assert {node["data-try-copy"] for node in recovery} == expected
+                    assert all("hidden" in node and "data-page-copy" in node for node in recovery)
+                    for name in ("limit", "recorded", "refresh", quick, *expected):
+                        assert refs.count(f"data/copy/demo.json#try_mode.{name}") == 1
+
+
+def test_each_frame_step_declares_its_try_mode():
+    import build_site
+
+    modes = {name: mode for steps in build_site.DEMO_STEPS.values() for name, mode, _ in steps}
+    assert set(modes) == set(STUDENT) | set(FACULTY)
+    assert {name for name, mode in modes.items() if mode == "watch"} == {"rewrite", "class-standing"}
+    assert {name: mode for name, mode in modes.items() if mode not in {"watch", "local"}} == {
+        "interview": "interview", "feedback": "feedback",
+    }
