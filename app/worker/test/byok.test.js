@@ -1,6 +1,7 @@
 // BYOK upstream resolution: provider/model validation, no_hosted_key path,
 // skipBudget semantics, and the key-never-logged source scan.
 import { test } from "node:test";
+import { utcDay } from "../src/session.js";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,7 +24,7 @@ const ENV = {
 };
 
 test("no byok + hosted key present -> hosted anthropic, budget ENFORCED", () => {
-  const up = resolveUpstream(ENV, undefined, { tour: true, task: "interview" });
+  const up = resolveUpstream(ENV, undefined, { tour: true, day: utcDay(), task: "interview" });
   assert.ok(up.ok);
   assert.equal(up.mode, "hosted");
   assert.equal(up.provider, "anthropic");
@@ -117,7 +118,7 @@ test("published API contract matches the Worker contract", () => {
 });
 
 test("panel resolution never multiplies one hosted or BYOK key into synthetic graders", () => {
-  const hosted = resolvePanelUpstreams(ENV, { tour: true });
+  const hosted = resolvePanelUpstreams(ENV, { tour: true, day: utcDay() });
   assert.equal(hosted.ok, true);
   assert.equal(hosted.graders.length, 1);
   assert.equal(hosted.graders[0].mode, "hosted");

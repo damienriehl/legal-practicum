@@ -40,13 +40,12 @@ for (const [provider, text] of [
   ['anthropic', frame({ type: 'message_delta', usage: { input_tokens: 0 } }) + frame({ type: 'message_stop' })],
   ['openai', frame({ usage: { completion_tokens: 0 } }) + 'data: [DONE]\n\n'],
   ['google', frame({ usageMetadata: { candidatesTokenCount: 0 } }) + frame({ candidates: [{ finishReason: 'STOP' }] })],
-]) test(`${provider} accepts zero usage and an empty successful answer without optional callbacks`, async () => {
+]) test(`${provider} rejects an empty answer even with terminal zero usage`, async () => {
   const events = await consume(text, { provider });
-  assert.equal(events.length, 1); assert.equal(events[0].event, 'done'); assert.equal(events[0].data.reply, '');
+  assert.equal(events.length, 1); assert.equal(events[0].event, 'error'); assert.equal(events[0].data.code, 'model_refusal');
 });
 
 for (const [provider, text] of [
-  ['anthropic', frame({ type: 'message_start', message: { usage: { input_tokens: '100', output_tokens: null, cache_read_input_tokens: false, cache_creation_input_tokens: {} } } }) + frame({ type: 'message_delta', usage: {} }) + frame({ type: 'message_stop' })],
   ['openai', frame({ usage: {} }) + 'data: [DONE]\n\n'],
   ['google', frame({ usageMetadata: {} }) + frame({ candidates: [{ finishReason: 'STOP' }] })],
 ]) test(`${provider} refuses terminal markers without numeric terminal usage`, async () => {
@@ -61,10 +60,11 @@ test('Anthropic ignores nontext and missing deltas, replacing initial input usag
     { type: 'message_start', message: { usage: { input_tokens: 12 } } },
     { type: 'content_block_delta' }, { type: 'content_block_delta', delta: { type: 'input_json_delta' } },
     { type: 'content_block_delta', delta: { type: 'text_delta' } },
+    { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Answer' } },
     { type: 'message_delta' }, { type: 'message_delta', usage: { input_tokens: 22, output_tokens: 'invalid' } },
     { type: 'message_stop' },
   ].map(frame).join(''));
-  assert.deepEqual(events, [{ event: 'done', data: { reply: '', usage: { input_tokens: 22 } } }]);
+  assert.deepEqual(events.at(-1), { event: 'done', data: { reply: 'Answer', usage: { input_tokens: 22, output_tokens: 'invalid' } } });
 });
 
 test('empty, comments-only, JSON null and unknown-provider streams close without callbacks', async () => {
@@ -78,14 +78,14 @@ test('only the first provider error is forwarded and subsequent text cannot cont
   const events = await consume(frame({ error: {} }) + frame({ error: { message: 'second' } })
     + frame({ choices: [{ delta: { content: 'untrusted late text' } }] }),
   { provider: 'openai', onFailure: async (usage, reply) => { failure = { usage, reply }; } });
-  assert.deepEqual(events, [{ event: 'error', data: { message: 'upstream stream error' } }]);
+  assert.deepEqual(events, [{ event: 'error', data: { message: 'The interview stream was interrupted.' } }]);
   assert.deepEqual(failure, { usage: {}, reply: '' });
 });
 
 test('settlement rejection without a failure callback closes without claiming success', async () => {
-  const events = await consume(frame({ type: 'message_delta', usage: { output_tokens: 1 } }) + frame({ type: 'message_stop' }),
+  const events = await consume(frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Answer' } }) + frame({ type: 'message_delta', usage: { output_tokens: 1 } }) + frame({ type: 'message_stop' }),
     { onSettle: async () => { throw new Error('receipt lost'); } });
-  assert.deepEqual(events, []);
+  assert.deepEqual(events.map(({ event }) => event), ['delta']);
 });
 
 test('failure-finalizer rejection propagates to the consumer', async () => {
@@ -98,23 +98,24 @@ test('pipeProviderStream propagates source failure without an optional finalizer
   await assert.rejects(new Response(body).text(), /stream was interrupted/);
 });
 
-for (const successful of [true, false]) test(`fragmented Anthropic stream ${successful ? 'settles replay' : 'bills known failed usage and permits retry'} through real SQLite`, async () => {
+for (const successful of [true, false]) test(`fragmented Anthropic stream ${successful ? 'settles replay' : 'retains incomplete usage and permits retry'} through real SQLite`, async () => {
   const sql = new NodeSql();
   try {
     const core = new BudgetCore(sql, () => new Date('2026-01-01T12:00:00Z'));
     core.initSchema();
     const options = { pool: 'public', personaId: 'stream-persona', turnId: 'stream-turn', maxTurns: 2, reserveCents: 5, capPublicCents: 100, capDemoCents: 100, skipBudget: false };
-    assert.equal(core.preflight('stream-session', options).ok, true);
+    const pre = core.preflight('stream-session', options);
+    assert.equal(pre.ok, true);
     const usage = { input_tokens: 10_000, output_tokens: 500 };
     const wire = frame({ type: 'message_start', message: { usage: { input_tokens: usage.input_tokens } } })
       + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'A measured answer 🦉' } })
       + frame({ type: 'message_delta', usage: { output_tokens: usage.output_tokens } })
       + frame(successful ? { type: 'message_stop' } : { error: { message: 'provider interrupted' } });
     const events = await consume(wire.replaceAll('\n', '\r\n').trimEnd(), {
-      onSettle: async (payload, actual) => core.settle('stream-session', actual, options.turnId, payload, "claude-haiku-4-5"),
-      onFailure: async actual => core.fail('stream-session', actual, options.turnId, options.personaId, "claude-haiku-4-5"),
+      onSettle: async (payload, actual) => core.settle('stream-session', actual, pre.admissionId, payload, "claude-haiku-4-5"),
+      onFailure: async (actual, _text, { usageComplete }) => core.fail('stream-session', actual, pre.admissionId, options.personaId, "claude-haiku-4-5", !usageComplete),
     }, true);
-    assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, centsForUsage("claude-haiku-4-5", usage));
+    assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, successful ? centsForUsage("claude-haiku-4-5", usage) : 5);
     const next = core.preflight('stream-session', options);
     assert.equal(next.ok, true);
     if (successful) {

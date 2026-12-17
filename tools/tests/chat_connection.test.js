@@ -206,3 +206,29 @@ test('shared tour URLs open an ordinary interview outside its tour frame', () =>
     assert.equal(context.cfg.sample, expectedSample);
   }
 });
+
+test('a paid stream refusal shows the server rephrase message and is never retried', async () => {
+  const message = 'The AI could not respond to this request. Try rephrasing it.';
+  let posts = 0;
+  const notices = [];
+  const context = {
+    TextDecoder, refs: {input: {value: '', focus() {}}},
+    S: {RETRYING: 'RETRYING', IDLE: 'IDLE'},
+    setState() {}, markUnresolved() {}, enableInput() {}, stageDirection(text) { notices.push(text); },
+    postChat() {
+      posts++;
+      return context.readChatStream(new Response('event: error\ndata: ' +
+        JSON.stringify({code: 'model_refusal', message}) + '\n\n'));
+    }
+  };
+  vm.createContext(context);
+  const streamStart = source.indexOf('  function readChatStream(');
+  vm.runInContext(source.slice(streamStart, source.indexOf('\n  }', streamStart) + 4), context);
+  vm.runInContext(source.slice(source.indexOf('  function runWithRetry('), source.indexOf('\n  }', source.indexOf('  function handleError(')) + 4), context);
+  const result = await context.runWithRetry({});
+  assert.equal(posts, 1);
+  assert.equal(result.data.error.code, 'model_refusal');
+  context.handleError(result, 'turn', 'original draft', null);
+  assert.deepEqual(notices, [message]);
+  assert.equal(context.refs.input.value, 'original draft');
+});

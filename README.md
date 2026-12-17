@@ -69,10 +69,10 @@ simulator you need an API backend — either:
 
    These preparation commands use only repository data and local Git history; they
    need no network access or credentials. Then `cd app/worker`, set
-   `wrangler secret put SESSION_SIGNING_KEY` (random) and optionally
-   `ANTHROPIC_API_KEY` (enables the keyless hosted pool with a $10/day cap), and run
-   `npx wrangler@4 deploy` (or `npx wrangler@4 deploy --dry-run`); point the site at
-   it via the `sonsteng-api` meta tag.
+   `wrangler secret put SESSION_SIGNING_KEY` (random), and run
+   `npx wrangler@4 deploy` (or `npx wrangler@4 deploy --dry-run`). The
+   `sonsteng-api` meta tag points the site at the Worker. For hosted AI, follow
+   the [guarded enablement sequence](docs/prod-enable.md#enable-hosted-ai-for-the-demo-tour).
 
 The Worker unit tests need no `npm install` (Node's built-in runner, Node ≥ 20).
 From the repository root, generate the ignored Worker data, then run the tests:

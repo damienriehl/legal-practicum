@@ -46,10 +46,16 @@ export function worstCaseReserveCents(model, inputTokens, maxTokens) {
   return Math.ceil((inputTokens * rates.cacheWrite + maxTokens * rates.output) / 1_000_000);
 }
 
-export function hostedInputTokenUpperBound(system, messages) {
-  // Serialized UTF-8 counts even token-dense Unicode at one token per byte.
-  // Add 30% margin for the newer tokenizer and 64 tokens of provider framing.
-  // Chat supplies the exact on-wire system and message blocks, including caching.
-  const bytes = new TextEncoder().encode(JSON.stringify({ system, messages })).length;
-  return Math.ceil(bytes * 1.3) + 64;
+export function hostedInputTokenUpperBound(serializedRequest) {
+  // Count every serialized UTF-8 byte as a token, plus provider framing.
+  return new TextEncoder().encode(serializedRequest).length + 64;
+}
+
+export function hasCompleteHostedUsage(usage) {
+  if (!usage) return false;
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  return valid(usage.input_tokens) && valid(usage.output_tokens) &&
+    [usage.cache_creation_input_tokens, usage.cache_read_input_tokens].every(
+      (value) => value == null || valid(value),
+    );
 }

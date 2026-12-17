@@ -11,15 +11,19 @@
 //               with their own key) the pool spend cap + a worst-case reserve.
 //   settle    — AFTER the reply: replaces the reserve with the ACTUAL cost
 //               (usage=null on BYOK: nothing billed) + stores the replay result.
-//   fail      — streamed failure: replaces reserve with any known actual cost,
-//               clears replay state, and decrements the turn.
-//   rollback  — confirmed rejection: fail without charging usage.
+//   fail      — clears replay state, returns the turn, and settles usage.
+// Confirmed rejections release their reserve. Unconfirmed usage retains it.
 // BYOK skips MONEY only: turn caps, dedupe, per-persona counts, mint throttle,
 // and the ≥6-turn debrief guard all still apply.
 
-import { centsForUsage } from "./cost.js";
+import { centsForUsage, hasCompleteHostedUsage } from "./cost.js";
 
 const COMBINED_CAP_CENTS = 500;
+
+function charge(model, usage, reserve, retainReserve) {
+  if (retainReserve || (usage != null && !hasCompleteHostedUsage(usage))) return reserve;
+  return usage ? centsForUsage(model, usage) : 0;
+}
 
 export const SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS budget (
@@ -33,6 +37,7 @@ export const SCHEMA_SQL = `
     day TEXT NOT NULL,
     turns INTEGER NOT NULL,
     last_turn_id TEXT,
+    last_admission_id TEXT,
     last_reserve INTEGER NOT NULL DEFAULT 0,
     last_pool TEXT,
     last_result TEXT
@@ -98,6 +103,14 @@ export class BudgetCore {
 
   initSchema() {
     this.sql.exec(SCHEMA_SQL);
+    if (!this._one("SELECT name FROM pragma_table_info('sessions') WHERE name='last_admission_id'")) {
+      this.sql.exec("ALTER TABLE sessions ADD COLUMN last_admission_id TEXT");
+      // Old in-flight turns have no admission ID. Book their outstanding charge
+      // before clearing the replay slot so an old callback cannot spend again.
+      this._rollover(this._today());
+      this.sql.exec(`UPDATE sessions SET last_reserve=0, last_pool=NULL, last_turn_id=NULL
+        WHERE last_result IS NULL`);
+    }
   }
 
   _today() {
@@ -113,8 +126,16 @@ export class BudgetCore {
     if (!row) {
       this.sql.exec("INSERT INTO budget (id,day,public_cents,demo_cents) VALUES (1,?,0,0)", today);
     } else if (row.day !== today) {
-      this.sql.exec("UPDATE budget SET day=?, public_cents=0, demo_cents=0 WHERE id=1", today);
-      this.sql.exec("DELETE FROM one_shot_reservations WHERE day<>?", today);
+      // Until a boundary call settles, hold its full reservation against the new day.
+      this.sql.exec(`
+        WITH outstanding AS (
+          SELECT last_pool AS pool, last_reserve AS cents FROM sessions WHERE last_reserve > 0
+          UNION ALL SELECT pool, reserve_cents FROM one_shot_reservations
+        )
+        UPDATE budget SET day=?,
+          public_cents=COALESCE((SELECT SUM(cents) FROM outstanding WHERE pool='public'), 0),
+          demo_cents=COALESCE((SELECT SUM(cents) FROM outstanding WHERE pool='demo'), 0)
+        WHERE id=1`, today);
       this.sql.exec("DELETE FROM one_shot_settlements WHERE day<>?", today);
     }
   }
@@ -169,7 +190,7 @@ export class BudgetCore {
       "INSERT INTO mints (day,count) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET count = count + 1",
       today
     );
-    return { ok: true };
+    return { ok: true, day: today };
   }
 
   // ---- Chat turn accounting ------------------------------------------------
@@ -177,11 +198,12 @@ export class BudgetCore {
   //         reserveCents, turnId, skipBudget }
   preflight(sid, opts) {
     const today = this._today();
-    this._rollover(today);
     const {
-      personaId, pool, maxTurns,
-      reserveCents, turnId, skipBudget,
+      personaId, pool, maxTurns, reserveCents, turnId, skipBudget, hostedDay,
     } = opts;
+    if (!skipBudget && hostedDay && hostedDay !== today) {
+      return { ok: false, reason: "tour_session_expired" };
+    }
 
     const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
     const sameDay = sess && sess.day === today;
@@ -197,12 +219,12 @@ export class BudgetCore {
 
     // The session has one replay slot. Keep a hosted reservation attached to
     // it until settlement, even if the next request uses a different turn ID.
-    if (sameDay && sess.last_turn_id && sess.last_result == null &&
-        (!skipBudget || sess.last_reserve > 0)) {
+    if (sess?.last_reserve > 0 || (sameDay && sess.last_turn_id && sess.last_result == null && !skipBudget)) {
       return { ok: false, reason: "duplicate" };
     }
 
     if (!skipBudget) {
+      this._rollover(today);
       const gate = this._reservationGate(today, opts);
       if (!gate.ok) return gate;
     }
@@ -210,16 +232,17 @@ export class BudgetCore {
     const turns = sameDay ? sess.turns : 0;
     if (turns >= maxTurns) return { ok: false, reason: "turn_limit", turn: turns };
 
+    const admissionId = crypto.randomUUID();
     const effectiveReserve = skipBudget ? 0 : reserveCents;
     const newTurns = turns + 1;
     this.sql.exec(
-      "INSERT INTO sessions (sid,day,turns,last_turn_id,last_reserve,last_pool,last_result) " +
-        "VALUES (?,?,?,?,?,?,NULL) " +
+      "INSERT INTO sessions (sid,day,turns,last_turn_id,last_admission_id,last_reserve,last_pool,last_result) " +
+        "VALUES (?,?,?,?,?,?,?,NULL) " +
         "ON CONFLICT(sid) DO UPDATE SET " +
         "turns = CASE WHEN day=? THEN turns+1 ELSE 1 END, " +
-        "day=?, last_turn_id=?, last_reserve=?, last_pool=?, last_result=NULL",
-      sid, today, newTurns, turnId || null, effectiveReserve, pool,
-      today, today, turnId || null, effectiveReserve, pool
+        "day=?, last_turn_id=?, last_admission_id=?, last_reserve=?, last_pool=?, last_result=NULL",
+      sid, today, newTurns, turnId || null, admissionId, effectiveReserve, pool,
+      today, today, turnId || null, admissionId, effectiveReserve, pool
     );
 
     this.sql.exec(
@@ -233,25 +256,24 @@ export class BudgetCore {
       this.sql.exec(`UPDATE budget SET ${col} = ${col} + ? WHERE id=1`, effectiveReserve);
     }
 
-    return { ok: true, day: today, turn: newTurns, remaining: Math.max(0, maxTurns - newTurns) };
+    return { ok: true, admissionId, turn: newTurns, remaining: Math.max(0, maxTurns - newTurns) };
   }
 
-  // Replace this sid's outstanding reserve with the ACTUAL settled cost and store
-  // the result for turn_id replay. usage=null (BYOK) bills nothing but still
-  // stores the replay result.
-  settle(sid, usage, turnId, result, model, admittedDay) {
-    const today = this._today();
-    this._rollover(today);
+  _finishChatSpend(sess, usage, model, retainReserve) {
+    if (sess.last_reserve === 0) return 0;
+    this._rollover(this._today());
+    const actual = charge(model, usage, sess.last_reserve, retainReserve);
+    const col = this._poolCol(sess.last_pool);
+    this.sql.exec(`UPDATE budget SET ${col} = ${col} - ? + ? WHERE id=1`, sess.last_reserve, actual);
+    return actual;
+  }
+
+  settle(sid, usage, admissionId, result, model, retainReserve = false) {
     const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
-    if (!sess || sess.day !== today || (admittedDay && admittedDay !== today) ||
-        sess.last_turn_id !== turnId || sess.last_result != null) {
+    if (!admissionId || sess?.last_admission_id !== admissionId || sess.last_result != null) {
       return { ok: true, replay: true };
     }
-    const actual = usage ? centsForUsage(model, usage) : 0;
-    if (sess.last_reserve > 0) {
-      const col = this._poolCol(sess.last_pool);
-      this.sql.exec(`UPDATE budget SET ${col} = ${col} - ? + ? WHERE id=1`, sess.last_reserve, actual);
-    }
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve);
     this.sql.exec(
       "UPDATE sessions SET last_reserve=0, last_result=? WHERE sid=?",
       JSON.stringify(result), sid
@@ -259,52 +281,25 @@ export class BudgetCore {
     return { ok: true, actualCents: actual };
   }
 
-  // Finalize a failed in-flight turn. Known usage (for a provider-declared
-  // terminal error) is billed, but no replay result is stored and the turn is
-  // returned to the caller. Unknown usage (transport abort / pre-response
-  // failure) refunds a known rejection or retains the allowance if the provider
-  // might have billed it. The admission day and turn ID fence late finalizers.
-  fail(sid, usage, turnId, personaId, model, retainReserve = false, admittedDay) {
-    const today = this._today();
-    this._rollover(today);
+  // A lost settlement acknowledgment can reach this fallback after commit.
+  // Only an admission still pending in the replay slot can change its state.
+  fail(sid, usage, admissionId, personaId, model, retainReserve = false) {
     const sess = this._one("SELECT * FROM sessions WHERE sid=?", sid);
-    if (!sess || sess.day !== today || (admittedDay && admittedDay !== today) ||
-        sess.last_turn_id !== turnId) return { ok: true };
-    // A settlement can commit even if its RPC response is lost. The caller's
-    // failure fallback must not undo that committed turn or bill its usage a
-    // second time; the stored replay result is the durable settlement marker.
-    if (sess.last_result != null) return { ok: true };
-    let actual = 0;
-    if (sess.last_reserve > 0) {
-      if (retainReserve) actual = sess.last_reserve;
-      else if (usage) actual = centsForUsage(model, usage);
-      const col = this._poolCol(sess.last_pool);
-      this.sql.exec(
-        `UPDATE budget SET ${col} = MAX(0, ${col} - ? + ?) WHERE id=1`,
-        sess.last_reserve,
-        actual
-      );
-    }
+    if (!admissionId || sess?.last_admission_id !== admissionId || sess.last_result != null) return { ok: true };
+
+    const actual = this._finishChatSpend(sess, usage, model, retainReserve);
     this.sql.exec(
       "UPDATE sessions SET turns = MAX(0, turns - 1), last_reserve=0, " +
-        "last_turn_id=NULL, last_pool=NULL, last_result=NULL WHERE sid=?",
+        "last_turn_id=NULL, last_admission_id=NULL, last_pool=NULL WHERE sid=?",
       sid
     );
     if (personaId) {
       this.sql.exec(
-        "UPDATE persona_turns SET turns = MAX(0, turns - 1) " +
-          "WHERE sid=? AND persona_id=? AND day=?",
-        sid,
-        personaId,
-        today
+        "UPDATE persona_turns SET turns = MAX(0, turns - 1) WHERE sid=? AND persona_id=? AND day=?",
+        sid, personaId, sess.day
       );
     }
     return { ok: true, actualCents: actual };
-  }
-
-  // Undo a preflight when no provider usage is available.
-  rollback(sid, turnId, personaId, admittedDay) {
-    return this.fail(sid, null, turnId, personaId, undefined, false, admittedDay);
   }
 
   // Debrief-oracle guard: committed turns this sid has with this persona today.
@@ -343,6 +338,9 @@ export class BudgetCore {
 
   reserveOneShot(id, opts) {
     const today = this._today();
+    if (opts.hostedDay && opts.hostedDay !== today) {
+      return { ok: false, reason: "tour_session_expired" };
+    }
     this._rollover(today);
     const { pool, reserveCents } = opts;
     if (typeof id !== "string" || !id) {
@@ -356,12 +354,7 @@ export class BudgetCore {
       return { ok: false, reason: "duplicate" };
     }
     const settled = this._one("SELECT * FROM one_shot_settlements WHERE id=?", id);
-    if (settled) {
-      if (settled.day === today && settled.pool === pool && settled.reserve_cents === reserveCents) {
-        return { ok: true, replay: true, settled: true };
-      }
-      return { ok: false, reason: "duplicate" };
-    }
+    if (settled) return { ok: false, reason: "duplicate" };
     const gate = this._reservationGate(today, opts);
     if (!gate.ok) return gate;
     this.sql.exec(
@@ -371,22 +364,22 @@ export class BudgetCore {
     return { ok: true };
   }
 
-  settleOneShot(id, usage, retainedCents = 0, model) {
+  settleOneShot(id, usage, retainReserve = false, model) {
     const today = this._today();
     this._rollover(today);
-    if (!Number.isInteger(retainedCents) || retainedCents < 0) {
+    if (typeof retainReserve !== "boolean") {
       return { ok: false, reason: "validation_error" };
     }
     const settled = this._one("SELECT actual_cents FROM one_shot_settlements WHERE id=?", id);
     if (settled) return { ok: true, replay: true, actualCents: settled.actual_cents };
     const row = this._one("SELECT * FROM one_shot_reservations WHERE id=?", id);
     if (!row) return { ok: true, replay: true };
-    const actual = (usage ? centsForUsage(model, usage) : 0) + retainedCents;
+    const actual = charge(model, usage, row.reserve_cents, retainReserve);
     this.sql.exec(
       "INSERT INTO one_shot_settlements (id,day,pool,reserve_cents,actual_cents) " +
         "VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
       row.id,
-      row.day,
+      today,
       row.pool,
       row.reserve_cents,
       actual

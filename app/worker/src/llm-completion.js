@@ -1,6 +1,7 @@
 import { hostedInputTokenUpperBound } from "./cost.js";
 import { completeBudgetedOneShot } from "./hosted-budget.js";
-import { scrubModelText } from "./model-output.js";
+import { buildRequest as buildAnthropicRequest } from "./providers/anthropic.js";
+import { waitForProviderRetry } from "./providers/common.js";
 import { getProvider } from "./providers/registry.js";
 
 // One upstream completion via the resolved provider adapter.
@@ -11,30 +12,38 @@ export async function callUpstream(up, {
   jsonMode,
   thinkingBudget,
   providerMaxAttempts,
-  hostedSecret,
+  request,
 }) {
   const provider = getProvider(up.provider);
   const result = await provider.complete({
     system, messages, maxTokens, thinkingBudget,
     providerCfg: { apiKey: up.apiKey, model: up.model, jsonMode: !!jsonMode },
-    providerMaxAttempts,
+    providerMaxAttempts, request, hosted: !up.skipBudget,
   });
   if (result.stop_reason === "refusal") return { ...result, ok: false, kind: "refusal" };
-  if (typeof result.text === "string") result.text = scrubModelText(result.text, hostedSecret);
   return result;
 }
 
-export function completeEvaluation(env, stub, session, up, prompt, maxTokens, jsonMode, providerMaxAttempts) {
+export async function completeEvaluation(stub, session, up, prompt, maxTokens, jsonMode, providerMaxAttempts) {
   const messages = [{ role: "user", content: prompt }];
-  const complete = () => callUpstream(up, {
+  const opts = {
     system: null, messages, maxTokens, jsonMode, providerMaxAttempts,
     thinkingBudget: up.provider === "google" ? 0 : undefined,
-    hostedSecret: env.ANTHROPIC_API_KEY,
-  });
-  if (up.skipBudget) return complete();
-  return completeBudgetedOneShot({
-    budget: stub, reservationId: crypto.randomUUID(), pool: session.p, caps: up.caps,
-    model: up.model, inputTokens: hostedInputTokenUpperBound(null, messages),
-    maxTokens, providerMaxAttempts, complete,
-  });
+  };
+  if (up.skipBudget) return callUpstream(up, opts);
+
+  const request = buildAnthropicRequest({ ...opts, providerCfg: up });
+  request.body = JSON.stringify(request.body);
+  const inputTokens = hostedInputTokenUpperBound(request.body);
+  for (let attempt = 1; ; attempt++) {
+    const result = await completeBudgetedOneShot({
+      budget: stub, reservationId: crypto.randomUUID(), pool: session.p, caps: up.caps,
+      model: up.model, inputTokens, maxTokens, hostedDay: session.d,
+      complete: () => callUpstream(up, { ...opts, request, providerMaxAttempts: 1 }),
+    });
+    const retryable = result.kind === "upstream" && !result.subtype &&
+      (result.status === 429 || result.status >= 500 || (!result.status && result.ambiguous_attempts));
+    if (!retryable || attempt >= providerMaxAttempts) return result;
+    await waitForProviderRetry(result.status, result.retryAfter);
+  }
 }

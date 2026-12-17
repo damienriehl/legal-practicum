@@ -33,11 +33,13 @@ A single SQLite Durable Object admits calls against each pool's configured cap
 and the 500-cent combined UTC-day cap, counting settled spend and reservations.
 Zero disables a pool. Invalid configuration fails closed. Reservations assume
 all input is cache creation at the most expensive applicable tier and that
-the full output budget is used. The input bound counts serialized UTF-8 bytes
-with a 30% tokenizer margin and 64 tokens for provider framing. Settlement rounds
-reported cost up to cents. Known upstream rejection releases the reservation.
-If a transport interruption may have hidden billable usage, the Worker retains
-the corresponding allowance for that day. BYOK bypasses spending only.
+the full output budget is used. The input bound counts every byte of the exact
+serialized UTF-8 request as a token and adds 64 tokens for provider framing.
+Each hosted POST requires a current-day reservation. Unresolved reservations
+count against the next day at rollover. Settlement rounds complete reported cost
+up to cents. A confirmed provider rejection releases the reservation. If usage
+is missing or incomplete, the Worker retains the reserved amount. BYOK bypasses
+spending only.
 
 ## 4. Streaming and response handling
 

@@ -7,11 +7,8 @@
 // challenge widget, the Worker verifies the resulting token with siteverify
 // BEFORE minting. No token / bad token -> no session.
 //
-// Two hard carve-outs keep the keyless demo flows working (WP9 rehearsal,
-// professor bypass): a valid DEMO_BYPASS_TOKEN skips the gate entirely, and the
-// TURNSTILE_ENABLED="false" flag disables it deployment-wide. Neither path calls
-// siteverify. Failure modes fail *retryable*, never silently open and never a
-// permanent brick — see gateSessionMint().
+// Ordinary sessions preserve the professor bypass and deployment off switch.
+// Hosted tours always require a verified challenge.
 
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
@@ -61,15 +58,14 @@ export async function siteverify(secret, token, ip, fetchImpl = fetch) {
 //   { ok: true, skipped?: "bypass"|"disabled" }            -> proceed to mint
 //   { ok: false, code, status, message, reason }           -> reject (envelope-shaped)
 // Carve-outs (NO siteverify call): (a) a valid demo bypass, (b) the gate off.
-export async function gateSessionMint({ env, token, isDemo, ip, fetchImpl = fetch }) {
-  // (a) Demo bypass: keyless demo/professor flows must never see a challenge.
-  if (isDemo) return { ok: true, skipped: "bypass" };
-  // (b) Gate disabled deployment-wide.
-  if (!turnstileEnabled(env)) return { ok: true, skipped: "disabled" };
+export async function gateSessionMint({ env, token, isDemo, tour, ip, fetchImpl = fetch }) {
+  // The professor bypass and the off switch apply to ordinary sessions.
+  if (isDemo && !tour) return { ok: true, skipped: "bypass" };
+  if (!turnstileEnabled(env) && !tour) return { ok: true, skipped: "disabled" };
   // Enabled but no secret configured = a deploy error. Fail retryable (503), not
   // open: we cannot verify, so we must not mint, but the client can reload once
   // the secret is set. (prod-enable.md documents setting TURNSTILE_SECRET.)
-  if (!env.TURNSTILE_SECRET) {
+  if (!turnstileEnabled(env) || !env.TURNSTILE_SECRET) {
     return {
       ok: false,
       code: "turnstile_failed",

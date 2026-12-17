@@ -41,7 +41,7 @@ Damien accepts" framing. Present the new story, not the old one (details:
 
 ## Before the meeting (5 minutes)
 
-1. 🔑 **Paste your key (when it arrives):** on any chat page → **ADD YOUR KEY** → provider + key. Or enable the house pool: `cd app/worker && npx wrangler@4 secret put ANTHROPIC_API_KEY` (the $10/day cap is already enforced; the $3 demo reserve rides the bypass token at `~/.secrets/sonsteng-demo-bypass` — append `?bypass=<token>` to the chat URL).
+1. 🔑 **Paste your key (when it arrives).** On any chat page, choose **ADD YOUR KEY** and enter the provider and key. For hosted AI, follow the [guarded enablement sequence](prod-enable.md#enable-hosted-ai-for-the-demo-tour).
 2. 🔑 **Run the red-team gate once** (5 min): `cd app/worker && WORKER_URL=https://sonsteng-chat.damienriehl.workers.dev PROVIDER=anthropic API_KEY=sk-… node test/redteam.mjs` — expect all PASS.
 3. **Fallback check:** the scripted sample needs nothing — no key, no session, **no Turnstile widget** — verify it plays: https://sonsteng-dev.damienriehl.com/platform/chat/index.html?matter=m05&persona=m05.per.halvard&title=State%20v.%20Halvard&client=Devon%20Halvard&sample=1
 4. On iPads: tap **LARGE TYPE** in the masthead once — it persists.

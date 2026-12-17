@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { timingSafeEqual } from 'node:crypto';
+import { buildRequest } from '../src/providers/anthropic.js';
 import { worker, BudgetCounter, EditorStore, durableObject } from './coverage-runtime-helper.mjs';
 import { mintSession } from '../src/session.js';
 import { centsForUsage, hostedInputTokenUpperBound, worstCaseReserveCents } from '../src/cost.js';
@@ -12,10 +14,10 @@ const SECRET = 'completion-test-session-secret';
 const SID = 'completion-fixture-session';
 const [personaId, persona] = Object.entries(bundle.personas)[0];
 const byok = { provider: 'openai', api_key: 'completion-transport-fixture' };
-const usage = { input_tokens: 100, output_tokens: 25, cache_read_input_tokens: 50 };
+const usage = { input_tokens: 10_000, output_tokens: 25, cache_read_input_tokens: 50 };
 function upstream(text, hosted = false, stop = 'stop') {
   return Response.json(hosted ? { content: [{ type: 'text', text }], usage, stop_reason: stop === 'stop' ? 'end_turn' : stop }
-    : { choices: [{ message: { content: text }, finish_reason: stop }], usage: { prompt_tokens: 150, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } });
+    : { choices: [{ message: { content: text }, finish_reason: stop }], usage: { prompt_tokens: 10_050, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } });
 }
 async function setup(t, overrides = {}, { tour = !!overrides.ANTHROPIC_API_KEY } = {}) {
   const budget = await durableObject(BudgetCounter);
@@ -36,8 +38,9 @@ function spent(budget) { return budget.sql.exec('SELECT public_cents FROM budget
 function seedTurns(budget, n) {
   for (let i = 0; i < n; i++) {
     const id = `seed-${i}`;
-    assert.equal(budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 30, reserveCents: 0, skipBudget: true, turnId: id }).ok, true);
-    budget.object.settle(SID, null, id, { reply: 'Earlier interview turn' });
+    const pre = budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 30, reserveCents: 0, skipBudget: true, turnId: id });
+    assert.equal(pre.ok, true);
+    budget.object.settle(SID, null, pre.admissionId, { reply: 'Earlier interview turn' });
   }
 }
 async function error(response, status, code) { assert.equal(response.status, status); assert.equal((await response.json()).error.code, code); }
@@ -48,6 +51,7 @@ for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} com
     assert.match(url, hosted ? /api.anthropic.com/ : /api.openai.com/);
     const request = JSON.parse(options.body);
     assert.equal(hosted ? request.max_tokens : request.max_completion_tokens, 300);
+    assert.equal(request.model, hosted ? 'claude-haiku-5-5' : 'gpt-6-luna');
     if (hosted) {
       assert.equal(request.model, 'claude-haiku-5-5');
       assert.deepEqual(request.output_config, { effort: 'low' });
@@ -66,7 +70,7 @@ for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} com
   const payload = await result.json();
   assert.deepEqual(payload, { reply: 'I need some advice.', turn: 1, remaining: 19, state: 'active', usage });
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 1);
-  assert.equal(spent(f.budget), hosted ? centsForUsage("claude-haiku-4-5", usage) : 0);
+  assert.equal(spent(f.budget), hosted ? 1 : 0);
   assert.deepEqual(await (await f.call('/v1/chat', extra)).json(), payload);
   assert.equal(transport.mock.callCount(), 1);
 });
@@ -90,20 +94,25 @@ for (const hosted of [false, true]) for (const streaming of [false, true]) test(
 function sse({ hosted = false, complete = true, fail = false } = {}) {
   const frame = (data, event) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`;
   if (hosted) return frame({ type: 'message_start', message: { usage } }, 'message_start') + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hello client' } }, 'content_block_delta') + frame({ type: 'message_delta', usage: { output_tokens: 25 } }, 'message_delta') + (fail ? frame({ type: 'error', error: { type: 'overloaded_error' } }, 'error') : '') + (complete ? frame({ type: 'message_stop' }, 'message_stop') : '');
-  return frame({ choices: [{ delta: { content: 'Hello client' } }] }) + frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + frame({ choices: [], usage: { prompt_tokens: 150, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } }) + (fail ? frame({ error: { message: 'overloaded' } }) : '') + (complete ? 'data: [DONE]\n\n' : '');
+  return frame({ choices: [{ delta: { content: 'Hello client' } }] }) + frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + frame({ choices: [], usage: { prompt_tokens: 10_050, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } }) + (fail ? frame({ error: { message: 'overloaded' } }) : '') + (complete ? 'data: [DONE]\n\n' : '');
 }
 for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} settles normalized deltas and replays as JSON`, async t => {
   const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
-  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(sse({ hosted }), { headers: { 'Content-Type': 'text/event-stream' } }));
+  const sentModels = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    sentModels.push(JSON.parse(options.body).model);
+    return new Response(sse({ hosted }), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
   const extra = { byok: hosted ? null : byok };
   const response = await f.call('/v1/chat', extra);
   assert.equal(response.headers.get('x-sonsteng-stream'), '1');
   const text = await response.text(); assert.match(text, /event: delta/); assert.match(text, /event: done/); assert.match(text, /Hello client/);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 1);
-  assert.equal(spent(f.budget), hosted ? centsForUsage("claude-haiku-4-5", usage) : 0);
+  assert.equal(spent(f.budget), hosted ? 1 : 0);
   const replay = await f.call('/v1/chat', extra);
   assert.equal(replay.headers.get('x-sonsteng-stream'), null);
   assert.equal((await replay.json()).reply, 'Hello client'); assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(sentModels, [hosted ? 'claude-haiku-5-5' : 'gpt-6-luna']);
 });
 test('stream explicit provider error clears committed turn', async t => {
   const f = await setup(t, { STREAMING: 'true' });
@@ -120,10 +129,15 @@ test('router replay is a full SQLite integration with no substituted transport',
 function debriefCard() { return { schema_version: '1.0.0', matter_id: persona.matter_id, persona_id: personaId, axis_a: { facts_elicited: [], revealed_if_asked_missed: [], rapport_gated_unearned: [], rule_4_2_flags: [] }, axis_b: Object.fromEntries(['rapport_opening', 'listening_t_funnel', 'understanding_goals', 'explanation_next_steps', 'overall_confidence'].map(k => [k, { score: 5, comment: 'A clear discussion.' }])), ethics_score: 0, narrative: 'A clear discussion.', self_reflection_prompt: 'What would you ask next?' }; }
 for (const hosted of [false, true]) test(`debrief ${hosted ? 'hosted' : 'BYOK'} validates real scorecard after committed interview`, async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
-  t.mock.method(globalThis, 'fetch', async () => upstream(JSON.stringify(debriefCard()), hosted));
+  let model;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    model = JSON.parse(options.body).model;
+    return upstream(JSON.stringify(debriefCard()), hosted);
+  });
   const response = await f.call('/v1/debrief', { byok: hosted ? null : byok, transcript: f.input.messages });
   assert.equal(response.status, 200); const result = (await response.json()).scorecard; assert.deepEqual(result.axis_b, debriefCard().axis_b); assert.deepEqual(result.axis_a.facts_elicited, []); assert.ok(result.axis_a.revealed_if_asked_missed.length > 0);
-  assert.equal(spent(f.budget), hosted ? centsForUsage("claude-haiku-4-5", usage) : 0);
+  assert.equal(model, hosted ? 'claude-haiku-5-5' : 'gpt-6-luna');
+  assert.equal(spent(f.budget), hosted ? 1 : 0);
   assert.equal(f.budget.sql.exec('SELECT * FROM one_shot_reservations').toArray().length, 0);
 });
 for (const text of ['not JSON', '{}']) test(`debrief invalid provider payload ${text} is rejected after actual generation`, async t => {
@@ -136,17 +150,22 @@ test('debrief truncation invokes larger second generation and settles both hoste
   const limits = [];
   t.mock.method(globalThis, 'fetch', async (_url, opts) => { limits.push(JSON.parse(opts.body).max_tokens); return limits.length === 1 ? upstream('{', true, 'max_tokens') : upstream(JSON.stringify(debriefCard()), true); });
   assert.equal((await f.call('/v1/debrief', { byok: null, transcript: f.input.messages })).status, 200);
-  assert.deepEqual(limits, [1200, 2400]); assert.equal(spent(f.budget), 2 * centsForUsage("claude-haiku-4-5", usage));
+  assert.deepEqual(limits, [1200, 2400]); assert.equal(spent(f.budget), 2);
 });
 
 const critiqueMatter = Object.keys(bundle.rubrics)[0];
 function critiqueCard() { return { schema_version: '1.0.0', matter_id: critiqueMatter, rubric_id: `${critiqueMatter}.rub`, criteria: [{ criterion_id: `${critiqueMatter}.rub.c01`, score: 1, weight_points: 2, evidence: 'Discussion', suggestions: 'Expand reasoning' }], total: { earned: 1, possible: 2 }, narrative: 'Good start', revise_resubmit_note: 'Revise' }; }
 for (const hosted of [false, true]) test(`critique ${hosted ? 'hosted' : 'BYOK'} returns rubric labels and valid scorecard`, async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
-  t.mock.method(globalThis, 'fetch', async () => upstream(JSON.stringify(critiqueCard()), hosted));
+  let model;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    model = JSON.parse(options.body).model;
+    return upstream(JSON.stringify(critiqueCard()), hosted);
+  });
   const response = await f.call('/v1/critique', { byok: hosted ? null : byok, matter_id: critiqueMatter, deliverable_text: 'My legal memo' });
   assert.equal(response.status, 200); const result = await response.json(); assert.deepEqual(result.scorecard, critiqueCard()); assert.ok(Object.keys(result.criteria_labels).length);
-  assert.equal(spent(f.budget), hosted ? centsForUsage("claude-haiku-4-5", usage) : 0);
+  assert.equal(model, hosted ? 'claude-sonnet-5-5' : 'gpt-6-luna');
+  assert.equal(spent(f.budget), hosted ? 3 : 0);
 });
 for (const text of ['unparseable', '{}']) test(`critique rejects provider output ${text}`, async t => {
   const f = await setup(t); t.mock.method(globalThis, 'fetch', async () => upstream(text));
@@ -192,7 +211,7 @@ for (const provider of ['openai', 'anthropic', 'google', 'hosted']) test(`memo a
   assert.equal(result.assessment.assessment_use, 'formative'); assert.equal(result.assessment.summative_eligible, false);
   assert.equal(result.assessment.headings.length, headings.length);
   assert.equal(transport.mock.callCount(), 1);
-  assert.equal(spent(f.budget), hosted ? centsForUsage("claude-haiku-4-5", usage) : 0);
+  assert.equal(spent(f.budget), hosted ? 3 : 0);
   if (hosted) {
     assert.equal(result.assessment_audit_id, undefined);
     assert.equal(editor.sql.exec('SELECT COUNT(*) AS n FROM assessment_audit_records').toArray()[0].n, 0);
@@ -240,7 +259,7 @@ test('Google BYOK chat uses the actual adapter and canonical usage settlement', 
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.match(url, /generativelanguage.googleapis.com/);
     const body = JSON.parse(options.body); assert.equal(body.generationConfig.maxOutputTokens, 300); assert.ok(body.systemInstruction);
-    return Response.json({ candidates: [{ content: { parts: [{ text: 'Google reply' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 25, cachedContentTokenCount: 50 } });
+    return Response.json({ candidates: [{ content: { parts: [{ text: 'Google reply' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10_050, candidatesTokenCount: 25, cachedContentTokenCount: 50 } });
   });
   const response = await f.call('/v1/chat', { byok: { provider: 'google', api_key: 'google-fixture-key' } });
   assert.equal(response.status, 200); const payload = await response.json(); assert.equal(payload.reply, 'Google reply'); assert.deepEqual(payload.usage, usage);
@@ -248,7 +267,7 @@ test('Google BYOK chat uses the actual adapter and canonical usage settlement', 
 });
 test('Google stream normalizes terminal usage and commits a replay record', async t => {
   const f = await setup(t, { STREAMING: 'true' });
-  t.mock.method(globalThis, 'fetch', async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stream reply' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 25, cachedContentTokenCount: 50 } }) + '\n\n'));
+  t.mock.method(globalThis, 'fetch', async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stream reply' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10_050, candidatesTokenCount: 25, cachedContentTokenCount: 50 } }) + '\n\n'));
   const extra = { byok: { provider: 'google', api_key: 'google-fixture-key' } };
   assert.match(await (await f.call('/v1/chat', extra)).text(), /event: done/);
   const replay = await (await f.call('/v1/chat', extra)).json(); assert.equal(replay.reply, 'Stream reply'); assert.deepEqual(replay.usage, usage);
@@ -286,11 +305,12 @@ test('memo multi-provider panel aggregates actual parsed scorecards and persists
 
 test('tour marker is minted only on request and cannot be added after signing', async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ success: true }));
   const mint = async query => (await worker.fetch(new Request(`https://worker.example.test/v1/session${query}`, {
     headers: { Origin: ORIGIN },
-  }), { ...f.env, TURNSTILE_ENABLED: 'false' })).json();
-  const tour = await mint('?tour=1');
-  const ordinary = await mint('?tour=0');
+  }), { ...f.env, TURNSTILE_SECRET: 'synthetic-challenge' })).json();
+  const tour = await mint('?tour=1&cf_ts=passed');
+  const ordinary = await mint('?tour=0&cf_ts=passed');
   assert.equal((await verifySession(SECRET, tour.session_token)).tour, true);
   assert.equal((await verifySession(SECRET, ordinary.session_token)).tour, undefined);
   const [encoded, sig] = ordinary.session_token.split('.');
@@ -362,12 +382,17 @@ test('the hosted interview keeps a stable cache prefix and exposes a cache hit o
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
   const sent = [];
   t.mock.method(globalThis, 'fetch', async (_url, opts) => {
-    sent.push(JSON.parse(opts.body));
+    const request = JSON.parse(opts.body);
+    const block = request.system?.[0];
+    const cached = block?.cache_control?.type === 'ephemeral' &&
+      request.messages.at(-1).content[0]?.cache_control?.type === 'ephemeral';
+    const hit = cached && sent.some(previous => JSON.stringify(previous.system[0]) === JSON.stringify(block));
+    sent.push(request);
     return Response.json({
       content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Visible answer' }],
       stop_reason: 'end_turn',
-      usage: { input_tokens: 100, output_tokens: 20, ...(sent.length === 1
-        ? { cache_creation_input_tokens: 5000 } : { cache_read_input_tokens: 5000 }) },
+      usage: { input_tokens: 100, output_tokens: 20, ...(hit
+        ? { cache_read_input_tokens: 5000 } : cached ? { cache_creation_input_tokens: 5000 } : {}) },
     });
   });
   assert.equal((await f.call('/v1/chat', { byok: null })).status, 200);
@@ -387,9 +412,11 @@ test('the hosted interview keeps a stable cache prefix and exposes a cache hit o
 test('two routed feedback requests compete for the last reservation across pools', async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
   const prompt = buildMemoScorecardPrompt(bundle.memo_scorecard_template, { instrument, submission });
-  const reserve = worstCaseReserveCents('claude-sonnet-5-5', hostedInputTokenUpperBound(null, [
-    { role: 'user', content: prompt },
-  ]), 2200);
+  const { body } = buildRequest({
+    system: null, messages: [{ role: 'user', content: prompt }], maxTokens: 2200,
+    providerCfg: { model: 'claude-sonnet-5-5' },
+  });
+  const reserve = worstCaseReserveCents('claude-sonnet-5-5', hostedInputTokenUpperBound(JSON.stringify(body)), 2200);
   f.budget.sql.exec('INSERT INTO budget VALUES (1,?,?,200)', f.budget.object.core._today(), 300 - reserve);
   const other = await mintSession(SECRET, { pool: 'demo', tour: true });
   const started = Promise.withResolvers();
@@ -401,11 +428,11 @@ test('two routed feedback requests compete for the last reservation across pools
     }
     return upstream(JSON.stringify(memoCard()), true);
   });
-  const body = { byok: null, deliverable_text: submission };
-  const first = f.call('/v1/memo-assessment', body);
+  const input = { byok: null, deliverable_text: submission };
+  const first = f.call('/v1/memo-assessment', input);
   try {
     assert.equal(await Promise.race([first.then(response => response.status), started.promise.then(() => 'started')]), 'started');
-    await error(await f.call('/v1/memo-assessment', { ...body, session_token: other.token }), 429, 'cap_exceeded');
+    await error(await f.call('/v1/memo-assessment', { ...input, session_token: other.token }), 429, 'cap_exceeded');
   } finally {
     finish.resolve();
   }
@@ -438,4 +465,245 @@ test('a hosted interview refuses assistant prefill before reserving or calling A
   ] }), 400, 'validation_error');
   assert.equal(spent(f.budget), 0);
   assert.equal(transport.mock.callCount(), 0);
+});
+
+test('an old own-key completion cannot settle a hosted turn reusing its client ID', async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const old = Promise.withResolvers(), hosted = Promise.withResolvers();
+  const oldStarted = Promise.withResolvers(), hostedStarted = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('anthropic')) { hostedStarted.resolve(); return hosted.promise; }
+    if (spent(f.budget) === 0 && !started) { started = true; oldStarted.resolve(); return old.promise; }
+    return upstream('Other own-key turn');
+  });
+  let started = false;
+  const stale = f.call();
+  await oldStarted.promise;
+  assert.equal((await f.call('/v1/chat', { turn_id: 'parallel' })).status, 200);
+  const paid = f.call('/v1/chat', { byok: null });
+  await hostedStarted.promise;
+  const reserved = spent(f.budget);
+  old.resolve(upstream('Old own-key answer'));
+  await stale;
+  hosted.resolve(upstream('Hosted answer', true));
+  assert.equal(spent(f.budget), reserved);
+  assert.equal((await (await paid).json()).reply, 'Hosted answer');
+  assert.equal((await (await f.call('/v1/chat', { byok: null })).json()).reply, 'Hosted answer');
+  assert.equal(spent(f.budget), 1);
+});
+
+test('a hosted debrief retry cannot POST after the signed UTC day ends', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-08-20T23:59:59Z') });
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    t.mock.timers.setTime(new Date('2026-08-21T00:00:01Z').valueOf());
+    return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
+  });
+  await error(await f.call('/v1/debrief', { byok: null, transcript: f.input.messages }), 401, 'tour_session_expired');
+  assert.equal(transport.mock.callCount(), 1);
+});
+
+for (const streaming of [false, true]) {
+  test(`hosted ${streaming ? 'SSE error' : 'JSON with missing usage'} retains unconfirmed spend`, async t => {
+    const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+    let held;
+    t.mock.method(globalThis, 'fetch', async () => {
+      held = spent(f.budget);
+      return streaming
+        ? new Response('data: {"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":0}}}\n\ndata: {"type":"error","error":{"message":"private diagnostics"}}\n\n')
+        : Response.json({ content: [{ type: 'text', text: 'A reply' }], stop_reason: 'end_turn' });
+    });
+    const messages = Array.from({ length: 6 }, () => ({ role: 'user', content: '\u0800'.repeat(4000) }));
+    await (await f.call('/v1/chat', { byok: null, messages })).text();
+    assert.ok(held > 1);
+    assert.equal(spent(f.budget), held);
+  });
+
+  test(`hosted ${streaming ? 'SSE' : 'JSON'} refuses redirects with a fixed envelope`, async t => {
+    const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+    let redirectMode;
+    const transport = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+      redirectMode = options.redirect;
+      return new Response('private diagnostics', { status: 307, headers: { location: 'https://redirect.example.test/' } });
+    });
+    const response = await f.call('/v1/chat', { byok: null });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.message, 'The interview service is temporarily unavailable.');
+    assert.equal(redirectMode, 'manual');
+    assert.equal(transport.mock.callCount(), 1);
+  });
+
+  test(`thinking-only hosted ${streaming ? 'SSE' : 'JSON'} bills usage and returns the turn`, async t => {
+    const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+    t.mock.method(globalThis, 'fetch', async () => streaming
+      ? new Response('data: {"type":"message_start","message":{"usage":{"input_tokens":100}}}\n\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":300}}\n\ndata: {"type":"message_stop"}\n\n')
+      : Response.json({ content: [{ type: 'thinking', thinking: '' }], usage: { input_tokens: 100, output_tokens: 300 }, stop_reason: 'max_tokens' }));
+    const response = await f.call('/v1/chat', { byok: null });
+    if (streaming) {
+      const text = await response.text();
+      assert.match(text, /model_refusal/);
+      assert.doesNotMatch(text, /event: done/);
+    } else await error(response, 422, 'model_refusal');
+    assert.equal(spent(f.budget), 1);
+    assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
+  });
+
+  for (const commit of ['before', 'after', 'never']) {
+    test(`hosted ${streaming ? 'SSE' : 'JSON'} reconciles a lost settlement acknowledgment (${commit})`, async t => {
+      const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+      const settle = f.budget.object.settle.bind(f.budget.object);
+      let failures = commit === 'never' ? Infinity : 1;
+      t.mock.method(f.budget.object, 'settle', (...args) => {
+        if (failures-- > 0) {
+          if (commit === 'after') settle(...args);
+          throw new Error('simulated RPC failure');
+        }
+        return settle(...args);
+      });
+      t.mock.method(globalThis, 'fetch', async () => streaming ? new Response(sse({ hosted: true })) : upstream('Hello client', true));
+      const response = await f.call('/v1/chat', { byok: null });
+      if (streaming) {
+        const text = await response.text();
+        if (commit === 'never') assert.doesNotMatch(text, /event: done/);
+        else assert.match(text, /event: done/);
+      } else assert.equal(response.status, commit === 'never' ? 503 : 200);
+      assert.equal(spent(f.budget), 1);
+      assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), commit === 'never' ? 0 : 1);
+    });
+  }
+}
+
+test('tour mint checks the bot challenge and both ceilings even with a valid bypass', async t => {
+  // Node lacks Cloudflare's Web Crypto extension.
+  Object.defineProperty(crypto.subtle, 'timingSafeEqual', {
+    configurable: true, value: (a, b) => timingSafeEqual(new Uint8Array(a), new Uint8Array(b)),
+  });
+  t.after(() => { delete crypto.subtle.timingSafeEqual; });
+  const f = await setup(t, {
+    ANTHROPIC_API_KEY: 'hosted-fixture', TURNSTILE_ENABLED: 'false',
+    TURNSTILE_SECRET: 'synthetic-turnstile-fixture', DEMO_BYPASS_TOKEN: 'fixture-professor', MAX_SESSIONS_PER_DAY: '21',
+  });
+  const transport = t.mock.method(globalThis, 'fetch', async (_url, opts) =>
+    Response.json({ success: new URLSearchParams(opts.body).get('response') === 'passed' }));
+  const mint = (query, ip = 'ip-a') => worker.fetch(new Request('https://worker.example.test/v1/session?' + query,
+    { headers: { Origin: ORIGIN, 'CF-Connecting-IP': ip } }), f.env);
+  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed'), 503, 'turnstile_failed');
+  assert.equal(transport.mock.callCount(), 0);
+  f.env.TURNSTILE_ENABLED = 'true';
+  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=rejected'), 403, 'turnstile_failed');
+  for (let i = 0; i < 20; i++) assert.equal((await mint('tour=1&bypass=fixture-professor&cf_ts=passed')).status, 200);
+  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed'), 429, 'rate_limited');
+  assert.equal((await mint('tour=1&bypass=fixture-professor&cf_ts=passed', 'ip-b')).status, 200);
+  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed', 'ip-c'), 429, 'rate_limited');
+  const ordinary = await mint('bypass=fixture-professor', 'ip-c');
+  assert.equal(ordinary.status, 200);
+  assert.equal((await verifySession(SECRET, (await ordinary.json()).session_token)).tour, undefined);
+  assert.equal(transport.mock.callCount(), 24);
+});
+
+test('expired signed tours must remint for hosted calls while own-key requests still work', async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const { token } = await mintSession(SECRET, { sid: SID, day: '2026-08-20', tour: true });
+  const transport = t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
+  for (const path of ['/v1/chat', '/v1/debrief', '/v1/critique', '/v1/memo-assessment']) {
+    await error(await f.call(path, { session_token: token, byok: null, matter_id: path === '/v1/critique' ? critiqueMatter : persona.matter_id,
+      transcript: f.input.messages, deliverable_text: submission }), 401, 'tour_session_expired');
+  }
+  assert.equal(transport.mock.callCount(), 0);
+  assert.equal((await f.call('/v1/chat', { session_token: token })).status, 200);
+  assert.equal(transport.mock.callCount(), 1);
+});
+
+test('an own-key turn from a tour never reads or writes the hosted ledger', async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
+  const exec = f.budget.sql.exec.bind(f.budget.sql);
+  const ledgerQueries = [];
+  t.mock.method(f.budget.sql, 'exec', (query, ...args) => {
+    if (/\b(?:budget|one_shot_reservations|one_shot_settlements)\b/i.test(query)) ledgerQueries.push(query);
+    return exec(query, ...args);
+  });
+  t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
+  assert.equal((await f.call()).status, 200);
+  assert.deepEqual(ledgerQueries, []);
+});
+
+test('memo evidence is verified verbatim before response and audit redaction', async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: ['nonshape', 'host-credential'].join(':') }, { tour: false });
+  const editor = await durableObject(EditorStore); t.after(editor.close);
+  f.env.EDITOR = { getByName: () => editor.object };
+  const canary = ['sk', 'ant', 'api03', 'Z'.repeat(30)].join('-');
+  const quote = 'Exhibit: ' + [canary, f.env.ANTHROPIC_API_KEY, byok.api_key].join(' / ');
+  const draft = submission.replace(`Evidence for ${headings[0]}.`, quote);
+  const card = memoCard();
+  card.headings[0].evidence_spans = [quote];
+  t.mock.method(globalThis, 'fetch', async () => upstream(JSON.stringify(card)));
+  const response = await f.call('/v1/memo-assessment', { deliverable_text: draft });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const audit = editor.object.readAssessmentAudit({ id: body.assessment_audit_id, scopes: { 'assessment-review': { granted: true, ver: 1 } } });
+  assert.equal(audit.ok, true);
+  for (const serialized of [JSON.stringify(body), JSON.stringify(audit)]) {
+    for (const value of [canary, f.env.ANTHROPIC_API_KEY, byok.api_key]) assert.ok(!serialized.includes(value));
+    assert.match(serialized, /Exhibit: \[redacted\] \/ \[redacted\] \/ \[redacted\]/);
+  }
+});
+
+for (const [path, streaming] of [
+  ['/v1/chat', false], ['/v1/chat', true], ['/v1/debrief', false],
+  ['/v1/critique', false], ['/v1/memo-assessment', false],
+]) test(`every POST for ${path}${streaming ? ' SSE' : ''} holds the exact live reservation`, async t => {
+  const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const requests = [];
+  const transport = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { model, max_tokens } = JSON.parse(options.body);
+    const bound = Buffer.byteLength(options.body) + 64;
+    const cents = worstCaseReserveCents(model, bound, max_tokens);
+    const active = path === '/v1/chat'
+      ? f.budget.sql.exec('SELECT last_admission_id AS id, last_reserve AS cents, day FROM sessions WHERE sid=?', SID).toArray()
+      : f.budget.sql.exec('SELECT id, reserve_cents AS cents, day FROM one_shot_reservations').toArray();
+    requests.push({ active, cents, day: f.budget.object.core._today(), redirect: options.redirect });
+    if (path === '/v1/debrief') {
+      if (requests.length % 2 === 1) return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
+      if (requests.length === 2) return upstream('{', true, 'max_tokens');
+      return upstream(JSON.stringify(debriefCard()), true);
+    }
+    return new Response(null, { status: 401 });
+  });
+  const response = await f.call(path, { byok: null, matter_id: path === '/v1/critique' ? critiqueMatter : persona.matter_id,
+    transcript: f.input.messages, deliverable_text: submission });
+  assert.equal(response.status, path === '/v1/debrief' ? 200 : 503);
+  assert.equal(transport.mock.callCount(), path === '/v1/debrief' ? 4 : 1);
+  const ids = new Set();
+  for (const { active, cents, day, redirect } of requests) {
+    assert.equal(active.length, 1);
+    assert.equal(active[0].cents, cents);
+    assert.equal(active[0].day, day);
+    assert.ok(active[0].id);
+    assert.equal(redirect, 'manual');
+    ids.add(active[0].id);
+  }
+  assert.equal(ids.size, requests.length);
+  assert.equal(f.budget.sql.exec('SELECT count(*) AS n FROM one_shot_reservations').toArray()[0].n, 0);
+});
+
+test('a tour request too expensive for the remaining pool allowance sends no provider POST', async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture', PUBLIC_BUDGET_CENTS: '1' });
+  const transport = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const messages = Array.from({ length: 60 }, () => ({ role: 'user', content: '\u0000'.repeat(400) }));
+  await error(await f.call('/v1/chat', { byok: null, messages }), 429, 'cap_exceeded');
+  assert.equal(spent(f.budget), 0);
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+for (const streaming of [false, true]) test(`HTTP 500 with unknown usage retains the ${streaming ? 'stream' : 'JSON'} charge`, async t => {
+  const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' });
+  let reserved;
+  t.mock.method(globalThis, 'fetch', async () => {
+    reserved = spent(f.budget);
+    return new Response(null, { status: 500 });
+  });
+  await error(await f.call('/v1/chat', { byok: null }), 503, 'upstream_unavailable');
+  assert.ok(reserved > 0);
+  assert.equal(spent(f.budget), reserved);
+  assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
 });

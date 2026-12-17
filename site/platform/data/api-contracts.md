@@ -26,8 +26,9 @@ The normalized SSE event contract is provider-independent:
 - `delta` carries `{ "text": "..." }`.
 - `done` carries the same successful reply payload as the JSON path, after
   terminal provider usage and server-side budget settlement complete.
-- `error` carries `{ "message": "..." }`. A transport, terminal
-  frame, or settlement failure emits no `done` and stores no partial replay.
+- `error` carries a Worker-owned `{ "message": "..." }`. A refusal or a completed
+  answer with no visible text also includes `"code": "model_refusal"`. Transport,
+  provider, and unconfirmed settlement failures emit no `done` and store no partial replay.
 
 ### Live DEV streaming verification
 
@@ -171,23 +172,18 @@ supervised `damienadmin` acts documented in Packet A2.
 
 Mint a signed, stateless session token.
 
-**Query:** `?bypass=<token>` (optional) — the demo bypass. Compared with
-`crypto.subtle.timingSafeEqual`; a valid bypass yields pool `"demo"` and skips
-the per-IP mint ceiling (for the two professors). Scrubbed from all logs.
+**Query:** `?bypass=<token>` (optional). A valid professor bypass selects the
+`"demo"` pool. Ordinary sessions with the bypass skip the bot and mint gates.
 
-**Query:** `?tour=1` (optional) — request a tour session. The Worker adds a signed
-`tour: true` claim after the existing bot and mint checks pass. This flag does
-not change the pool, bypass Turnstile, or change the mint ceiling.
+**Query:** `?tour=1` (optional). A tour mint always requires successful Turnstile
+verification and counts toward both the per-IP and global mint ceilings. The
+tour claim authorizes hosted calls through the end of its signed UTC mint day.
 
-**Query:** `?cf_ts=<turnstile-token>` — the Cloudflare Turnstile token from the
-managed widget rendered client-side (WP6 bot-gate). The Worker calls Turnstile
-`siteverify` **before** minting; a missing/invalid token → `403 turnstile_failed`
-(retryable — the client reloads to re-run the widget). **Skipped** (no
-`siteverify` call) when (a) a valid `?bypass` is present — keyless demo/professor
-flows never see a challenge — or (b) the gate is disabled via
-`TURNSTILE_ENABLED="false"`. Like `bypass`, the token is query-only and scrubbed
-from logs. A widget that fails to load client-side degrades to the retryable
-`turnstile_failed` prompt, never a hard brick.
+**Query:** `?cf_ts=<turnstile-token>`. The Worker verifies the challenge with
+Turnstile before minting. A missing or failed challenge returns
+`403 turnstile_failed`. If verification is disabled or its secret is missing,
+a tour mint returns `503 turnstile_failed`. Setting
+`TURNSTILE_ENABLED="false"` skips verification for ordinary sessions.
 
 **200:**
 ```json
@@ -391,16 +387,19 @@ Always JSON, always with CORS headers (for allowlisted origins):
 ```
 - `code` ∈ `cap_exceeded` | `turn_limit` | `rate_limited` | `validation_error` |
   `upstream_unavailable` | `origin_forbidden` | `session_invalid` |
-  `no_hosted_key` | `turnstile_failed` | `model_refusal`.
+  `no_hosted_key` | `turnstile_failed` | `model_refusal` | `tour_session_expired`.
 - `cap_exceeded` (429) includes `error.reset_at`, the next midnight UTC as an
   ISO 8601 timestamp, for example `2026-12-18T00:00:00.000Z`.
 - `model_refusal` (422) carries a plain message. A streamed interview already
   returning HTTP 200 sends the code and message in an SSE `error` frame.
-  The Worker charges reported usage and discards refused content.
+  A completed interview with no visible reply uses the same code. The Worker
+  returns the interview turn and settles the paid attempt.
+- `tour_session_expired` (401) says “This demo tour session has expired. Verify
+  again to continue.” Mint another tour through the bot check before making a
+  hosted request. A caller's own key can still use the ordinary interview flow.
 - `turnstile_failed` (`GET /v1/session` only): the bot-gate could not verify the
-  request — missing/invalid Turnstile token (`403`) or the gate is enabled but
-  its secret is unset (`503`, deploy error). Always **retryable**: the client
-  reloads to re-run the widget.
+  request. Missing or invalid tokens return `403`. Unavailable verification
+  returns `503`, including tour mints while the bot check is disabled.
 - `in_character` is supplied for `cap_exceeded` / `turn_limit` /
   `upstream_unavailable` (the UI renders the in-character line, e.g. the
   bad-phone-connection message, instead of a raw error).
@@ -416,7 +415,7 @@ config `MODEL_DEFAULT_ANTHROPIC` / `MODEL_DEFAULT_OPENAI` /
 `MODEL_DEFAULT_GOOGLE` and allowlists `MODEL_ALLOW_ANTHROPIC` /
 `MODEL_ALLOW_OPENAI` / `MODEL_ALLOW_GOOGLE` (comma-separated; see the BYOK
 section table). **Turnstile (WP6):** `TURNSTILE_ENABLED` (`"true"` default;
-`"false"` disables the session-mint bot-gate) and `TURNSTILE_SITEKEY` (public;
+`"false"` skips the bot check for ordinary sessions and disables tour minting) and `TURNSTILE_SITEKEY` (public;
 mirrored in the chat page's `<meta name="turnstile-sitekey">`, which is what the
 client actually reads).
 
@@ -426,8 +425,11 @@ seven-point feedback and the legacy critique. `PUBLIC_BUDGET_CENTS` (500) and
 `DEMO_RESERVE_CENTS` (300) are nonnegative integer cent amounts. Zero disables
 the corresponding pool. Missing or malformed caps and unpriced models return
 `503 upstream_unavailable` before contacting the provider. Both pools share a
-hard combined allowance of 500 cents per UTC day. Admission includes outstanding
-worst-case reservations. Reported usage settles a reservation to actual cost.
+hard combined allowance of 500 cents per UTC day. Before each hosted POST the
+Worker reserves the worst-case cost of the serialized request, including retries.
+Unresolved reservations count against the next day if they cross midnight.
+Settlement uses complete provider usage or releases a confirmed rejection.
+Unconfirmed spend retains its reservation.
 
 Secrets (set with `wrangler secret put`, never in source): `SESSION_SIGNING_KEY`,
 `DEMO_BYPASS_TOKEN`, `TURNSTILE_SECRET` (the Turnstile verification secret — the

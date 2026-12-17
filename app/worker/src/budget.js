@@ -17,28 +17,24 @@ export class BudgetCounter extends DurableObject {
     super(ctx, env);
     this.core = new BudgetCore(ctx.storage.sql);
     ctx.blockConcurrencyWhile(async () => {
-      this.core.initSchema();
+      ctx.storage.transactionSync(() => this.core.initSchema());
     });
   }
 
   mint(ipHash, opts) {
-    return this.core.mint(ipHash, opts);
+    return this.ctx.storage.transactionSync(() => this.core.mint(ipHash, opts));
   }
 
   preflight(sid, opts) {
     return this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
   }
 
-  settle(sid, usage, turnId, result, model, admittedDay) {
-    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, turnId, result, model, admittedDay));
+  settle(sid, usage, admissionId, result, model, retainReserve) {
+    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, admissionId, result, model, retainReserve));
   }
 
-  fail(sid, usage, turnId, personaId, model, retainReserve, admittedDay) {
-    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, turnId, personaId, model, retainReserve, admittedDay));
-  }
-
-  rollback(sid, turnId, personaId, admittedDay) {
-    return this.ctx.storage.transactionSync(() => this.core.rollback(sid, turnId, personaId, admittedDay));
+  fail(sid, usage, admissionId, personaId, model, retainReserve) {
+    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, admissionId, personaId, model, retainReserve));
   }
 
   committedTurnsForPersona(sid, personaId) {
@@ -53,7 +49,7 @@ export class BudgetCounter extends DurableObject {
     return this.core.reserveOneShot(id, opts);
   }
 
-  settleOneShot(id, usage, retainedCents, model) {
-    return this.core.settleOneShot(id, usage, retainedCents, model);
+  settleOneShot(id, usage, retainReserve, model) {
+    return this.core.settleOneShot(id, usage, retainReserve, model);
   }
 }

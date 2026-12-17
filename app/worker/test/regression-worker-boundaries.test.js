@@ -37,23 +37,24 @@ test('malformed provider usage cannot credit or corrupt real budget balances', a
   t.after(close);
   const opts = { pool: 'public', capPublicCents: 12, capDemoCents: 300, reserveCents: 12 };
   assert.equal(object.reserveOneShot('known-usage', opts).ok, true);
-  assert.equal(object.settleOneShot('known-usage', { input_tokens: 100_000 }, 0, "claude-haiku-4-5").actualCents, 10);
+  assert.equal(object.settleOneShot('known-usage', { input_tokens: 100_000, output_tokens: 0 }, false, "claude-haiku-4-5").actualCents, 10);
   assert.equal(object.reserveOneShot('invalid-usage', { ...opts, reserveCents: 2 }).ok, true);
   assert.equal(object.settleOneShot('invalid-usage', {
     output_tokens: -100_000, cache_read_input_tokens: Infinity,
-  }, 0, "claude-haiku-4-5").actualCents, 0);
-  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 10);
+  }, false, "claude-haiku-4-5").actualCents, 2);
+  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 12);
   assert.equal(object.reserveOneShot('over-cap', { ...opts, reserveCents: 3 }).ok, false);
 });
 
-test('settlement refunds a malformed usage reserve without undoing prior spending', async t => {
+test('settlement retains a malformed usage reserve without undoing prior spending', async t => {
   const { object, sql, close } = await durableObject(BudgetCounter);
   t.after(close);
   sql.exec('INSERT INTO budget VALUES (1,?,10,0)', object.core._today());
   const options = { personaId: 'fixture.persona', pool: 'public', capPublicCents: 700,
     capDemoCents: 300, maxTurns: 3, reserveCents: 5, skipBudget: false, turnId: 'turn' };
-  assert.equal(object.preflight('session', options).ok, true);
-  assert.equal(object.settle('session', { output_tokens: -100000 }, 'turn', { text: 'answer' }, "claude-haiku-4-5").actualCents, 0);
-  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 10);
+  const pre = object.preflight('session', options);
+  assert.equal(pre.ok, true);
+  assert.equal(object.settle('session', { output_tokens: -100000 }, pre.admissionId, { text: 'answer' }, "claude-haiku-4-5").actualCents, 5);
+  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 15);
   assert.equal(object.committedTurnsForPersona('session', options.personaId), 1);
 });

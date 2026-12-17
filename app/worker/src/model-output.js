@@ -35,10 +35,23 @@ export function modelTextFilter(hostedSecret) {
   };
 }
 
-// Scrub the serialized scorecard too: parsing model JSON may have decoded
-// escape sequences that hid credential-shaped text from the first pass.
+// Structured output may have decoded escapes during validation. Scrub each
+// string before serialization so JSON escaping cannot hide the credential.
+export function scrubModelValue(value, ...credentials) {
+  if (typeof value === "string") {
+    return credentials.reduce((text, credential) => scrubModelText(text, credential), value);
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubModelValue(item, ...credentials));
+  if (value && typeof value === "object") return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      scrubModelValue(key, ...credentials), scrubModelValue(item, ...credentials),
+    ]),
+  );
+  return value;
+}
+
 export function modelJson(payload, env) {
-  return new Response(scrubModelText(JSON.stringify(payload), env.ANTHROPIC_API_KEY), {
+  return new Response(JSON.stringify(scrubModelValue(payload, env.ANTHROPIC_API_KEY)), {
     headers: { "content-type": "application/json" },
   });
 }

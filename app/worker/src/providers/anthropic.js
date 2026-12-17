@@ -78,5 +78,7 @@ export function parseResponse(data) {
 }
 
 export function complete(opts) {
-  return completeWithRetry(() => buildRequest(opts), parseResponse, opts.providerMaxAttempts);
+  return completeWithRetry(
+    () => opts.request ?? buildRequest(opts), parseResponse, opts.providerMaxAttempts, opts.hosted,
+  );
 }

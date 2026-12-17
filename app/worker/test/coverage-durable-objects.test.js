@@ -12,12 +12,14 @@ async function fixture(t, Class) {
 
 test('BudgetCounter initialization and failure RPCs execute real SQL refund accounting', async t => {
   const { object, sql } = await fixture(t, BudgetCounter);
-  assert.equal(object.preflight('s', turn).ok, true);
-  assert.equal(object.fail('s', { input_tokens: 10_000 }, 't1', turn.personaId, "claude-haiku-4-5").ok, true);
+  const first = object.preflight('s', turn);
+  assert.equal(first.ok, true);
+  assert.equal(object.fail('s', { input_tokens: 10_000, output_tokens: 0 }, first.admissionId, turn.personaId, "claude-haiku-4-5").ok, true);
   assert.equal(object.committedTurnsForPersona('s', turn.personaId), 0);
   assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 1);
-  assert.equal(object.preflight('s', { ...turn, turnId: 't2' }).turn, 1);
-  assert.equal(object.rollback('s', 't2', turn.personaId).ok, true);
+  const second = object.preflight('s', { ...turn, turnId: 't2' });
+  assert.equal(second.turn, 1);
+  assert.equal(object.fail('s', null, second.admissionId, turn.personaId).ok, true);
   assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 1);
 });
 
@@ -25,11 +27,11 @@ test('BudgetCounter one-shot RPCs enforce validation, reserve, settle and replay
   const { object, sql } = await fixture(t, BudgetCounter);
   assert.deepEqual(object.reserveOneShot('', turn), { ok: false, reason: 'validation_error' });
   assert.equal(object.reserveOneShot('one', turn).ok, true);
-  assert.equal(object.settleOneShot('one', { input_tokens: 10_000 }, 2, "claude-haiku-4-5").ok, true);
-  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 3);
-  assert.equal(object.settleOneShot('one', { input_tokens: 10_000 }, 2, "claude-haiku-4-5").replay, true);
-  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 3);
-  assert.equal(object.reserveOneShot('blocked', { ...turn, capPublicCents: 3 }).ok, false);
+  assert.equal(object.settleOneShot('one', { input_tokens: 10_000, output_tokens: 0 }, false, "claude-haiku-4-5").ok, true);
+  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 1);
+  assert.equal(object.settleOneShot('one', { input_tokens: 10_000, output_tokens: 0 }, false, "claude-haiku-4-5").replay, true);
+  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 1);
+  assert.equal(object.reserveOneShot('blocked', { ...turn, capPublicCents: 5 }).ok, false);
   assert.equal(object.reserveOneShot('demo', { ...turn, pool: 'demo', capPublicCents: 3 }).ok, true);
 });
 

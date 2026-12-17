@@ -38,6 +38,11 @@ export function utcDay(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
+export const TOUR_SESSION_EXPIRED = {
+  code: "tour_session_expired", status: 401,
+  message: "This demo tour session has expired. Verify again to continue.",
+};
+
 // Mint a signed token for a fresh sid. Payload {sid, d, p, tour?} — p is the spend pool
 // ("public" | "demo") decided at mint time and carried unforgeably so /chat knows
 // which counter to bill (the client can't upgrade itself to the demo reserve).

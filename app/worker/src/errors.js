@@ -16,6 +16,7 @@ export const ERROR_CODES = new Set([
   "upstream_unavailable",
   "origin_forbidden",
   "session_invalid",
+  "tour_session_expired",
   "no_hosted_key",
 ]);
 

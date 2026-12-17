@@ -19,13 +19,13 @@
 
 import bundle from "../personas/personas.generated.json" with { type: "json" };
 import { parseAllowedOrigins, matchOrigin, handlePreflight, withCors } from "./cors.js";
-import { mintSession, verifySession, timingSafeEqualStr } from "./session.js";
+import { mintSession, verifySession, timingSafeEqualStr, TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
 import { gateSessionMint } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
 import { usesAdaptiveThinking } from "./providers/anthropic.js";
 import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents } from "./cost.js";
-import { hostedLimitResponse } from "./hosted-budget.js";
-import { modelJson, scrubModelText } from "./model-output.js";
+import { hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
+import { modelJson, scrubModelText, scrubModelValue } from "./model-output.js";
 import { callUpstream, completeEvaluation } from "./llm-completion.js";
 import { DEBRIEF_PROVIDER_MAX_ATTEMPTS } from "./providers/common.js";
 import { resolveUpstream, resolvePanelUpstreams } from "./byok.js";
@@ -41,7 +41,7 @@ import { resolveAssessmentThresholdConfig } from "./assessment-config.js";
 import { json, errorEnvelope, MODEL_REFUSAL_MESSAGE } from "./errors.js";
 import { editorFetch, accessDoorwayRedirect } from "./editor.js";
 import { legacyEditorHostRedirect, publicHostRedirect } from "./host-routing.js";
-import { streamingEnabled, supportsStreaming, startProviderStream, makeChatTransform, pipeProviderStream } from "./chat-stream.js";
+import { buildStreamingRequest, streamingEnabled, supportsStreaming, startProviderStream, makeChatTransform, pipeProviderStream } from "./chat-stream.js";
 
 export { BudgetCounter } from "./budget.js";
 export { EditorStore } from "./editor-store.js";
@@ -96,7 +96,7 @@ function logMeta(fields) {
 // Resolve the upstream (BYOK or hosted) for a request body, or return the typed
 // error Response. NEVER log the resolved object — it carries an API key.
 function upstreamOrError(env, body, session, task) {
-  const up = resolveUpstream(env, body.byok, { tour: session.tour, task });
+  const up = resolveUpstream(env, body.byok, { tour: session.tour, day: session.d, task });
   if (!up.ok) return { error: errorEnvelope(up.code, up.message, up.status) };
   return { up };
 }
@@ -114,6 +114,9 @@ function upstreamFailureResponse(up, result, ev, metadata = {}) {
     kind: result.kind,
     status: result.status || 0,
   });
+  if (result.kind === TOUR_SESSION_EXPIRED.code) {
+    return errorEnvelope(TOUR_SESSION_EXPIRED.code, TOUR_SESSION_EXPIRED.message, TOUR_SESSION_EXPIRED.status);
+  }
   if (result.kind === "cap") return hostedLimitResponse(result.resetAt);
   if (result.kind === "refusal") return errorEnvelope("model_refusal", MODEL_REFUSAL_MESSAGE, 422);
   if (result.kind === "config" && up.mode === "byok") {
@@ -137,12 +140,9 @@ async function handleSession(request, env, origin) {
     isDemo = await timingSafeEqualStr(bypass, env.DEMO_BYPASS_TOKEN);
   }
 
-  // WP6 bot-gate: verify Turnstile BEFORE minting, unless this is a valid demo
-  // bypass (keyless demo/professor flows) or the gate is disabled. The token
-  // rides the query string (never logged — same channel as `bypass`). A
-  // failure is retryable (reload re-runs the widget), never silent-open.
+  const tour = url.searchParams.get("tour") === "1";
   const tsToken = url.searchParams.get("cf_ts") || "";
-  const gate = await gateSessionMint({ env, token: tsToken, isDemo, ip: clientIp(request) });
+  const gate = await gateSessionMint({ env, token: tsToken, isDemo, tour, ip: clientIp(request) });
   if (!gate.ok) {
     logMeta({ ev: "mint_turnstile_reject", reason: gate.reason });
     return errorEnvelope(gate.code, gate.message, gate.status);
@@ -153,7 +153,7 @@ async function handleSession(request, env, origin) {
   const mint = await stub.mint(ipHash, {
     maxSessionsPerDay: caps.maxSessionsPerDay,
     perIpCeiling: PER_IP_MINT_CEILING,
-    bypass: isDemo,
+    bypass: isDemo && !tour,
   });
   if (!mint.ok) {
     logMeta({ ev: "mint_denied", ipHash, reason: mint.reason });
@@ -162,7 +162,7 @@ async function handleSession(request, env, origin) {
 
   const pool = isDemo ? "demo" : "public";
   const { token, sid } = await mintSession(env.SESSION_SIGNING_KEY, {
-    pool, tour: url.searchParams.get("tour") === "1",
+    pool, tour, day: mint.day,
   });
   logMeta({ ev: "mint", ipHash, pool });
   return json({ session_token: token, sid, pool, max_turns: caps.maxTurns });
@@ -197,8 +197,6 @@ async function handleChat(request, env, origin) {
 
   const personaId = body.persona_id;
   const matterId = body.matter_id;
-  // Keep the internal preflight/finalizer key non-null so failure finalization
-  // remains idempotent even for legacy callers that omit a client turn_id.
   const turnId = typeof body.turn_id === "string" && body.turn_id ? body.turn_id : crypto.randomUUID();
   const messages = validMessages(body.messages);
   if (!messages) return errorEnvelope("validation_error", "messages failed validation (role/content/size).", 400);
@@ -219,13 +217,17 @@ async function handleChat(request, env, origin) {
   if (adaptive && messages.at(-1).role !== "user") {
     return errorEnvelope("validation_error", "The interview must end with a user message.", 400);
   }
+  const stream = streamingEnabled(env) && supportsStreaming(up.provider);
+  const opts = { up, system, messages, maxTokens: CHAT_MAX_TOKENS };
+  let requestBody;
   let reserveCents = 0;
   if (!up.skipBudget) {
-    const { body: requestBody } = getProvider(up.provider).buildRequest({
-      system, messages, maxTokens: CHAT_MAX_TOKENS, providerCfg: up,
+    requestBody = stream ? buildStreamingRequest(opts) : getProvider(up.provider).buildRequest({
+      ...opts, providerCfg: up,
     });
+    requestBody.body = JSON.stringify(requestBody.body);
     reserveCents = worstCaseReserveCents(
-      up.model, hostedInputTokenUpperBound(requestBody.system, requestBody.messages), CHAT_MAX_TOKENS,
+      up.model, hostedInputTokenUpperBound(requestBody.body), CHAT_MAX_TOKENS,
     );
   }
 
@@ -233,7 +235,7 @@ async function handleChat(request, env, origin) {
   // cap, turn_id dedupe, and persona-turn counting still enforced in the DO.
   const pre = await stub.preflight(session.sid, {
     personaId, pool: session.p,
-    ...up.caps,
+    ...up.caps, hostedDay: up.skipBudget ? undefined : session.d,
     maxTurns: caps.maxTurns, reserveCents, turnId, skipBudget: up.skipBudget,
   });
 
@@ -243,6 +245,9 @@ async function handleChat(request, env, origin) {
       return errorEnvelope("turn_limit", "This interview has reached its turn limit.", 429);
     if (pre.reason === "duplicate")
       return errorEnvelope("validation_error", "A request for this turn is already in progress.", 409);
+    if (pre.reason === TOUR_SESSION_EXPIRED.code) {
+      return errorEnvelope(TOUR_SESSION_EXPIRED.code, TOUR_SESSION_EXPIRED.message, TOUR_SESSION_EXPIRED.status);
+    }
     if (pre.reason === "cap_exceeded") return hostedLimitResponse(pre.resetAt);
     return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
   }
@@ -252,7 +257,7 @@ async function handleChat(request, env, origin) {
   // Assemble the client-facing turn payload from the settled `usage`. Shared by
   // BOTH the non-streaming and streaming paths so the DO stores a byte-identical
   // replay record and the client sees the same numbers either way.
-  const buildPayload = (reply, usage) => ({
+  const buildPayload = (reply, usage = {}) => ({
     reply,
     turn,
     remaining: pre.remaining,
@@ -264,57 +269,48 @@ async function handleChat(request, env, origin) {
     },
   });
 
-  // ---- Streaming path (DEV flag ON + supported provider) -----------------
-  // Proxy the provider's SSE through a TransformStream: relay text deltas as
-  // they arrive, capture terminal usage server-side, and settle the DO in flush
-  // with the EXACT same {usage, payload} contract the
-  // non-streaming path uses below. Each provider's native SSE dialect is
-  // normalized by chat-stream.js before it reaches the browser.
-  if (streamingEnabled(env) && supportsStreaming(up.provider)) {
-    const started = await startProviderStream({ up, system, messages, maxTokens: CHAT_MAX_TOKENS });
+  const fail = (usage, retainReserve) => reconcileBudgetTransition(() => stub.fail(
+    session.sid, up.skipBudget ? null : usage, pre.admissionId, personaId, up.model, retainReserve,
+  ));
+  const settle = async (payload, usage, retainReserve) => {
+    const settled = await reconcileBudgetTransition(() => stub.settle(
+      session.sid, up.skipBudget ? null : usage, pre.admissionId, payload, up.model, retainReserve,
+    ));
+    if (!settled?.ok) throw new Error("Chat settlement could not be confirmed.");
+  };
+
+  // A reservation can be acknowledged just after midnight. In that case no
+  // POST has started, so release it and require a fresh verified tour.
+  if (!up.skipBudget && session.d !== utcDay()) {
+    await fail(null, false);
+    return errorEnvelope(TOUR_SESSION_EXPIRED.code, TOUR_SESSION_EXPIRED.message, TOUR_SESSION_EXPIRED.status);
+  }
+
+  if (stream) {
+    const started = await startProviderStream({ ...opts, request: requestBody });
     if (!started.ok) {
-      if (started.ambiguous && !up.skipBudget) {
-        await stub.fail(session.sid, null, turnId, personaId, up.model, true, pre.day);
-      } else {
-        await stub.rollback(session.sid, turnId, personaId, pre.day);
-      }
+      await fail(null, !!started.ambiguous);
       return upstreamFailureResponse(up, started, "chat_upstream_fail");
     }
-    let failurePromise = null;
-    const finalizeStreamFailure = (usage, kind, retainReserve = false) => {
-      if (!failurePromise) {
-        failurePromise = stub.fail(
-          session.sid,
-          up.skipBudget ? null : usage,
-          turnId,
-          personaId, up.model, retainReserve, pre.day
-        ).then(() => {
-          logMeta({ ev: "chat_stream_fail", kind, mode: up.mode, provider: up.provider, pool: session.p, turn });
-        }).catch((error) => {
-          failurePromise = null;
-          throw error;
-        });
-      }
-      return failurePromise;
-    };
     const transform = makeChatTransform({
       provider: up.provider,
       hostedSecret: env.ANTHROPIC_API_KEY,
       holdForRefusal: adaptive,
-      buildDonePayload: (fullText, usage) => buildPayload(fullText, usage),
-      onSettle: async (payload, usage) => {
-        // usage=null on BYOK: nothing billed to the hosted pools, replay stored.
-        await stub.settle(session.sid, up.skipBudget ? null : usage, turnId, payload, up.model, pre.day);
+      buildDonePayload: buildPayload,
+      onSettle: async (payload, usage, _text, { usageComplete }) => {
+        await settle(payload, usage, !usageComplete);
         logMeta({ ev: "chat_ok", stream: true, mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
       },
-      onFailure: (usage, _text, { refused, sawError, sawTerminal }) =>
-        finalizeStreamFailure(usage, refused ? "refusal" : "provider", !sawTerminal && !sawError),
+      onFailure: async (usage, _text, { refused, usageComplete }) => {
+        const finalized = await fail(usage, !usageComplete);
+        if (!finalized?.ok) throw new Error("Chat failure settlement could not be confirmed.");
+        logMeta({ ev: "chat_stream_fail", kind: refused ? "refusal" : "provider", mode: up.mode, provider: up.provider, pool: session.p, turn });
+      },
     });
     const clientStream = pipeProviderStream({
       upstreamBody: started.upstream.body,
       transform,
-      // The provider may have billed an interrupted response without reporting usage.
-      onFailure: () => finalizeStreamFailure(null, "transport", true),
+      onFailure: () => fail(null, true),
     });
     // withCors() (applied by the router) preserves this streaming body + headers.
     return new Response(clientStream, {
@@ -327,24 +323,27 @@ async function handleChat(request, env, origin) {
     });
   }
 
-  // A hosted turn reserves one provider attempt. BYOK retains its retry policy.
   const result = await callUpstream(up, {
-    system, messages, maxTokens: CHAT_MAX_TOKENS, hostedSecret: env.ANTHROPIC_API_KEY,
-    providerMaxAttempts: up.skipBudget ? undefined : 1,
+    ...opts, request: requestBody, providerMaxAttempts: up.skipBudget ? undefined : 1,
   });
 
+  if (result.ok && !result.text.trim()) {
+    result.ok = false;
+    result.kind = "refusal";
+  }
+  const retainReserve = !!result.ambiguous_attempts;
   if (!result.ok) {
-    if (!up.skipBudget && (result.usage || result.ambiguous_attempts)) {
-      await stub.fail(session.sid, result.usage, turnId, personaId, up.model, !!result.ambiguous_attempts, pre.day);
-    } else {
-      await stub.rollback(session.sid, turnId, personaId, pre.day);
-    }
+    await fail(result.usage, retainReserve);
     return upstreamFailureResponse(up, result, "chat_upstream_fail");
   }
 
-  const payload = buildPayload(result.text, result.usage);
-  // usage=null on BYOK: nothing billed to the hosted pools, replay still stored.
-  await stub.settle(session.sid, up.skipBudget ? null : result.usage, turnId, payload, up.model, pre.day);
+  const payload = buildPayload(scrubModelText(result.text, env.ANTHROPIC_API_KEY), result.usage);
+  try {
+    await settle(payload, result.usage, retainReserve);
+  } catch {
+    await fail(result.usage, retainReserve);
+    return upstreamFailureResponse(up, { kind: "upstream" }, "chat_settle_unconfirmed");
+  }
   logMeta({ ev: "chat_ok", mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
   return json(payload);
 }
@@ -387,7 +386,7 @@ async function handleDebrief(request, env, origin) {
   });
   const outcome = await generateDebriefScorecard({
     complete: (maxTokens) => completeEvaluation(
-      env, stub, session, up, prompt, maxTokens, true, DEBRIEF_PROVIDER_MAX_ATTEMPTS,
+      stub, session, up, prompt, maxTokens, true, DEBRIEF_PROVIDER_MAX_ATTEMPTS,
     ),
     persona,
     factMap: bundle.fact_map[personaId] || {},
@@ -483,7 +482,7 @@ async function handleMemoAssessment(request, env, origin) {
   }
 
   const panel = resolvePanelUpstreams(env, {
-    byok: body.byok, byokPanel: body.byok_panel, tour: session.tour,
+    byok: body.byok, byokPanel: body.byok_panel, tour: session.tour, day: session.d,
   });
   if (!panel.ok) return errorEnvelope(panel.code, panel.message, panel.status);
 
@@ -508,7 +507,7 @@ async function handleMemoAssessment(request, env, origin) {
     scorecardTemplate: bundle.memo_scorecard_template,
     graders: panel.graders,
     complete: ({ grader, prompt, maxTokens, jsonMode }) => completeEvaluation(
-      env, stub, session, grader, prompt, maxTokens, jsonMode, grader.skipBudget ? undefined : 1,
+      stub, session, grader, prompt, maxTokens, jsonMode, grader.skipBudget ? undefined : 1,
     ),
   });
   if (!run.ok && run.kind === "upstream") {
@@ -526,17 +525,17 @@ async function handleMemoAssessment(request, env, origin) {
     return errorEnvelope("validation_error", "The memo assessment safety contract failed.", 502);
   }
 
-  if (session.tour === true) return modelJson({ assessment: run.result }, env);
+  const credentials = [env.ANTHROPIC_API_KEY, body.session_token, ...panel.graders.map((grader) => grader.apiKey)];
+  const assessment = scrubModelValue(run.result, ...credentials);
+  if (session.tour === true) return json({ assessment });
 
-  // Persist before returning the result so every reviewable assessment has a
-  // reconstructable audit record. Live credentials appear only in the explicit
-  // request-lifetime redaction list consumed (and discarded) by the store.
+  // Persist the redacted evidence and result before returning a reviewable assessment.
   const auditId = `memo-assessment-${crypto.randomUUID()}`;
   const audit = await persistAssessmentAudit(env, buildAssessmentAuditInput({
     id: auditId,
-    submission,
+    submission: scrubModelValue(submission, ...credentials),
     instrument: bundle.assessment_instrument,
-    result: run.result,
+    result: assessment,
     graders: panel.graders,
     sessionToken: body.session_token,
     retentionDays: env.ASSESSMENT_AUDIT_RETENTION_DAYS,
@@ -552,7 +551,7 @@ async function handleMemoAssessment(request, env, origin) {
     assurance: run.result.assurance,
     providers: run.result.providers.map((provider) => provider.provider).join(","),
   });
-  return modelJson({ assessment: run.result, assessment_audit_id: audit.assessment_audit_id }, env);
+  return json({ assessment, assessment_audit_id: audit.assessment_audit_id });
 }
 
 // ---- POST /v1/critique ------------------------------------------------------
@@ -583,7 +582,7 @@ async function handleCritique(request, env, origin) {
     matterId, rubricId, rubric, deliverable,
   });
   const result = await completeEvaluation(
-    env, budgetStub(env), session, up, prompt, CRITIQUE_MAX_TOKENS, true,
+    budgetStub(env), session, up, prompt, CRITIQUE_MAX_TOKENS, true,
     up.skipBudget ? undefined : 1,
   );
   if (!result.ok) return upstreamFailureResponse(up, result, "critique_upstream_fail");

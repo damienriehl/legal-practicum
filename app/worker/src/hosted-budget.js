@@ -1,5 +1,6 @@
 import { worstCaseReserveCents } from "./cost.js";
 import { errorEnvelope } from "./errors.js";
+import { TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
 
 function readCap(value) {
   if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
@@ -28,7 +29,7 @@ function isBudgetTransitionResult(result) {
   return result.ok === false && typeof result.reason === "string" && result.reason.length > 0;
 }
 
-async function reconcileBudgetTransition(transition) {
+export async function reconcileBudgetTransition(transition) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const result = await transition();
@@ -49,10 +50,10 @@ export async function completeBudgetedOneShot({
   model,
   inputTokens,
   maxTokens,
-  providerMaxAttempts,
+  hostedDay,
   complete,
 }) {
-  const perCallReserveCents = Math.max(
+  const reserveCents = Math.max(
     1,
     worstCaseReserveCents(model, inputTokens, maxTokens),
   );
@@ -60,35 +61,47 @@ export async function completeBudgetedOneShot({
     pool,
     capPublicCents: caps.capPublicCents,
     capDemoCents: caps.capDemoCents,
-    // A fetch rejection can occur after the provider accepted and billed the
-    // POST. Reserve every allowed provider request, then retain one per-call
-    // worst case for each response whose usage was lost.
-    reserveCents: perCallReserveCents * providerMaxAttempts,
+    hostedDay,
+    reserveCents,
   };
-  const reserved = await reconcileBudgetTransition(
-    () => budget.reserveOneShot(reservationId, reservation),
-  );
+  let reserveUnconfirmed = false;
+  const reserved = await reconcileBudgetTransition(async () => {
+    try {
+      const result = await budget.reserveOneShot(reservationId, reservation);
+      if (!isBudgetTransitionResult(result)) reserveUnconfirmed = true;
+      return result;
+    } catch (error) {
+      reserveUnconfirmed = true;
+      throw error;
+    }
+  });
   if (!reserved?.ok) {
+    if (reserveUnconfirmed && (!reserved || reserved.reason === TOUR_SESSION_EXPIRED.code)) {
+      // No POST started. Release the hold if an earlier reserve committed.
+      await reconcileBudgetTransition(() => budget.settleOneShot(reservationId, null));
+    }
+    if (reserved?.reason === TOUR_SESSION_EXPIRED.code) return { ok: false, kind: TOUR_SESSION_EXPIRED.code };
     return reserved?.reason === "cap_exceeded"
       ? { ok: false, kind: "cap", resetAt: reserved.resetAt }
       : { ok: false, kind: "upstream" };
   }
 
   let completion;
-  try {
-    completion = await complete();
-  } catch {
-    completion = { ok: false, kind: "upstream" };
+  let retain = false;
+  if (hostedDay && hostedDay !== utcDay()) {
+    completion = { ok: false, kind: TOUR_SESSION_EXPIRED.code };
+  } else {
+    try {
+      completion = await complete();
+      retain = !!completion.ambiguous_attempts;
+    } catch {
+      completion = { ok: false, kind: "upstream" };
+      retain = true;
+    }
   }
-
-  const settled = await reconcileBudgetTransition(
-    () => budget.settleOneShot(
-      reservationId,
-      completion.usage ?? null,
-      Math.min(completion.ambiguous_attempts || 0, providerMaxAttempts) * perCallReserveCents,
-      model,
-    ),
-  );
+  const settled = await reconcileBudgetTransition(() => budget.settleOneShot(
+    reservationId, completion.usage ?? null, retain, model,
+  ));
   if (!settled) {
     return { ok: false, kind: "upstream", subtype: "settle_unconfirmed" };
   }

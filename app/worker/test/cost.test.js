@@ -30,9 +30,19 @@ test("Haiku 4.5 pinned and alias rates agree, and no unknown model is priced", (
   assert.throws(() => worstCaseReserveCents("constructor", 100, 100), RangeError);
 });
 
-test("input estimate covers serialized UTF-8, tokenizer margin, and provider framing", () => {
-  const messages = [{ role: "user", content: "\u0800".repeat(24_000) }];
-  const system = "Server prompt";
-  const bytes = new TextEncoder().encode(JSON.stringify({ system, messages })).length;
-  assert.equal(hostedInputTokenUpperBound(system, messages), Math.ceil(bytes * 1.3) + 64);
+test("input bound covers the exact serialized request in UTF-8 plus framing", () => {
+  const body = {
+    model: "claude-haiku-5-5", max_tokens: 300, stream: true,
+    messages: [{ role: "user", content: "\u0800".repeat(24_000) + '\n"\\' }],
+    system: [{ type: "text", text: "Server prompt", cache_control: { type: "ephemeral" } }],
+  };
+  const wire = JSON.stringify(body);
+  assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire, "utf8") + 64);
+  const short = JSON.stringify({ ...body, system: "x" });
+  const below = JSON.stringify({ ...body, system: "x".repeat(100_000 - 64 - Buffer.byteLength(short) + 1) });
+  const above = JSON.stringify({ ...JSON.parse(below), system: JSON.parse(below).system + "x" });
+  // A provider fixture reports 100,001 tokens independently of the estimator.
+  const actual = centsForUsage("claude-haiku-5-5", { input_tokens: 1, cache_creation_input_tokens: 100_000, output_tokens: 300 });
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", hostedInputTokenUpperBound(below), 300), 2);
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", hostedInputTokenUpperBound(above), 300), actual);
 });

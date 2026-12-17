@@ -59,7 +59,7 @@ test("hosted preflight reserves worst-case cents; settle replaces with actual", 
   assert.ok(pre.ok);
   assert.equal(pre.turn, 1);
   assert.equal(spent(core), 5); // reserve added
-  core.settle("sid-1", { input_tokens: 20_000, output_tokens: 300 }, "t1", { reply: "hi" }, "claude-haiku-4-5");
+  core.settle("sid-1", { input_tokens: 20_000, output_tokens: 300 }, pre.admissionId, { reply: "hi" }, "claude-haiku-4-5");
   // actual = ceil((20000*100 + 300*500)/1e6) = ceil(2.15) = 3 cents
   assert.equal(spent(core), 3); // reserve 5 removed, actual 3 recorded
 });
@@ -80,7 +80,7 @@ test("BYOK skipBudget: no spend gate, no reserve — but turn cap still bites", 
     const pre = core.preflight("sid-b", { ...BASE, turnId: "b" + i, skipBudget: true });
     assert.ok(pre.ok, "byok turn " + i);
     assert.equal(pre.turn, i);
-    core.settle("sid-b", null, "b" + i, { reply: "r" + i }); // usage=null: bill nothing
+    core.settle("sid-b", null, pre.admissionId, { reply: "r" + i }); // usage=null: bill nothing
   }
   // Pool unchanged by three BYOK turns.
   assert.equal(spent(core), 500);
@@ -100,7 +100,7 @@ test("turn_id dedupe: settled turn replays without re-billing; in-flight duplica
   assert.equal(inflight.ok, false);
   assert.equal(inflight.reason, "duplicate");
 
-  core.settle("sid-d", { input_tokens: 100, output_tokens: 10 }, "dup", { reply: "cached" }, "claude-haiku-4-5");
+  core.settle("sid-d", { input_tokens: 100, output_tokens: 10 }, pre.admissionId, { reply: "cached" }, "claude-haiku-4-5");
   const before = spent(core);
   const replay = core.preflight("sid-d", { ...BASE, turnId: "dup", skipBudget: false });
   assert.ok(replay.ok);
@@ -114,9 +114,9 @@ test("turn_id dedupe: settled turn replays without re-billing; in-flight duplica
 
 test("rollback: upstream failure burns no turn and refunds the reserve", () => {
   const core = makeCore();
-  core.preflight("sid-r", { ...BASE, turnId: "r1", skipBudget: false });
+  const first = core.preflight("sid-r", { ...BASE, turnId: "r1", skipBudget: false });
   assert.equal(spent(core), 5);
-  core.rollback("sid-r", "r1", BASE.personaId);
+  core.fail("sid-r", null, first.admissionId, BASE.personaId);
   assert.equal(spent(core), 0);
   assert.equal(core.committedTurnsForPersona("sid-r", BASE.personaId), 0);
   const pre = core.preflight("sid-r", { ...BASE, turnId: "r2", skipBudget: false });
@@ -125,13 +125,13 @@ test("rollback: upstream failure burns no turn and refunds the reserve", () => {
 
 test("stream failure bills known usage but clears replay and permits same-turn retry", () => {
   const core = makeCore();
-  core.preflight("sid-f", { ...BASE, turnId: "same", skipBudget: false });
+  const pre = core.preflight("sid-f", { ...BASE, turnId: "same", skipBudget: false });
   assert.equal(spent(core), 5);
 
   const failed = core.fail(
     "sid-f",
     { input_tokens: 20_000, output_tokens: 300 },
-    "same",
+    pre.admissionId,
     BASE.personaId,
     "claude-haiku-4-5",
   );
@@ -139,7 +139,7 @@ test("stream failure bills known usage but clears replay and permits same-turn r
   assert.equal(spent(core), 3, "reserve is replaced with known provider usage");
   assert.equal(core.committedTurnsForPersona("sid-f", BASE.personaId), 0);
   assert.deepEqual(
-    core.fail("sid-f", { input_tokens: 20_000, output_tokens: 300 }, "same", BASE.personaId, "claude-haiku-4-5"),
+    core.fail("sid-f", { input_tokens: 20_000, output_tokens: 300 }, pre.admissionId, BASE.personaId, "claude-haiku-4-5"),
     { ok: true },
     "repeated failure finalization is a no-op"
   );
@@ -153,11 +153,11 @@ test("stream failure bills known usage but clears replay and permits same-turn r
 
 test("failure fallback leaves an already-settled turn intact", () => {
   const core = makeCore();
-  core.preflight("sid-settled", { ...BASE, turnId: "settled", skipBudget: false });
+  const pre = core.preflight("sid-settled", { ...BASE, turnId: "settled", skipBudget: false });
   core.settle(
     "sid-settled",
     { input_tokens: 20_000, output_tokens: 300 },
-    "settled",
+    pre.admissionId,
     { reply: "durable" },
     "claude-haiku-4-5",
   );
@@ -167,7 +167,7 @@ test("failure fallback leaves an already-settled turn intact", () => {
     core.fail(
       "sid-settled",
       { input_tokens: 40_000, output_tokens: 600 },
-      "settled",
+      pre.admissionId,
       BASE.personaId
     ),
     { ok: true }
@@ -190,8 +190,8 @@ test("failure fallback leaves an already-settled turn intact", () => {
 test("debrief-oracle guard counts committed per-persona turns", () => {
   const core = makeCore();
   for (let i = 1; i <= 6; i++) {
-    core.preflight("sid-g", { ...BASE, maxTurns: 20, turnId: "g" + i, skipBudget: true });
-    core.settle("sid-g", null, "g" + i, { reply: "r" + i });
+    const pre = core.preflight("sid-g", { ...BASE, maxTurns: 20, turnId: "g" + i, skipBudget: true });
+    core.settle("sid-g", null, pre.admissionId, { reply: "r" + i });
   }
   assert.equal(core.committedTurnsForPersona("sid-g", "m00.per.tester"), 6);
   assert.equal(core.committedTurnsForPersona("sid-g", "m00.per.other"), 0);
@@ -229,7 +229,7 @@ test("one-shot reservations atomically bound concurrent provider starts", () => 
     replay: true,
   });
   assert.deepEqual(
-    core.settleOneShot("call-1", { input_tokens: 20_000, output_tokens: 300 }, 0, "claude-haiku-4-5"),
+    core.settleOneShot("call-1", { input_tokens: 20_000, output_tokens: 300 }, false, "claude-haiku-4-5"),
     { ok: true, actualCents: 3 }
   );
   assert.equal(spent(core), 3);
@@ -273,7 +273,6 @@ test("a lost reserve response reconciles the same reservation id without double-
     pool: "public",
     caps: { capPublicCents: 5, capDemoCents: 5 },
     model: "claude-haiku-4-5",
-    providerMaxAttempts: 2,
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => {
@@ -298,12 +297,12 @@ test("settling the same reservation id twice is idempotent", () => {
   const usage = { input_tokens: 20_000, output_tokens: 300 };
 
   assert.deepEqual(core.reserveOneShot("settle-twice", opts), { ok: true });
-  assert.deepEqual(core.settleOneShot("settle-twice", usage, 0, "claude-haiku-4-5"), {
+  assert.deepEqual(core.settleOneShot("settle-twice", usage, false, "claude-haiku-4-5"), {
     ok: true,
     actualCents: 3,
   });
   assert.equal(spent(core), 3);
-  assert.deepEqual(core.settleOneShot("settle-twice", usage, 0, "claude-haiku-4-5"), {
+  assert.deepEqual(core.settleOneShot("settle-twice", usage, false, "claude-haiku-4-5"), {
     ok: true,
     replay: true,
     actualCents: 3,
@@ -311,26 +310,26 @@ test("settling the same reservation id twice is idempotent", () => {
   assert.equal(spent(core), 3);
 });
 
-test("a settled reservation replays through rollover and can be reused the next day", () => {
+test("a settled reservation cannot authorize a replay on its signed UTC day or later", () => {
   const clock = { value: new Date("2026-08-20T12:00:00Z") };
   const core = makeCore(() => clock.value);
-  const opts = { pool: "public", capPublicCents: 5, capDemoCents: 5, reserveCents: 3 };
+  const opts = { pool: "public", capPublicCents: 5, capDemoCents: 5, reserveCents: 3, hostedDay: "2026-08-20" };
   const usage = { input_tokens: 20_000, output_tokens: 300 };
 
   assert.deepEqual(core.reserveOneShot("daily-replay", opts), { ok: true });
-  assert.deepEqual(core.settleOneShot("daily-replay", usage, 0, "claude-haiku-4-5"), {
+  assert.deepEqual(core.settleOneShot("daily-replay", usage, false, "claude-haiku-4-5"), {
     ok: true,
     actualCents: 3,
   });
   assert.deepEqual(core.reserveOneShot("daily-replay", opts), {
-    ok: true,
-    replay: true,
-    settled: true,
+    ok: false,
+    reason: "duplicate",
   });
   assert.equal(spent(core), 3);
 
   clock.value = new Date("2026-08-21T12:00:00Z");
-  assert.deepEqual(core.reserveOneShot("daily-replay", opts), { ok: true });
+  assert.deepEqual(core.reserveOneShot("daily-replay", opts), { ok: false, reason: "tour_session_expired" });
+  assert.equal(core.reserveOneShot("new-day", { ...opts, hostedDay: "2026-08-21" }).ok, true);
   assert.equal(spent(core), 3);
 });
 
@@ -354,7 +353,6 @@ test("a committed settle with a lost response reconciles and returns the paid co
     pool: "public",
     caps: { capPublicCents: 5, capDemoCents: 5 },
     model: "claude-haiku-4-5",
-    providerMaxAttempts: 2,
     inputTokens: 1000,
     maxTokens: 1200,
     complete: async () => ({ ok: true, text: "paid completion", usage }),
@@ -368,11 +366,12 @@ test("a committed settle with a lost response reconciles and returns the paid co
 });
 
 test("token-dense debrief input settles at but never above its exact admitted cap", async () => {
-  const denseTranscript = Array.from({ length: 6 }, () => "\u0800".repeat(4000)).join("");
-  const inputTokens = hostedInputTokenUpperBound(null, [{ role: "user", content: denseTranscript }]);
+  const model = "claude-haiku-5-5";
+  const body = JSON.stringify({ model, max_tokens: 2400, messages: [{ role: "user", content: "\u0000".repeat(24_000) }] });
+  const inputTokens = hostedInputTokenUpperBound(body);
   const maxTokens = 2400;
-  const perCallReserve = Math.max(1, worstCaseReserveCents("claude-haiku-4-5", inputTokens, maxTokens));
-  const exactCap = perCallReserve * 2;
+  const exactCap = 10;
+  assert.equal(worstCaseReserveCents(model, inputTokens, maxTokens), exactCap);
   const core = makeCore();
 
   const result = await completeBudgetedOneShot({
@@ -380,15 +379,13 @@ test("token-dense debrief input settles at but never above its exact admitted ca
     reservationId: "dense-cap-boundary",
     pool: "public",
     caps: { capPublicCents: exactCap, capDemoCents: exactCap },
-    model: "claude-haiku-4-5",
-    providerMaxAttempts: 2,
+    model,
     inputTokens,
     maxTokens,
     complete: async () => ({
       ok: true,
       text: "paid completion",
-      usage: { cache_creation_input_tokens: inputTokens, output_tokens: maxTokens },
-      ambiguous_attempts: 1,
+      usage: { input_tokens: 1, cache_creation_input_tokens: 143_999, output_tokens: 2400 },
     }),
   });
 
@@ -419,7 +416,7 @@ test("one-shot settlement rolls back every mutation when finalization aborts", (
   `);
 
   assert.throws(
-    () => core.settleOneShot("atomic-settlement", { input_tokens: 20_000, output_tokens: 300 }, 0, "claude-haiku-4-5"),
+    () => core.settleOneShot("atomic-settlement", { input_tokens: 20_000, output_tokens: 300 }, false, "claude-haiku-4-5"),
     /forced settlement abort/,
   );
   assert.equal(spent(core), 3, "the original reserve remains charged");
@@ -433,20 +430,33 @@ test("one-shot settlement rolls back every mutation when finalization aborts", (
   );
 });
 
-test("day rollover clears conservative one-shot reservations left by an interrupted call", () => {
-  const clock = { value: new Date("2026-08-20T12:00:00Z") };
+test("an unresolved boundary call reduces the new day's allowance until settlement", () => {
+  const clock = { value: new Date("2026-08-20T23:59:59Z") };
   const core = makeCore(() => clock.value);
   const opts = { pool: "public", capPublicCents: 5, capDemoCents: 5, reserveCents: 5 };
   assert.equal(core.reserveOneShot("interrupted-call", opts).ok, true);
-  assert.equal(spent(core), 5);
 
-  clock.value = new Date("2026-08-21T12:00:00Z");
-  assert.equal(core.reserveOneShot("next-day-call", opts).ok, true);
+  clock.value = new Date("2026-08-21T00:00:00Z");
+  assert.equal(core.reserveOneShot("next-day-call", opts).reason, "cap_exceeded");
   assert.equal(spent(core), 5);
-  assert.equal(
-    core._one("SELECT COUNT(*) AS count FROM one_shot_reservations WHERE id=?", "interrupted-call").count,
-    0
-  );
+  assert.equal(core.settleOneShot("interrupted-call", { input_tokens: 100, output_tokens: 10 }, false, "claude-haiku-4-5").actualCents, 1);
+  assert.equal(spent(core), 1);
+  assert.equal(core.reserveOneShot("next-day-call", { ...opts, reserveCents: 4 }).ok, true);
+});
+
+test("a settled one-shot ID cannot invoke the provider again", async () => {
+  const core = makeCore();
+  const opts = { pool: "public", capPublicCents: 5, capDemoCents: 5, reserveCents: 1 };
+  assert.equal(core.reserveOneShot("finished-call", opts).ok, true);
+  core.settleOneShot("finished-call", null);
+  let calls = 0;
+  const result = await completeBudgetedOneShot({
+    budget: core, reservationId: "finished-call", pool: "public", caps: opts,
+    model: "claude-haiku-5-5", inputTokens: 100, maxTokens: 300,
+    complete: () => { calls++; return { ok: true, text: "duplicate" }; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.ok, false);
 });
 
 test("a debrief truncation retry settles both provider calls to their actual combined cost", async () => {
@@ -484,7 +494,6 @@ test("a debrief truncation retry settles both provider calls to their actual com
       pool: "public",
       caps: { capPublicCents: 700, capDemoCents: 300 },
       model: "claude-haiku-4-5",
-      providerMaxAttempts: 2,
       inputTokens: 20_000,
       maxTokens,
       complete: async () => responses.shift(),
@@ -557,7 +566,7 @@ test("overshoot: settled demo spending counts toward the combined cap", () => {
   assert.equal(result.reason, "cap_exceeded");
 });
 
-test("midnight UTC resets the combined ledger and fences late chat settlements", () => {
+test("midnight UTC carries hosted chat reservations and fences their finalizers", () => {
   let now = new Date("2026-12-17T23:59:59.999Z");
   const core = makeCore(() => now);
   const opts = { ...BASE, turnId: "reused-turn", reserveCents: 10 };
@@ -568,13 +577,32 @@ test("midnight UTC resets the combined ledger and fences late chat settlements",
   assert.equal(core.preflight("another", opts).resetAt, "2026-12-18T00:00:00.000Z");
 
   now = new Date("2026-12-18T00:00:00.000Z");
-  const after = core.preflight("interview", opts);
-  assert.equal(after.ok, true);
-  const usage = { input_tokens: 10_000 };
+  assert.equal(core.preflight("interview", opts).reason, "duplicate");
+  assert.equal(core.preflight("another", { ...opts, reserveCents: 491 }).reason, "cap_exceeded");
+  assert.equal(spent(core), 10);
+
+  const usage = { input_tokens: 10_000, output_tokens: 0 };
   const model = "claude-haiku-4-5";
   const payload = { reply: "Synthetic answer" };
-  assert.equal(core.settle("interview", usage, opts.turnId, payload, model, before.day).replay, true);
+  assert.equal(core.settle("interview", usage, before.admissionId, payload, model).actualCents, 1);
+  const after = core.preflight("interview", opts);
+  assert.equal(after.ok, true);
+  assert.equal(core.settle("interview", usage, before.admissionId, payload, model).replay, true);
+  assert.equal(spent(core), 11);
+  assert.equal(core.settle("interview", usage, after.admissionId, payload, model).actualCents, 1);
+  assert.equal(spent(core), 2);
+});
+
+test("upgrading a ledger at midnight preserves the existing charge and opens a fresh admission", () => {
+  const core = makeCore(() => new Date("2026-08-21T00:00:00Z"));
+  core.sql.exec("ALTER TABLE sessions DROP COLUMN last_admission_id");
+  core.sql.exec("INSERT INTO budget VALUES (1,'2026-08-20',5,0)");
+  core.sql.exec("INSERT INTO sessions VALUES ('old','2026-08-20',1,'old-turn',5,'public',NULL)");
+
+  core.initSchema();
+  assert.equal(spent(core), 5);
+  const admission = core.preflight("old", { ...BASE, turnId: "fresh-turn" });
+  assert.ok(admission.admissionId);
+  assert.equal(admission.turn, 1);
   assert.equal(spent(core), 10);
-  assert.equal(core.settle("interview", usage, opts.turnId, payload, model, after.day).actualCents, 1);
-  assert.equal(spent(core), 1);
 });

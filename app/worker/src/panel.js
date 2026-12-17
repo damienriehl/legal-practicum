@@ -148,13 +148,6 @@ function addUsage(totals, usage) {
   }
 }
 
-function containsLiveCredential(result, graders) {
-  const serialized = JSON.stringify(result);
-  return graders.some((grader) =>
-    typeof grader.apiKey === "string" && grader.apiKey.length > 0 && serialized.includes(grader.apiKey)
-  );
-}
-
 // Run each explicitly resolved grader once. The first deterministically shuffled
 // grader performs a second blind pass only when at least one heading is
 // contested. `complete` is injected so tests never issue provider requests.
@@ -235,12 +228,6 @@ export async function runFormativeMemoPanel({
     ...(adjudicator ? { adjudicator } : {}),
     headings: aggregate.headings,
   };
-  // Defense in depth: canonical construction excludes credential-shaped fields,
-  // and this value scan ensures a live secret cannot enter evidence/rationale by
-  // way of an anomalous provider response or the untrusted submission.
-  if (containsLiveCredential(result, graders)) {
-    return { ok: false, kind: "validation", errors: ["credential material rejected"] };
-  }
   return {
     ok: true,
     usage,

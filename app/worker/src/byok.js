@@ -13,6 +13,7 @@
 
 import { hasHostedPrice } from "./cost.js";
 import { hostedCaps } from "./hosted-budget.js";
+import { TOUR_SESSION_EXPIRED, utcDay } from "./session.js";
 import { PROVIDER_NAMES } from "./providers/registry.js";
 
 function csv(str) {
@@ -53,7 +54,7 @@ const HOSTED_CONFIG_ERROR = {
   message: "Live demo AI is temporarily unavailable.",
 };
 
-export function resolveUpstream(env, byok, { tour, task } = {}) {
+export function resolveUpstream(env, byok, { tour, day, task } = {}) {
   const models = providerModelConfig(env);
 
   if (byok != null) {
@@ -90,6 +91,7 @@ export function resolveUpstream(env, byok, { tour, task } = {}) {
       message: "This deployment has no hosted demo key. Add your own API key to interview the client.",
     };
   }
+  if (day !== utcDay()) return { ok: false, ...TOUR_SESSION_EXPIRED };
   const model = env[HOSTED_MODEL_VAR[task]];
   const caps = hostedCaps(env);
   if (!hasHostedPrice(model) || !caps) return HOSTED_CONFIG_ERROR;
@@ -107,7 +109,7 @@ export function resolveUpstream(env, byok, { tour, task } = {}) {
 //
 // The returned graders contain live credentials and are request-lifetime only.
 // Callers must pass only provider/model/mode provenance into result data.
-export function resolvePanelUpstreams(env, { byok, byokPanel, tour } = {}) {
+export function resolvePanelUpstreams(env, { byok, byokPanel, tour, day } = {}) {
   if (tour === true && (byok != null || byokPanel != null)) {
     return {
       ok: false, code: "validation_error", status: 400,
@@ -122,7 +124,7 @@ export function resolvePanelUpstreams(env, { byok, byokPanel, tour } = {}) {
   }
 
   if (byokPanel == null) {
-    const grader = resolveUpstream(env, byok, { tour, task: "feedback" });
+    const grader = resolveUpstream(env, byok, { tour, day, task: "feedback" });
     if (!grader.ok) return grader;
     return { ok: true, graders: [grader] };
   }

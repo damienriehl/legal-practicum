@@ -327,7 +327,7 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
 
   test(`${provider}: provider error reaches the client without a successful terminal frame`, async () => {
     const { events, settle, failure } = await runTransform(fixture.stream({ includeError: true }), { provider });
-    assert.equal(events.find((e) => e.event === "error").data.message, "Overloaded");
+    assert.equal(events.find((e) => e.event === "error").data.message, "The interview stream was interrupted.");
     assert.equal(events.filter((e) => e.event === "done").length, 0);
     assert.equal(settle, null, "failed partial output is never stored as a replay result");
     assert.equal(failure.fullText, REPLY_TEXT);
@@ -354,14 +354,14 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
 }
 
 // ---- mid-stream error -------------------------------------------------------
-test("transform forwards an upstream error and finalizes failure before closing", async () => {
+test("transform emits a fixed upstream error and finalizes failure before closing", async () => {
   let finalized = false;
   const { events, settle, failure } = await runTransform(anthropicSSE({ includeError: true }), {
     onFailureExtra: async () => { finalized = true; },
   });
   const err = events.find((e) => e.event === "error");
   assert.ok(err, "client sees an error frame");
-  assert.equal(err.data.message, "Overloaded");
+  assert.equal(err.data.message, "The interview stream was interrupted.");
   assert.equal(events.some((e) => e.event === "done"), false);
   assert.equal(settle, null);
   assert.equal(failure.fullText, REPLY_TEXT);

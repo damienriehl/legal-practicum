@@ -146,7 +146,8 @@
       } else if (ev === 'done') {
         final = data;
       } else if (ev === 'error') {
-        streamErr = (data && data.message) || 'stream error';
+        streamErr = { code: (data && data.code) || 'upstream_unavailable',
+                      message: (data && data.message) || 'stream error' };
       }
     }
 
@@ -164,11 +165,11 @@
       // Never commit/replay a partial response after the stream declared failure.
       if (streamErr) {
         return { ok: false, status: res.status, streamed: true, emitted: emitted,
-                 data: { error: { code: 'upstream_unavailable', message: streamErr } } };
+                 data: { error: streamErr } };
       }
       if (final) return { ok: true, status: res.status, data: final, streamed: true, emitted: emitted };
       return { ok: false, status: res.status, streamed: true, emitted: emitted,
-               data: { error: { code: 'upstream_unavailable', message: streamErr || 'stream ended early' } } };
+               data: { error: { code: 'upstream_unavailable', message: 'stream ended early' } } };
     }
 
     function pump() {
@@ -740,6 +741,10 @@
       if (window.SonstengBYOK) {
         window.SonstengBYOK.open('Your key was declined — double-check the provider, the key itself, and any model override.');
       }
+      return;
+    }
+    if (code === 'model_refusal') {
+      recoverable(e.message);
       return;
     }
     if (code === 'network' || code === 'upstream_unavailable') {

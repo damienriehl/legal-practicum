@@ -187,7 +187,8 @@ app/worker/
                                    #   generated from data/matters/*/ by a tools/ script; server-only
 ```
 
-`wrangler.jsonc` (pin the CLI version at deploy — `npx wrangler@<X> deploy` — rather than adding a `package.json`, honoring the repo's no-new-deps rule; a minimal dev-only `package.json` pinning wrangler is an acceptable alternative if reproducibility is preferred, but flag it under the deps gate first):
+**Superseded Worker configuration example.** The block below records the original
+setup. For hosted AI, use the [guarded enablement sequence](../prod-enable.md#enable-hosted-ai-for-the-demo-tour).
 
 ```jsonc
 {
@@ -295,7 +296,8 @@ export class BudgetCounter extends DurableObject {
 - **Keep the bundle lean:** generate `personas.generated.json` with *only* the fields the Worker needs for injection (identity, disclosure-tier facts, knowledge_boundary, color_topics). **Never bundle `instructor-notes.md`, answer keys, or the full data spine** into the Worker — that risks the ~3 MB gzipped bundle limit and leaks spoilers server-side. A `tools/` generator builds this artifact from `data/matters/*/personas/` + `facts.md`.
 
 **5. Secrets + local dev.**
-- Set with `wrangler secret put`: `ANTHROPIC_API_KEY`, `SESSION_SIGNING_KEY` (random 32 bytes), `DEMO_BYPASS_TOKEN`. **Never** in `wrangler.jsonc` `vars` or source. **Gate on Damien before wiring `ANTHROPIC_API_KEY`** (global credentials rule) — Phase 4 already flags this.
+- Set `SESSION_SIGNING_KEY` and `DEMO_BYPASS_TOKEN` with `wrangler secret put`.
+  For `ANTHROPIC_API_KEY`, follow the [guarded enablement sequence](../prod-enable.md#enable-hosted-ai-for-the-demo-tour).
 - Local dev: put the same keys in `app/worker/.dev.vars` (gitignored); `wrangler dev` loads them automatically. Confirm `.dev.vars`, `.wrangler/`, and `node_modules/` are in `.gitignore`.
 - Non-secret config (origins, model id, budget numbers, caps) stays in `vars`.
 

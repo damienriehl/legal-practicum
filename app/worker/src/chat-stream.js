@@ -20,8 +20,11 @@
 //     Hold their text until we have that event so refused text never leaves.
 import { getProvider } from "./providers/registry.js";
 import { MODEL_REFUSAL_MESSAGE } from "./errors.js";
-import { modelTextFilter, scrubModelText } from "./model-output.js";
-import { PROVIDER_TIMEOUT_MS } from "./providers/common.js";
+import { modelTextFilter } from "./model-output.js";
+import { isUnbilledRejection, postProviderRequest } from "./providers/common.js";
+import { hasCompleteHostedUsage } from "./cost.js";
+
+const INTERRUPTED = "The interview stream was interrupted.";
 
 // The flag. Default OFF everywhere (wrangler.jsonc vars: "STREAMING":"false").
 export function streamingEnabled(env) {
@@ -91,6 +94,7 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
   let sawError = false;
   let sawTerminalUsage = false;
   let sawTerminal = false;
+  let finalAnthropicOutput;
   const providerAdapter = getProvider(provider);
 
   function sendDelta(text, controller) {
@@ -108,10 +112,7 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
     if (!data || !data.error) return false;
     if (sawError) return true;
     sawError = true;
-    const message = typeof data.error.message === "string" && data.error.message
-      ? scrubModelText(data.error.message, hostedSecret)
-      : "upstream stream error";
-    controller.enqueue(enc.encode(sseFrame("error", { message })));
+    controller.enqueue(enc.encode(sseFrame("error", { message: INTERRUPTED })));
     return true;
   }
 
@@ -132,22 +133,19 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       // Anthropic delivers usage across message_start (inputs) + message_delta
       // (final output_tokens). Merge into the canonical usage object.
       if (data.type === "message_start" && data.message && data.message.usage) {
-        const u = data.message.usage;
-        if (typeof u.input_tokens === "number") usage.input_tokens = u.input_tokens;
-        if (typeof u.output_tokens === "number") usage.output_tokens = u.output_tokens;
-        if (typeof u.cache_read_input_tokens === "number") usage.cache_read_input_tokens = u.cache_read_input_tokens;
-        if (typeof u.cache_creation_input_tokens === "number") usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
+        for (const field of ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
+          if (Object.hasOwn(data.message.usage, field)) usage[field] = data.message.usage[field];
+        }
       } else if (data.type === "content_block_delta" && data.delta && data.delta.type === "text_delta") {
         emitDelta(data.delta.text || "", controller);
       } else if (data.type === "message_delta") {
         refused ||= data.delta?.stop_reason === "refusal";
         for (const field of ["output_tokens", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
-          if (typeof data.usage?.[field] === "number") usage[field] = data.usage[field];
+          if (data.usage && Object.hasOwn(data.usage, field)) usage[field] = data.usage[field];
         }
-        sawTerminalUsage ||= typeof data.usage?.output_tokens === "number" ||
-          typeof data.usage?.input_tokens === "number";
+        if (data.usage && Object.hasOwn(data.usage, "output_tokens")) finalAnthropicOutput = data.usage.output_tokens;
       } else if (data.type === "message_stop") {
-        sawTerminal = sawTerminalUsage;
+        sawTerminal = true;
       }
       return;
     }
@@ -203,9 +201,14 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       // frame; truncated clean closes deliberately emit none, so the browser
       // maps the missing `done` to "stream ended early". Await finalization so a
       // same-turn retry cannot race the Durable Object's in-flight marker.
-      if (refused || sawError || !sawTerminal) {
-        if (onFailure) await onFailure(usage, fullText, { refused, sawError, sawTerminal });
-        if (refused) {
+      const usageComplete = sawTerminal && !sawError && (provider !== "anthropic" ||
+        (Number.isSafeInteger(finalAnthropicOutput) && hasCompleteHostedUsage(usage)));
+      const pendingText = holdForRefusal ? "" : filter.flush();
+      const noReply = sawTerminal && !(holdForRefusal ? heldText : fullText + pendingText).trim();
+      const status = { refused: refused || noReply, sawError, sawTerminal, usageComplete };
+      if (status.refused || sawError || !sawTerminal) {
+        if (onFailure) await onFailure(usage, fullText, status);
+        if (status.refused && !sawError) {
           controller.enqueue(enc.encode(sseFrame("error", {
             code: "model_refusal", message: MODEL_REFUSAL_MESSAGE,
           })));
@@ -214,14 +217,14 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       }
 
       if (holdForRefusal) sendDelta(filter.push(heldText), controller);
+      sendDelta(pendingText, controller);
       sendDelta(filter.flush(), controller);
       const payload = buildDonePayload(fullText, usage);
-      // Commit the turn EXACTLY as the non-streaming path does.
       if (onSettle) {
         try {
-          await onSettle(payload, usage, fullText);
+          await onSettle(payload, usage, fullText, status);
         } catch {
-          if (onFailure) await onFailure(usage, fullText);
+          if (onFailure) await onFailure(usage, fullText, status);
           return;
         }
       }
@@ -243,7 +246,7 @@ export function pipeProviderStream({ upstreamBody, transform, onFailure }) {
     } catch {
       // The ledger retains its reservation if failure finalization cannot commit.
     } finally {
-      try { await transform.writable.abort(new Error("The interview stream was interrupted.")); } catch { /* already closed */ }
+      try { await transform.writable.abort(new Error(INTERRUPTED)); } catch { /* already closed */ }
     }
   });
   return readable;
@@ -262,7 +265,7 @@ export function pipeProviderStream({ upstreamBody, transform, onFailure }) {
 // response cannot be transparently retried once bytes flow. A pre-stream failure
 // is surfaced to the router, which rolls back and returns the same in-character
 // "bad connection" the non-streaming path returns.
-function buildStreamingRequest({ up, system, messages, maxTokens }) {
+export function buildStreamingRequest({ up, system, messages, maxTokens }) {
   const opts = {
     system,
     messages,
@@ -274,28 +277,23 @@ function buildStreamingRequest({ up, system, messages, maxTokens }) {
   return provider?.buildStreamingRequest?.(opts) || null;
 }
 
-export async function startProviderStream({ up, system, messages, maxTokens }, fetchImpl) {
-  const doFetch = fetchImpl || fetch;
-  const request = buildStreamingRequest({ up, system, messages, maxTokens });
+export async function startProviderStream(opts, fetchImpl) {
+  const request = opts.request ?? buildStreamingRequest(opts);
   if (!request) return { ok: false, kind: "config" };
-  const { url, headers, body } = request;
 
+  const hosted = opts.up.mode === "hosted";
   let res;
   try {
-    res = await doFetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    res = await postProviderRequest(request, hosted, fetchImpl);
   } catch {
     return { ok: false, kind: "upstream", ambiguous: true };
   }
   if (!res.ok) {
-    if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-      return { ok: false, kind: "config", status: res.status };
-    }
-    return { ok: false, kind: "upstream", status: res.status };
+    const kind = res.status >= 400 && res.status < 500 && res.status !== 429 ? "config" : "upstream";
+    return {
+      ok: false, kind, status: res.status,
+      ...(hosted && !isUnbilledRejection(res.status) ? { ambiguous: true } : {}),
+    };
   }
   if (!res.body) return { ok: false, kind: "upstream", status: res.status, ambiguous: true };
   return { ok: true, upstream: res };
