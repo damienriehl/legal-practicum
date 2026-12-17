@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 
 import pytest
@@ -15,6 +16,7 @@ sys.path.insert(0, str(REPO / "tools"))
 
 import build_site  # noqa: E402
 import validate_spine  # noqa: E402
+from fresh_site_build import build_fresh_site  # noqa: E402
 
 
 DATA = REPO / "data"
@@ -52,6 +54,30 @@ def test_sample_validation_names_missing_rewrite(sample_spine):
     sample_spine.write_text(json.dumps(sample), encoding="utf-8")
     findings = sample_schema_findings(sample_spine.parents[1])
     assert len(findings) == 1 and "rewrite" in findings[0] and "required" in findings[0]
+
+
+def test_sample_validation_rejects_a_total_that_disagrees_with_section_scores(sample_spine):
+    sample = read_sample()
+    sample["oral_assessment"]["sections"]["opening_statement"] -= 1
+    sample_spine.write_text(json.dumps(sample), encoding="utf-8")
+    findings = sample_schema_findings(sample_spine.parents[1])
+    assert len(findings) == 1 and "point_total" in findings[0]
+
+
+def test_production_build_rejects_an_inconsistent_oral_total(monkeypatch, capsys):
+    sample = read_sample()
+    sample["oral_assessment"]["point_total"] -= 1
+    load_json = build_site.load_json
+    monkeypatch.setattr(build_site, "load_json",
+                        lambda path: sample if Path(path) == SAMPLE else load_json(path))
+    monkeypatch.setattr(build_site, "EDMAP", build_site._EditorMap())
+
+    def clean_output():
+        pytest.fail("The build accepted an oral total that disagrees with the section scores")
+
+    monkeypatch.setattr(build_site, "clean_output", clean_output)
+    assert build_site.main(["--check"]) == 1
+    assert "point_total" in capsys.readouterr().out
 
 
 @pytest.fixture(scope="module")
@@ -124,6 +150,24 @@ def sample_strings(value):
             yield from sample_strings(child)
 
 
+@pytest.mark.parametrize("source", ["faculty copy", "rendered Faculty page"])
+def test_external_denylist_covers_faculty_prose_without_disclosing_matches(source):
+    name = "Synthetic Denylist Canary"
+    copy = {"oral": {"performance_summary": name.upper()}} if source == "faculty copy" else {}
+    pages = {"faculty/oral/index.html":
+             "<main><p>Synthetic <em>Denylist</em> Canary</p></main>"} if not copy else {}
+    with pytest.raises(pytest.fail.Exception) as failure:
+        assert_demo_names_absent([name], {}, copy, pages)
+    assert source in str(failure.value)
+    assert name.casefold() not in str(failure.value).casefold()
+
+
+def test_external_denylist_reads_only_the_faculty_main():
+    assert_demo_names_absent(["Synthetic Denylist Canary"], {}, {}, {
+        "faculty/oral/index.html": "<header>Synthetic Denylist Canary</header><main>Sample</main>",
+    })
+
+
 def test_sample_names_are_absent_from_external_denylist(capsys):
     path = os.environ.get("SONSTENG_DEMO_NAME_DENYLIST")
     if not path:
@@ -132,19 +176,39 @@ def test_sample_names_are_absent_from_external_denylist(capsys):
             print(message)
         pytest.skip(message)
 
+    names = Path(path).read_text(encoding="utf-8").splitlines()
+    faculty = json.loads((DATA / "copy/faculty.json").read_text(encoding="utf-8"))
+    assert_demo_names_absent(names, read_sample(), faculty, {})
+    tmp, site, _ = build_fresh_site("faculty-denylist-")
+    try:
+        root = Path(site)
+        pages = {str(page.relative_to(root)): page.read_text(encoding="utf-8")
+                 for page in sorted((root / "faculty").glob("*/index.html"))}
+        assert len(pages) == 5
+        assert_demo_names_absent(names, {}, {}, pages)
+    finally:
+        shutil.rmtree(tmp)
+
+
+def assert_demo_names_absent(names, sample, faculty, pages):
     def normalize(text):
         return " ".join(build_site.text_norm.normalize(text).casefold().split())
 
-    denied = [normalize(name) for name in Path(path).read_text(encoding="utf-8").splitlines()
-              if name.strip()]
-    values = {normalize(value) for value in sample_strings(read_sample())}
-    assert values, "The sample must supply text to check"
-    for name in denied:
-        if not name:
-            continue
-        full_name = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
-        if any(full_name.search(value) for value in values):
-            pytest.fail("A sample name matches the external denylist")
+    denied = [re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
+              for raw in names if (name := normalize(raw))]
+    targets = [
+        ("sample data", sample_strings(sample)),
+        ("faculty copy", sample_strings(faculty)),
+    ]
+    for page, markup in pages.items():
+        main = re.search(r"<main\b[^>]*>(.*?)</main>", markup, re.S)
+        assert main is not None, f"Missing main in {page}"
+        targets.append((f"rendered Faculty page {page}", [build_site._demo_page_text(main[1])]))
+    for source, values in targets:
+        for value in values:
+            text = normalize(value)
+            if any(name.search(text) for name in denied):
+                pytest.fail(f"Text in {source} matches the external denylist", pytrace=False)
 
 
 def test_memo_excerpt_models_question_framing_with_packet_citations():
@@ -179,12 +243,14 @@ def test_memo_feedback_quotes_its_own_version():
 @pytest.mark.parametrize("page", [
     "chat/assessment.html", "hours/index.html", "record/index.html",
     "templates/index.html", "demo/sample-data.js",
+    "faculty/planner/index.html", "faculty/class-setup/index.html",
+    "faculty/grading/index.html", "faculty/standing/index.html", "faculty/oral/index.html",
 ])
 def test_output_sweep_checks_sample_surfaces_for_private_canary(corpus, monkeypatch, tmp_path, page):
     monkeypatch.setattr(build_site, "OUT", str(tmp_path / "platform"))
     canary = private_canary(corpus, "answer-key.md")
     words = canary.swapcase().split()
-    if page.endswith(".js"):
+    if page == build_site.DEMO_SAMPLE_SCRIPT:
         payload = {"practice_record": {"entries": [{"matter_title": "\n".join(words)}]}}
         markup = "window.SonstengDemoSample = " + json.dumps(payload) + ";\n"
     else:
@@ -193,6 +259,22 @@ def test_output_sweep_checks_sample_surfaces_for_private_canary(corpus, monkeypa
     leaks = build_site.check_no_instructor_leaks(corpus)
     if not any(page in leak and "answer-key.md" in leak for leak in leaks):
         pytest.fail(f"The output sweep missed the private canary in {page}")
+
+
+@pytest.mark.parametrize(("page", "template"), [
+    *[("faculty/oral/index.html", f'<input {attr}="{{}}">')
+      for attr in ("aria-label", "title", "alt", "placeholder", "value", "data-total-template")],
+    *[(f"demo/faculty-{screen}.js", 'const message = "{}";')
+      for screen in ("plan", "grade", "oral")],
+])
+def test_output_sweep_checks_attributes_and_faculty_scripts(corpus, monkeypatch, tmp_path,
+                                                           page, template):
+    monkeypatch.setattr(build_site, "OUT", str(tmp_path / "platform"))
+    canary = private_canary(corpus, "answer-key.md").swapcase()
+    markup = template.format(html.escape(canary) if page.endswith(".html") else canary)
+    build_site.write_file(page, markup)
+    leaks = build_site.check_no_instructor_leaks(corpus)
+    check_leak_diagnostic(leaks, "answer-key.md", page, canary)
 
 
 @pytest.fixture

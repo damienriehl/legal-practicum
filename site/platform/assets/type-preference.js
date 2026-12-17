@@ -8,6 +8,7 @@
   // frameElement is null for top-level pages and for cross-origin parents.
   var embed = new URLSearchParams(location.search).get('embed') === '1'
     && !!window.frameElement?.matches('.demo-tour iframe.demo-screen');
+  var memoryOnly = embed || !!document.currentScript?.hasAttribute('data-type-memory');
   document.documentElement.classList.toggle('demo-context-checked', true);
   document.documentElement.classList.toggle('demo-embed', embed);
 
@@ -35,7 +36,7 @@
 
   function set(enabled) {
     enabled = !!enabled;
-    if (!embed) {
+    if (!memoryOnly) {
       try {
         localStorage.setItem(CANONICAL_KEY, enabled ? '1' : '0');
         localStorage.removeItem(LEGACY_KEY);
@@ -44,7 +45,7 @@
     return apply(enabled, true);
   }
 
-  if (embed) {
+  if (memoryOnly) {
     window.addEventListener('pageshow', function (event) {
       if (event.persisted) location.reload();
     });

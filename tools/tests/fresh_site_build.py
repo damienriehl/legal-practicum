@@ -22,6 +22,10 @@ def build_fresh_site(prefix="site-test-"):
         source_assets = os.path.join(saved["OUT"], "assets")
         if os.path.isdir(source_assets):
             shutil.copytree(source_assets, os.path.join(bs.OUT, "assets"))
+        # The separately built cost guide is a link destination from the course planner.
+        cost_guide = os.path.join(os.path.dirname(saved["OUT"]), "cost-per-credit.html")
+        if os.path.isfile(cost_guide):
+            shutil.copy2(cost_guide, os.path.join(tmp, "site"))
         result = bs.main([])
         if result != 0:
             raise RuntimeError("build_site.main([]) returned %s" % result)

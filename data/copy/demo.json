@@ -24,9 +24,6 @@
     "standing": "Class standing",
     "oral": "Oral scoring"
   },
-  "placeholder": {
-    "body": "This screen is still in development. Use the tour links to continue."
-  },
   "student": {
     "steps": {
       "start-week": {

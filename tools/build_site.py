@@ -645,7 +645,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
 <meta name="description" content="{site} — a living casebook of 20 deep synthetic legal matters, a skills taxonomy, and a firm dashboard.">
 <meta name="spine-build" content="{spine_build}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f4efe4'/%3E%3Crect y='1' width='16' height='2' fill='%23a9822f'/%3E%3Crect y='12' width='16' height='1' fill='%23a9822f'/%3E%3Crect x='2' y='6' width='3' height='4' fill='%237c1e2b'/%3E%3C/svg%3E">
-<script src="{up}assets/type-preference.js"></script>
+<script src="{up}assets/type-preference.js"{type_memory}></script>
 <link rel="stylesheet" href="{up}assets/fonts.css">
 <link rel="stylesheet" href="{up}assets/theme.css">
 <link rel="stylesheet" href="{up}platform.css">
@@ -689,6 +689,7 @@ def page_shell(relpath, title, docket, crumbs, body, body_class=""):
         host_locked=host_locked,
         up=up, docket=esc(docket),
         bodyclass=esc(body_class), crumb=crumb_bar, body=body,
+        type_memory=" data-type-memory" if body_class == "faculty-page" else "",
         watch_target='<span id="demo-watch" hidden></span>' if relpath in DEMO_SHELL_FRAMES else "",
         footer_key_line="" if body_class == "demo-tour" else " · no platform fees; bring your own key.",
         spine_build=esc(SPINE_BUILD_ID),
@@ -786,7 +787,7 @@ def load_corpus():
     taxonomy_crosswalk = load_json(os.path.join(DATA, "taxonomy", "folio-crosswalk.json"))
     firm = load_json(os.path.join(DATA, "firm", "firm.json"))
     copy = {page: load_json(os.path.join(DATA, "copy", page + ".json"))
-            for page in ("home", "matters", "firm", "getting-started", "adopt", "demo")}
+            for page in ("home", "matters", "firm", "getting-started", "adopt", "demo", "faculty")}
     PAGE_OVERRIDES.clear()
     for page_copy, doc in copy.items():
         relpath = data_relpath(DATA, "copy", page_copy + ".json")
@@ -2070,12 +2071,12 @@ DEMO_STEPS = {
         ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
     ),
     "faculty": (
-        ("plan-course", ("faculty/planner/index.html?sample=1",)),
-        ("class-setup", ("faculty/class-setup/index.html?sample=1",)),
-        ("grade-submission", ("faculty/grading/index.html?sample=1",)),
-        ("rewrite-cycle", ("faculty/grading/index.html?sample=1&rewrite=1",)),
-        ("class-standing", ("faculty/standing/index.html?sample=1",)),
-        ("oral-exercise", ("faculty/oral/index.html?sample=1",)),
+        ("plan-course", ("faculty/planner/index.html?watch=1",)),
+        ("class-setup", ("faculty/class-setup/index.html?watch=1",)),
+        ("grade-submission", ("faculty/grading/index.html?watch=1",)),
+        ("rewrite-cycle", ("faculty/grading/index.html?watch=1&rewrite=1#demo-rewrite",)),
+        ("class-standing", ("faculty/standing/index.html",)),
+        ("oral-exercise", ("faculty/oral/index.html?watch=1",)),
     ),
 }
 
@@ -2185,38 +2186,149 @@ def build_demo(corpus, front):
             body += f'</div></div><script src="{up}demo/tour.js" defer></script>'
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 
-    for screen in ("planner", "class-setup", "grading", "standing", "oral"):
-        rel = f"faculty/{screen}/index.html"
-        if os.path.isfile(os.path.join(OUT, rel)):
-            continue
-        title = copy["screens"][screen]
-        body = ('<section class="card demo-placeholder">' + leaf("h1", "screens." + screen)
-                + leaf("p", "placeholder.body") + '</section>')
-        write_file(rel, page_shell(rel, title, "", [], body))
+
+def faculty_select(leaf, control, label_path, choices, selected, *, heading=None, description=None, control_attrs="", edit_options=True):
+    options = []
+    editable = []
+    for value, label_path_suffix, label in choices:
+        chosen = " selected" if value == selected else ""
+        options.append(f'<option value="{esc(value)}"{chosen}>{esc(label)}</option>')
+        if edit_options:
+            editable.append(leaf("p", label_path_suffix, ' class="faculty-option-copy"'))
+    label_attrs = f' id="{control}-label" for="{control}" class="eb-candidate"'
+    if heading:
+        control_attrs += f' aria-labelledby="{heading} {control}-label"'
+    if description:
+        control_attrs += f' aria-describedby="{description}"'
+    return (leaf("label", label_path, label_attrs)
+            + f'<select id="{control}"{control_attrs} autocomplete="off" disabled>{"".join(options)}</select>'
+            + "".join(editable))
 
 
-def render_assessment_cards(result, view, labels, copy, competence, redo_below, maximum):
+def write_faculty_page(corpus, sample, screen, body, script=None):
+    rel = f"faculty/{screen}/index.html"
+    demo = corpus["copy"]["demo"]
+    title, title_attr = _copy_scalar("demo", demo, "screens." + screen, "faculty practicum")
+    label, label_attr = _copy_scalar("demo", demo, "watch.sample", "faculty practicum")
+    notice = sample["sample_notice"]
+    notice_ref = data_relpath(DATA, DEMO_SAMPLE_REL) + "#sample_notice"
+    notice_attr = _eb_scalar_attr(notice_ref, notice, "sample_notice", "faculty practicum")
+    markup = (f'<h1{title_attr}>{esc(title)}</h1>'
+              f'<p class="eyebrow demo-sample"{label_attr}>{esc(label)}</p>'
+              f'<p class="lede" data-page-copy{notice_attr}>{esc(notice)}</p>' + body)
+    if script:
+        markup += f'<script src="../../demo/faculty-{script}.js" defer></script>'
+    write_file(rel, page_shell(rel, title, "", [], markup, body_class="faculty-page"))
+
+
+def build_faculty_planning(corpus, sample):
+    copy = corpus["copy"]["faculty"]
+    planner = copy["planner"]
+    subjects = load_json(os.path.join(DATA, "taxonomy", "subjects.json"))
+    shape_labels = corpus["copy"]["matters"]["shape_labels"]
+
+    leaf = faculty_copy(corpus, "planner")
+
+    def choices(path, labels):
+        return [(name, path + "." + name, text) for name, text in labels.items()]
+
+    def matter_item(matter):
+        attrs = f' href="../../matters/{esc(matter["_slug"])}/index.html"'
+        # A list item is itself an editor target, so an editable link needs a neutral item.
+        if matter["id"] == sample["matter_id"]:
+            label = leaf("a", "planner.halvard", ' class="eb-candidate"' + attrs)
+            return '<div role="listitem">' + label + '</div>'
+        shape = shape_labels[matter["shape"]]
+        jurisdiction = matter["jurisdiction"].upper() if matter["tier"] == "real" else "Meridian"
+        return f'<div role="listitem"><a{attrs}>{esc(shape)} · {esc(jurisdiction)}</a></div>'
+
+    default_subject = "criminal"
+    panels = []
+    empty = " hidden" if subjects[default_subject] else ""
+    for subject, shapes in subjects.items():
+        hidden = "" if subject == default_subject else " hidden"
+        matters = [m for m in corpus["matters"] if m["shape"] in shapes]
+        # The sample matter leads its subject's list.
+        matters.sort(key=lambda m: m["id"] != sample["matter_id"])
+        results = (f'<div role="list" class="faculty-matters">{"".join(matter_item(m) for m in matters)}</div>'
+                   if matters else "")
+        panels.append(f'<div data-faculty-subject-result="{esc(subject)}"{hidden}>{results}</div>')
+
+    body = (leaf("p", "planner.intro")
+            + '<section class="card">'
+            + faculty_select(leaf, "faculty-subject", "planner.subject_label",
+                             choices("planner.subjects", planner["subjects"]), default_subject)
+            + leaf("h2", "planner.matters") + '<div aria-live="polite">'
+            + "".join(panels)
+            + leaf("p", "planner.no_matter", ' data-faculty-no-matters' + empty)
+            + '</div></section><section class="card">'
+            + leaf("p", "planner.length_intro")
+            + faculty_select(leaf, "faculty-length", "planner.length_label",
+                             choices("planner.lengths", planner["lengths"]), "semester")
+            + leaf("h2", "planner.deliverables_heading"))
+    for length, names in (("semester", ("interview", "case_memo", "rewrite", "trial")),
+                          ("short", ("case_memo",))):
+        hidden = " hidden" if length == "short" else ""
+        items = "".join(leaf("li", "planner.deliverables." + name) for name in names)
+        body += f'<ul data-faculty-deliverables="{length}"{hidden}>{items}</ul>'
+    body += ('</section><section class="card">' + leaf("h2", "planner.budget_heading")
+             + leaf("p", "planner.budget") + leaf("p", "planner.stipend")
+             + '<div class="faculty-action">'
+             + leaf("a", "planner.budget_link",
+                    ' class="arrow-link eb-candidate" href="../../../cost-per-credit.html"')
+             + '</div></section>')
+    write_faculty_page(corpus, sample, "planner", body, script="plan")
+
+    leaf = faculty_copy(corpus, "class-setup")
+    body = (leaf("p", "class_setup.intro") + '<section class="card">'
+            + leaf("h2", "class_setup.class_time")
+            + leaf("p", "class_setup.attendance_policy") + leaf("p", "class_setup.materials")
+            + faculty_select(leaf, "faculty-attendance", "class_setup.attendance_label",
+                             choices("class_setup.attendance", copy["class_setup"]["attendance"]),
+                             "required") + '</section><section class="card">'
+            + leaf("h2", "class_setup.firms") + leaf("p", "class_setup.partners")
+            + leaf("p", "class_setup.witnesses") + '</section><section class="card">'
+            + leaf("h2", "class_setup.collaboration") + leaf("p", "class_setup.collaboration_policy")
+            + '</section><section class="card">' + leaf("h2", "class_setup.plagiarism")
+            + leaf("p", "class_setup.plagiarism_policy") + '</section>')
+    write_faculty_page(corpus, sample, "class-setup", body, script="plan")
+
+
+def render_assessment_cards(result, view, labels, copy, competence, redo_below, maximum,
+                            *, score_summary=None, observation_label=None):
     cards = []
     for heading in result["assessment"]["headings"]:
         heading_id = heading["heading_id"]
         anchor = esc(f"{view}-{heading_id}")
         score = heading["score"]
-        score_text = esc(copy["score"].format(score=score, maximum=maximum))
-        status = esc(copy["competent" if score >= competence else "developing"])
-        rewrite = esc(copy["rewrite_open" if score < redo_below else "rewrite_closed"])
+        if score_summary:
+            summary = score_summary(anchor, score)
+        else:
+            score_text = esc(copy["score"].format(score=score, maximum=maximum))
+            status = esc(copy["competent" if score >= competence else "developing"])
+            rewrite = esc(copy["rewrite_open" if score < redo_below else "rewrite_closed"])
+            summary = (f'<p class="assessment-score" id="{anchor}-score">{score_text}</p>'
+                       f'<p>{status}</p><p id="{anchor}-rewrite">{rewrite}</p>')
         observations = []
         for observation in heading["observations"]:
             evidence = " · ".join(observation["evidence_spans"])
-            observations.append(
-                f'<li><p><strong>{esc(copy["evidence"])}:</strong> {esc(evidence)}</p>'
-                f'<p><strong>{esc(copy["feedback"])}:</strong> {esc(observation["rationale"])}</p></li>')
+            evidence_label, feedback_label = (
+                observation_label("evidence"), observation_label("feedback")
+            ) if observation_label else (esc(copy["evidence"]), esc(copy["feedback"]))
+            if observation_label:
+                observations.append(
+                    f'<div class="assessment-observation">{evidence_label}<p>{esc(evidence)}</p>'
+                    f'{feedback_label}<p>{esc(observation["rationale"])}</p></div>')
+            else:
+                observations.append(
+                    f'<li><p><strong>{evidence_label}:</strong> {esc(evidence)}</p>'
+                    f'<p><strong>{feedback_label}:</strong> {esc(observation["rationale"])}</p></li>')
+        list_tag = "div" if observation_label else "ul"
         cards.append(
             f'<article class="card" data-heading-id="{esc(heading_id)}" '
             f'aria-labelledby="{anchor}-label" aria-describedby="{anchor}-score {anchor}-rewrite">'
-            f'<header><h3 id="{anchor}-label">{esc(labels[heading_id])}</h3>'
-            f'<p class="assessment-score" id="{anchor}-score">{score_text}</p>'
-            f'<p>{status}</p><p id="{anchor}-rewrite">{rewrite}</p></header>'
-            f'<ul class="assessment-observations">{"".join(observations)}</ul></article>')
+            f'<header><h3 id="{anchor}-label">{esc(labels[heading_id])}</h3>{summary}</header>'
+            f'<{list_tag} class="assessment-observations">{"".join(observations)}</{list_tag}></article>')
     return "\n".join(cards)
 
 
@@ -2274,6 +2386,171 @@ def render_demo_assessment(sample, demo_copy):
     )
     template = load_text(os.path.join(APP_CHAT, "assessment.html"))
     return re.sub(r"{{([a-z_]+)}}", lambda match: slots[match[1]], template)
+
+
+def faculty_copy(corpus, screen):
+    """Keep one editable target for each leaf on a screen, even when it repeats."""
+    copy = corpus["copy"]["faculty"]
+    page = f"faculty/{screen}/index.html"
+    seen = set()
+
+    def leaf(tag, path, attrs="", *, fields=None):
+        value = copy
+        for part in path.split("."):
+            value = value[part]
+        if path in seen:
+            ref = data_relpath(DATA, "copy", "faculty.json") + "#" + path
+            source = _eb_render_attr(ref, page)
+        else:
+            seen.add(path)
+            _, source = _copy_scalar("faculty", copy, path, "faculty practicum", mixed=fields is not None)
+        if fields is not None:
+            for name, replacement in fields.items():
+                value = value.replace("{" + name + "}", str(replacement))
+            attrs += " data-copy-template"
+        return f"<{tag}{attrs}{source}>{esc(value)}</{tag}>"
+
+    return leaf
+
+
+def validate_faculty_templates(copy):
+    for section, name, fields in (
+        ("oral", "total", ("points", "maximum")),
+        ("grading", "window", ("redo_eligible_below",)),
+        ("grading", "cap", ("rewrite_cap",)),
+    ):
+        for field in fields:
+            if "{" + field + "}" not in copy[section][name]:
+                raise ValueError(f"faculty.json#{section}.{name} is missing the {{{field}}} field")
+
+
+def faculty_score_choices(corpus, scale):
+    copy = corpus["copy"]["faculty"]["scores"]
+    return [(str(n), f"scores.point_{n}", copy[f"point_{n}"])
+            for n in range(scale["minimum"], scale["maximum"] + 1)]
+
+
+def build_faculty_grading(corpus, sample):
+    instrument = load_assessment_instrument()
+    scale = instrument["scale"]
+    competence = instrument["thresholds"]["default_competence_score"]
+    redo_below = instrument["thresholds"]["default_redo_eligible_below"]
+    cap = assessment_rewrite_cap(instrument)
+    labels = {item["id"]: item["heading"] for item in instrument["dimensions"]}
+    choices = faculty_score_choices(corpus, scale)
+    leaf = faculty_copy(corpus, "grading")
+    copy = corpus["copy"]["faculty"]["grading"]
+
+    def score_summary(anchor, score):
+        control = faculty_select(leaf, anchor + "-input", "grading.score",
+                                 choices, str(score), heading=anchor + "-label", edit_options=False)
+        rows = []
+        for field, states, active in (
+                ("competence", ("competent", "developing"), "competent" if score >= competence else "developing"),
+                ("rewrite", ("open", "closed"), "open" if score < redo_below else "closed")):
+            options = []
+            for state in states:
+                hidden = "" if state == active else " hidden"
+                path = state if field == "competence" else "rewrite_" + state
+                options.append(leaf("span", "grading." + path,
+                                    f' class="eb-candidate" data-grade-{field}="{state}"{hidden}'))
+            suffix = "score" if field == "competence" else field
+            rows.append(f'<div class="faculty-status" id="{anchor}-{suffix}">{"".join(options)}</div>')
+        return control + "".join(rows) + '<p role="status" aria-live="polite"></p>'
+
+    def memo(excerpt, title):
+        return ('<section class="faculty-memo">' + leaf("h2", "grading." + title)
+                + '<div class="card">' + render_memo_excerpt(excerpt["memo"], labels, heading_tag="h3")
+                + '</div></section>')
+
+    def feedback(excerpt, view, title):
+        return ('<section class="faculty-feedback">' + leaf("h2", "grading." + title)
+                + render_assessment_cards(
+                    excerpt["result"], view, labels, copy, competence, redo_below, scale["maximum"],
+                    score_summary=score_summary,
+                    observation_label=lambda name: leaf("p", f"grading.{name}", ' class="card__meta"'))
+                + '</section>')
+
+    first = sample["first_pass"]
+    rewrite = sample["rewrite"]
+    body = ('<span id="demo-rewrite" hidden></span>'
+            f'<div data-faculty-grading data-competence-score="{competence}" '
+            f'data-redo-eligible-below="{redo_below}" data-rewrite-cap="{cap}">'
+            '<div id="faculty-first-pass" class="faculty-columns">'
+            + memo(first, "memo") + feedback(first, "original", "draft_feedback")
+            + '</div><div id="faculty-rewrite">'
+            + leaf("p", "grading.window", fields={"redo_eligible_below": redo_below})
+            + leaf("p", "grading.cap", ' data-grade-cap', fields={"rewrite_cap": cap})
+            + '<div class="faculty-columns">'
+            + memo(first, "memo") + memo(rewrite, "returned_memo") + '</div>'
+            + feedback(rewrite, "returned", "rewrite_feedback") + '</div>'
+            + "".join(leaf("p", path, ' class="faculty-option-copy"') for _, path, _ in choices)
+            + '</div>')
+    write_faculty_page(corpus, sample, "grading", body, script="grade")
+
+
+def build_faculty_standing(corpus, sample):
+    leaf = faculty_copy(corpus, "standing")
+    standing = sample["class_standing"]
+    body = (leaf("p", "standing.privacy") + leaf("h2", "standing.results_heading")
+            + '<div class="tablewrap"><table class="ledger"><thead><tr>'
+            + leaf("th", "standing.student", ' scope="col" class="eb-candidate"')
+            + leaf("th", "standing.points", ' scope="col" class="eb-candidate"',
+                   fields={"maximum": standing["points_possible"]})
+            + '</tr></thead><tbody>')
+    for row in sorted(standing["rows"], key=lambda record: record["points"], reverse=True):
+        if row["id"] == sample["student"]["id"]:
+            name = esc(sample["student"]["name"])
+            marker = leaf("span", "standing.your_result", ' class="eb-candidate"')
+            label = f'<th scope="row">{name} ({marker})</th>'
+        else:
+            label = leaf("th", "standing.classmate", ' scope="row" class="eb-candidate"')
+        body += f'<tr>{label}<td>{row["points"]}</td></tr>'
+    body += '</tbody></table></div>'
+    write_faculty_page(corpus, sample, "standing", body)
+
+
+def build_faculty_oral(corpus, sample):
+    leaf = faculty_copy(corpus, "oral")
+    copy = corpus["copy"]["faculty"]["oral"]
+    oral = sample["oral_assessment"]
+    scale = load_assessment_instrument()["scale"]
+    maximum = len(oral["sections"]) * scale["maximum"]
+    choices = [("", "oral.unscored", copy["unscored"])] + faculty_score_choices(corpus, scale)
+    grades = [(value, "oral.grades." + value, label) for value, label in copy["grades"].items()]
+    body = ('<div class="faculty-columns"><section class="card">'
+            + leaf("h2", "oral.summary_heading") + leaf("p", "oral.performance_summary")
+            + leaf("h3", "oral.scale_heading"))
+    for name, number, value in (("top", "maximum", scale["maximum"]),
+                                ("middle", "middle", (scale["minimum"] + scale["maximum"]) // 2),
+                                ("bottom", "minimum", scale["minimum"])):
+        body += leaf("p", "oral.scale." + name, fields={number: value})
+    body += (f'</section><form class="card" autocomplete="off" data-faculty-oral '
+             f'data-total-maximum="{maximum}" data-total-template="{esc(copy["total"])}">'
+             + leaf("h2", "oral.form_heading") + f'<p>{esc(oral["exercise"])}</p>')
+    for name, points in oral["sections"].items():
+        control = "oral-" + name
+        heading = control + "-heading"
+        criteria = control + "-criteria"
+        path = "oral.sections." + name
+        body += (f'<section data-oral-section="{name}">'
+                 + leaf("h3", path + ".heading", f' id="{heading}"')
+                 + leaf("p", path + ".criteria", f' id="{criteria}"')
+                 + faculty_select(leaf, control, "oral.score", choices, str(points), heading=heading,
+                                  description=criteria, control_attrs=" data-oral-score", edit_options=False)
+                 + '</section>')
+    body += (leaf("h3", "oral.total_heading")
+             + '<div class="faculty-status" data-oral-total role="status" aria-live="polite">'
+             + leaf("span", "oral.total", ' class="eb-candidate" data-oral-complete',
+                    fields={"points": sum(oral["sections"].values()), "maximum": maximum})
+             + leaf("span", "oral.incomplete", ' class="eb-candidate" data-oral-incomplete hidden')
+             + '</div>'
+             + faculty_select(leaf, "oral-letter-grade", "oral.letter_grade", grades, oral["letter_grade"])
+             + leaf("label", "oral.critique", ' for="oral-critique" class="eb-candidate"')
+             + f'<textarea id="oral-critique" rows="14" disabled>{esc(oral["critique"])}</textarea>'
+             + "".join(leaf("p", path, ' class="faculty-option-copy"') for _, path, _ in choices)
+             + '</form></div>')
+    write_faculty_page(corpus, sample, "oral", body, script="oral")
 
 
 # --------------------------------------------------------------------------- #
@@ -4606,6 +4883,12 @@ class _DemoPageText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.attributes = []
+
+    def handle_starttag(self, tag, attrs):
+        self.attributes.extend(value for name, value in attrs if value and (
+            name in {"aria-label", "aria-description", "aria-valuetext", "title", "alt",
+                     "label", "placeholder", "value"} or name.startswith("data-")))
 
     def handle_data(self, data):
         self.parts.append(data)
@@ -4688,7 +4971,13 @@ def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
             except ValueError:
                 leaks.append(f"cannot read generated sample data in {path}")
         else:
-            targets[path] = [_demo_page_text(markup)]
+            if path.endswith(".js"):
+                targets[path] = [markup]
+            else:
+                parser = _DemoPageText()
+                parser.feed(markup)
+                parser.close()
+                targets[path] = [" ".join(parser.parts), *parser.attributes]
     if sample is not None:
         targets[DEMO_SAMPLE_REL] = list(_demo_text_values(sample))
 
@@ -4764,10 +5053,13 @@ def check_no_instructor_leaks(corpus):
             if fn in INSTRUCTOR_FILENAMES:
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
-    sample_surfaces = {DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES}
+    sample_surfaces = {
+        DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES,
+        "demo/faculty-plan.js", "demo/faculty-grade.js", "demo/faculty-oral.js",
+    }
     demo_pages = {rel: content for rel, content in hay
                   if rel in sample_surfaces or
-                  (rel.startswith("demo/") and rel.endswith((".html", ".htm")))}
+                  (rel.startswith(("demo/", "faculty/")) and rel.endswith((".html", ".htm")))}
     if demo_pages:
         leaks.extend(check_demo_sample_leaks(corpus, pages=demo_pages))
     return leaks
@@ -4790,6 +5082,18 @@ def clean_output():
         else:
             os.remove(path)
 
+
+def validate_demo_oral_total(sample):
+    oral = sample.get("oral_assessment")
+    sections = oral.get("sections") if isinstance(oral, dict) else None
+    if (not isinstance(sections, dict) or not sections
+            or any(type(score) is not int for score in sections.values())
+            or type(oral.get("point_total")) is not int):
+        raise ValueError("oral_assessment requires integer section scores and point_total")
+    if oral["point_total"] != sum(sections.values()):
+        raise ValueError("oral_assessment.point_total does not match the sum of the section scores")
+
+
 def main(argv):
     do_check = "--check" in argv or True   # link check always runs; --check makes it fatal
     strict = "--check" in argv
@@ -4802,6 +5106,11 @@ def main(argv):
 
     corpus = load_corpus()
     front = load_json(os.path.join(DATA, "copy", "front.json"))
+    try:
+        validate_faculty_templates(corpus["copy"]["faculty"])
+    except ValueError as exc:
+        print(f"Invalid Faculty template in {exc}")
+        return 1
     sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
     sample = assessment = sample_script = None
     if strict or os.path.exists(sample_path):
@@ -4813,6 +5122,7 @@ def main(argv):
                 print("  LEAK: " + leak)
             return 1
         try:
+            validate_demo_oral_total(sample)
             assessment = render_demo_assessment(sample, corpus["copy"]["demo"])
             sample_script = render_demo_sample_script(sample)
         except ValueError as exc:
@@ -4847,6 +5157,11 @@ def main(argv):
     build_firm_dashboard(corpus)
     build_third_party()
     build_license_pages()
+    if sample is not None:
+        build_faculty_planning(corpus, sample)
+        build_faculty_grading(corpus, sample)
+        build_faculty_standing(corpus, sample)
+        build_faculty_oral(corpus, sample)
     build_demo(corpus, front)
     catalog = build_data_catalog(corpus)
 

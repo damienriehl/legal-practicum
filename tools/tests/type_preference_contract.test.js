@@ -8,7 +8,7 @@ const { test } = require('node:test');
 
 const source = fs.readFileSync(path.join(__dirname, '../../app/chat/type-preference.js'), 'utf8');
 
-function boot(initial, search = '', frame = 'top') {
+function boot(initial, search = '', frame = 'top', memoryOnly = false) {
   const values = new Map(Object.entries(initial || {}));
   const handlers = {};
   const classes = new Set();
@@ -23,7 +23,8 @@ function boot(initial, search = '', frame = 'top') {
     URLSearchParams,
     location: { search, reload() { reloads++; } },
     get localStorage() { storageAccesses++; return storage; },
-    document: { documentElement: { classList: {
+    document: { currentScript: {hasAttribute: (name) => memoryOnly && name === 'data-type-memory'},
+      documentElement: { classList: {
       contains(name) { return classes.has(name); },
       toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); }
     } } },
@@ -104,3 +105,22 @@ for (const frame of ['top', 'ordinary', 'cross-origin']) {
     assert(state.storageAccesses > 0);
   });
 }
+
+test('standalone Faculty pages keep the type toggle in memory', () => {
+  const saved = { 'sonsteng-type-lg': '1' };
+  const state = boot(saved, '', 'top', true);
+  assert(!state.classes.has('demo-embed'));
+  assert.equal(state.api.get(), false);
+  state.api.set(true);
+  assert.equal(state.api.get(), true);
+  assert.equal(state.storageAccesses, 0);
+  assert.deepEqual(Object.fromEntries(state.values), saved);
+});
+
+test('standalone Faculty pages reload only on a persisted pageshow', () => {
+  const state = boot({}, '', 'top', true);
+  state.handlers.pageshow?.({persisted: false});
+  assert.equal(state.reloads, 0);
+  state.handlers.pageshow?.({persisted: true});
+  assert.equal(state.reloads, 1);
+});

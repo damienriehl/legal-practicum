@@ -5,7 +5,7 @@
 
 :root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) :is(
   .masthead, .breadcrumb, .chat-topbar, body > footer,
-  .demo-app #disclosure, [data-demo-omit], .composer[hidden]
+  .demo-app #disclosure, .faculty-page .skip-link, [data-demo-omit], .composer[hidden]
 ) {
   display: none;
 }
@@ -78,6 +78,11 @@
   align-items: start;
 }
 
+/* The story column is a third of the page, so its title steps down a size to keep words whole. */
+.demo-step #tour-heading {
+  font-size: var(--fs-xl);
+}
+
 .demo-controls {
   display: flex;
   flex-wrap: wrap;
@@ -123,7 +128,7 @@
 .demo-end {
   display: none;
   margin-top: var(--sp-8);
-  scroll-margin-top: var(--sp-4);
+  scroll-margin-top: var(--sp-3);
 }
 
 .demo-end:target {
@@ -134,4 +139,155 @@
   .demo-step {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Native options are rendered from the same leaves as these editor targets. */
+.faculty-option-copy {
+  display: none;
+}
+.has-editor-banner .faculty-option-copy {
+  display: block;
+}
+
+.faculty-page main {
+  overflow-wrap: anywhere;
+}
+
+.faculty-page main :is(select, textarea) {
+  display: block;
+  min-height: 44px;
+  max-width: 100%;
+  margin-block: var(--sp-2) var(--sp-6);
+  padding: var(--sp-2);
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--rule) solid var(--ink-soft);
+  border-radius: var(--radius);
+}
+
+.faculty-page main select {
+  width: 100%;
+  min-width: 0;
+}
+
+.faculty-page main :is(select, textarea):disabled {
+  opacity: 1;
+  color: var(--ink-soft);
+  background: var(--paper-3);
+}
+
+.faculty-page main :is(select, textarea):focus-visible {
+  outline: var(--rule-bold) solid var(--claret-strong);
+  outline-offset: 2px;
+}
+
+.faculty-page main .card + .card,
+.faculty-columns + .faculty-feedback {
+  margin-top: var(--sp-6);
+}
+
+/* Card headings match the card heading size used across the site. */
+.faculty-page main h2 {
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-lg);
+  line-height: 1.05;
+}
+
+.faculty-page main h3 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-md);
+  line-height: 1.15;
+}
+
+.faculty-action > .arrow-link {
+  display: inline-block;
+  padding-block: var(--sp-3);
+}
+
+/* Each matter link is its own editor target, so the list uses neutral items. */
+.faculty-matters {
+  margin: 0 0 var(--sp-6);
+  padding-inline-start: 40px;
+}
+
+.faculty-matters > [role="listitem"] {
+  display: list-item;
+  list-style: disc;
+}
+
+.faculty-matters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+[data-oral-total] {
+  margin-bottom: var(--sp-3);
+}
+
+.faculty-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-6);
+  align-items: start;
+}
+
+.faculty-page main .faculty-columns > .card + .card {
+  margin-top: 0;
+}
+
+.faculty-feedback .assessment-observation {
+  margin-top: var(--sp-6);
+}
+
+.faculty-status [hidden], .faculty-columns[hidden] {
+  display: none;
+}
+
+.has-editor-banner .faculty-status [hidden] {
+  display: inline;
+}
+
+.has-editor-banner [data-faculty-no-matters][hidden] {
+  display: block;
+}
+
+/* The fragment selects the returned rewrite before scripts run in the tour. */
+#demo-rewrite:target ~ [data-faculty-grading]:not([data-grading-ready]) #faculty-first-pass,
+#demo-watch:target ~ main [data-faculty-grading]:not([data-grading-ready]) #faculty-rewrite {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  .faculty-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.faculty-page main .ledger {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.faculty-page main .ledger :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.faculty-page main .ledger tbody th {
+  text-align: left;
+  font-weight: inherit;
+}
+
+.faculty-page main textarea {
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+  /* Grow to the feedback's full length; the rows attribute covers older browsers. */
+  field-sizing: content;
+}
+
+[data-faculty-oral] > section {
+  margin-block: var(--sp-6);
 }

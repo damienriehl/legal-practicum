@@ -51,7 +51,8 @@ function loadPuppeteer() {
 const REPO = path.resolve(__dirname, '..');
 const SITE = path.join(REPO, 'site', 'platform');
 const MATRIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'platform_browser_matrix.json'), 'utf8'));
-const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path).concat(MATRIX.tourSteps);
+const DEFAULT_PAGES = MATRIX.pages.filter((p) => !p.interactive).map((p) => p.path)
+  .concat('faculty/grading/index.html?rewrite=1', MATRIX.tourSteps);
 const PITCH = 'file://' + path.join(REPO, 'site', 'index.html');
 const EDITOR_HARNESS = 'file://' + path.join(REPO, 'app', 'editor', 'test-harness.html');
 const EDITOR_CSS = path.join(REPO, 'app', 'editor', 'editor.css');
@@ -338,6 +339,12 @@ if (require.main === module) (async () => {
           if (window === window.top) localStorage.setItem('sonsteng-type-lg', large ? '1' : '0');
         }, mode === 'large');
         await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
+        if (mode === 'large') {
+          await page.evaluate(() => {
+            // Faculty pages keep the type toggle in memory, including standalone visits.
+            if (document.querySelector('script[data-type-memory]')) document.querySelector('#type-toggle').click();
+          });
+        }
         if (warnBanner) {
           await page.waitForSelector('.editor-banner--warn .editor-banner__tag', {visible:true});
         }

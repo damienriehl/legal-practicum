@@ -640,6 +640,235 @@ async function assessmentSteps(page, base) {
   await page.setJavaScriptEnabled(true);
 }
 
+async function facultyPlanning(page, base) {
+  await go(page, base + '/platform/faculty/planner/index.html');
+  const subject = '#faculty-subject';
+  const length = '#faculty-length';
+  await page.waitForSelector(subject + ':not(:disabled)', {visible: true});
+  assert.equal(await page.$eval(subject, (control) => control.selectedOptions[0].text), 'Criminal law and procedure');
+  const matters = '[data-faculty-subject-result]:not([hidden]) .faculty-matters a';
+  async function assertMatterTargets() {
+    const heights = await page.$$eval(matters, (links) => links.map((link) => link.getBoundingClientRect().height));
+    assert(heights.length && heights.every((height) => height >= 44), JSON.stringify(heights));
+  }
+  await page.waitForSelector(matters + '[href*="m05-dwi-meridian"]', {visible: true});
+  await assertMatterTargets();
+  await page.select(subject, 'family');
+  await page.waitForSelector(matters, {visible: true});
+  await assertMatterTargets();
+  await page.select(subject, 'administrative');
+  await page.waitForSelector('[data-faculty-no-matters]', {visible: true});
+  assert.match(await page.$eval('[data-faculty-no-matters]', (line) => line.innerText), /no matter yet/i);
+  const count = () => page.$$eval('[data-faculty-deliverables]:not([hidden]) li', (items) => items.length);
+  const semester = await count();
+  await page.select(length, 'short');
+  assert((await count()) < semester);
+  await go(page, base + '/platform/faculty/class-setup/index.html');
+  await page.waitForSelector('#faculty-attendance:not(:disabled)', {visible: true});
+  await page.select('#faculty-attendance', 'optional');
+  assert.equal(await page.$eval('#faculty-attendance', (control) => control.value), 'optional');
+
+  await go(page, base + stepPath('faculty', 'plan-course'));
+  const frame = await (await page.$('.demo-screen')).contentFrame();
+  const geometry = await frame.$eval(length, (control) => {
+    const card = control.closest('.card');
+    const box = card.getBoundingClientRect();
+    const style = getComputedStyle(card);
+    const bounds = control.getBoundingClientRect();
+    return {
+      value: control.value,
+      fits: bounds.left >= box.left + parseFloat(style.paddingLeft) + card.clientLeft - 1
+        && bounds.right <= box.left + card.clientLeft + card.clientWidth - parseFloat(style.paddingRight) + 1,
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+    };
+  });
+  assert.deepEqual(geometry, {value: 'semester', fits: true, overflow: false});
+}
+
+async function facultyGrading(page, base) {
+  const sample = require('../data/demo/halvard-sample.json');
+  const instrument = require('../data/curriculum/assessment-instrument.json').content;
+  const cutoff = instrument.thresholds.default_redo_eligible_below;
+  const maximum = instrument.scale.maximum;
+  const cap = maximum - 1;
+  const path = base + '/platform/faculty/grading/index.html';
+  const sampleHeading = sample.first_pass.result.assessment.headings[0];
+  const score = '#original-' + sampleHeading.heading_id + '-input';
+  await go(page, path);
+  await page.waitForSelector(score + ':not(:disabled)', {visible: true});
+  const geometry = await page.evaluate(() => {
+    const view = document.querySelector('#faculty-first-pass');
+    const memo = view.querySelector('.faculty-memo');
+    const feedback = view.querySelector('.faculty-feedback');
+    return {
+      stacked: memo.getBoundingClientRect().bottom <= feedback.getBoundingClientRect().top,
+      headings: !!memo.querySelector('h2') && !!feedback.querySelector('h2'),
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      heights: [...view.querySelectorAll('select')].map((control) => control.getBoundingClientRect().height),
+    };
+  });
+  assert(geometry.stacked && geometry.headings && !geometry.overflow, JSON.stringify(geometry));
+  assert(geometry.heights.every((height) => height >= 44));
+  for (const value of [cutoff - 1, cutoff]) {
+    await page.select(score, String(value));
+    const open = value < cutoff;
+    const status = await page.$eval(score, (control) => control.closest('article')
+      .querySelector('[data-grade-rewrite]:not([hidden])').dataset.gradeRewrite);
+    assert.equal(status, open ? 'open' : 'closed');
+    assert.match(await page.$eval('#faculty-first-pass [role="status"]', (live) => live.textContent),
+      open ? /rewrite is open/i : /rewrite closed/i);
+  }
+
+  await page.reload({waitUntil: 'load'});
+  const expected = sample.first_pass.result.assessment.headings;
+  assert.deepEqual(await page.$$eval('#faculty-first-pass select', (controls) => controls.map((c) => +c.value)),
+    expected.map((entry) => entry.score));
+  const reached = [];
+  for (let i = 0; i < 12 && reached.length < expected.length; i++) {
+    await page.keyboard.press('Tab');
+    const active = await page.evaluate(() => {
+      const control = document.activeElement;
+      if (!control.matches('#faculty-first-pass select')) return null;
+      const style = getComputedStyle(control);
+      return {id: control.id, focusRing: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0};
+    });
+    if (!active) continue;
+    assert(active.focusRing, active.id);
+    reached.push(active.id);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction((id) => {
+      const control = document.getElementById(id);
+      const heading = control.closest('article').querySelector('h3').textContent;
+      const live = control.closest('article').querySelector('[role="status"]');
+      return live.getAttribute('aria-live') === 'polite' && live.textContent.includes(heading);
+    }, {}, active.id);
+  }
+  assert.deepEqual(reached, expected.map(({heading_id}) => 'original-' + heading_id + '-input'));
+
+  const returned = '#returned-' + sampleHeading.heading_id + '-input';
+  await page.evaluate(() => { location.hash = '#demo-rewrite'; });
+  await page.waitForSelector(returned + ':not(:disabled)', {visible: true});
+  await page.waitForSelector('#faculty-first-pass', {hidden: true});
+  assert(await page.$eval(score, (control) => control.disabled));
+  const previous = await page.$eval(returned, (control) => control.value);
+  await page.select(returned, String(maximum));
+  assert.equal(await page.$eval(returned, (control) => control.value), previous);
+  assert.match(await page.$eval('#faculty-rewrite [role="status"]', (live) => live.textContent),
+    new RegExp('at most ' + cap + '\\b', 'i'));
+  await page.evaluate(() => { location.hash = ''; });
+  await page.waitForSelector(score + ':not(:disabled)', {visible: true});
+  await page.waitForSelector('#faculty-rewrite', {hidden: true});
+  assert(await page.$eval(returned, (control) => control.disabled));
+
+  await go(page, path + '?rewrite=1');
+  await page.waitForSelector(returned + ':not(:disabled)', {visible: true});
+}
+
+async function facultyOral(page, base) {
+  const sample = require('../data/demo/halvard-sample.json').oral_assessment;
+  const scale = require('../data/curriculum/assessment-instrument.json').content.scale;
+  await go(page, base + '/platform/faculty/oral/index.html');
+  const scores = 'select[data-oral-score]';
+  const score = scores + ':not(:disabled)';
+  const total = '[data-oral-total]';
+  await page.waitForSelector(score, {visible: true});
+  assert.equal(await page.$$eval(scores, (controls) => controls.length), Object.keys(sample.sections).length);
+  assert(await page.$$eval(scores, (controls) =>
+    controls.every((control) => control.getBoundingClientRect().height >= 44)));
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  assert.equal(await page.$eval(total, (output) => output.innerText.trim()),
+    sample.point_total + ' out of ' + Object.keys(sample.sections).length * scale.maximum);
+  const item = Object.keys(sample.sections)[0];
+  const selector = '#oral-' + item;
+  const next = sample.sections[item] === scale.maximum ? scale.minimum : scale.maximum;
+  await page.select(selector, String(next));
+  const updated = sample.point_total - sample.sections[item] + next;
+  assert.match(await page.$eval(total, (output) => output.innerText), new RegExp('^' + updated + ' out of'));
+  await page.select(selector, '');
+  assert.match(await page.$eval(total, (output) => output.innerText), /incomplete/i);
+  await page.select('#oral-letter-grade', sample.letter_grade === 'A' ? 'B' : 'A');
+  await page.$eval('#oral-critique', (field) => { field.value = ''; });
+  await page.type('#oral-critique', 'Sample visit comment.');
+  await page.reload({waitUntil: 'load'});
+  assert.equal(await page.$eval(selector, (control) => +control.value), sample.sections[item]);
+  assert.equal(await page.$eval('#oral-letter-grade', (control) => control.value), sample.letter_grade);
+  assert.equal(await page.$eval('#oral-critique', (field) => field.value), sample.critique);
+}
+
+async function facultyOralBack(page, base) {
+  const sample = require('../data/demo/halvard-sample.json').oral_assessment;
+  const [section, points] = Object.entries(sample.sections)[0];
+  const score = '#oral-' + section;
+  const critique = '#oral-critique';
+  const path = base + '/platform/faculty/oral/index.html';
+  let restored = false;
+  page.on('console', (message) => {
+    if (message.text() === 'faculty oral persisted pageshow') restored = true;
+  });
+  await page.evaluateOnNewDocument((url) => {
+    if (location.href === url) window.addEventListener('pageshow', (event) => {
+      if (event.persisted) console.debug('faculty oral persisted pageshow');
+    });
+  }, path);
+  await go(page, path);
+  await page.waitForSelector(score + ':not(:disabled)', {visible: true});
+  const changedScore = points === 7 ? '1' : '7';
+  await page.select(score, changedScore);
+  await page.$eval(critique, (field) => { field.value = ''; });
+  await page.type(critique, 'Sample visit comment.');
+  assert.equal(await page.$eval(score, (control) => control.value), changedScore);
+  assert.equal(await page.$eval(critique, (field) => field.value), 'Sample visit comment.');
+  await go(page, base + '/platform/faculty/standing/index.html');
+  await page.goBack({waitUntil: 'load'});
+  await page.waitForFunction((score, critique, points, text) =>
+    Number(document.querySelector(score)?.value) === points && document.querySelector(critique)?.value === text,
+  {}, score, critique, points, sample.critique);
+  assert.equal(page.url(), path);
+  assert(restored, 'Browser Back must restore the document from the back-forward cache');
+}
+
+async function facultyWatch(page, base) {
+  for (const scripts of [true, false]) {
+    await page.setJavaScriptEnabled(scripts);
+    for (const step of STEPS.faculty) {
+      await go(page, base + stepPath('faculty', step));
+      const frame = await (await page.$('.demo-screen')).contentFrame();
+      const href = new URL(frame.url());
+      const readOnly = step === 'class-standing';
+      assert.equal(href.searchParams.get('watch'), readOnly ? null : '1');
+      const state = await frame.evaluate(() => {
+        const shown = (el) => el.getClientRects().length > 0;
+        const controls = [...document.querySelectorAll('main select, main textarea')].filter(shown);
+        return {
+          notice: document.querySelector('main .demo-sample').textContent.trim(),
+          locked: controls.length > 0 && controls.every((control) => control.disabled),
+          chrome: [...document.querySelectorAll('.masthead, body > footer')].some(shown),
+          first: !!document.querySelector('#faculty-first-pass') && shown(document.querySelector('#faculty-first-pass')),
+          rewrite: !!document.querySelector('#faculty-rewrite') && shown(document.querySelector('#faculty-rewrite')),
+        };
+      });
+      assert.equal(state.notice, 'Sample');
+      assert(!state.chrome, step);
+      if (!readOnly) assert(state.locked, step);
+      assert.equal(state.first, step === 'grade-submission');
+      assert.equal(state.rewrite, step === 'rewrite-cycle');
+      if (!scripts && step === 'plan-course') {
+        const tour = page.url();
+        for (const selector of ['.faculty-matters a[href*="m05-dwi-meridian"]', '.faculty-action a']) {
+          const planner = await (await page.$('.demo-screen')).contentFrame();
+          const destination = await planner.$eval(selector, (link) => link.href);
+          await Promise.all([
+            page.waitForFrame((candidate) => candidate === planner && candidate.url() === destination),
+            planner.click(selector),
+          ]);
+          assert.equal(page.url(), tour);
+          await go(page, tour);
+        }
+      }
+    }
+  }
+}
+
 async function homeEntry(page, base) {
   for (const [width, height] of [[390, 844], [1280, 900]]) {
     await page.setViewport({width, height});
@@ -653,7 +882,7 @@ async function homeEntry(page, base) {
         && box.bottom < document.querySelector('#already h2').getBoundingClientRect().top
         && document.documentElement.scrollWidth <= innerWidth + 1;
     }), `demo card must fit before the first section heading at ${width}px`);
-    assert.match(await page.$eval('#demo', (card) => card.innerText), /preview[\s\S]*placeholder/i);
+    assert.doesNotMatch(await page.$eval('#demo', (card) => card.innerText), /placeholder/i);
     await page.waitForSelector('#demo .demo-privacy', {visible: true});
     assert.match(await page.$eval('#demo .demo-privacy', (notice) => notice.innerText),
       /the demo keeps nothing you type after you leave/i);
@@ -736,6 +965,11 @@ async function run() {
     await check('direct link, keyboard focus and path switch', keyboard);
     await check('plain links and end card without JavaScript', withoutScripts);
     await check('static Watch controls and recorded interview playback', watch);
+    await check('Faculty planner subject and length choices and class attendance', facultyPlanning);
+    await check('Faculty grading layout, keyboard scores, rewrite eligibility, cap and reload', facultyGrading);
+    await check('Faculty oral scoring targets, totals, incomplete scores and reload', facultyOral);
+    await check('Browser Back restores the Faculty oral sample after a cached visit', facultyOralBack);
+    await check('Faculty frames use locked Watch controls and hide chrome with and without JavaScript', facultyWatch);
     await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);
     await check('home entry, direct path links, and screenshots at 390 and 1280 pixels', homeEntry);
     await check('framed hours, record and interview leave browser storage untouched', memory);
