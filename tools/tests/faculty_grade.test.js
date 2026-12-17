@@ -1,19 +1,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const {test} = require('node:test');
-const vm = require('node:vm');
 
 const instrument = require('../../data/curriculum/assessment-instrument.json').content;
-const sourcePath = path.join(__dirname, '../../app/demo/faculty-grade.js');
+const {scoreChange, isRewriteView} = require('../../app/demo/faculty-grade.js');
 
-function scoreChange(...args) {
-  const module = {exports: {}};
-  vm.runInNewContext(fs.readFileSync(sourcePath, 'utf8'), {module});
-  return JSON.parse(JSON.stringify(module.exports.scoreChange(...args)));
-}
+test('the current grading fragment selects either view and preserves direct rewrite links', () => {
+  const firstPass = new URLSearchParams('?embed=1&watch=1');
+  assert.equal(isRewriteView(firstPass, '#demo-watch'), false);
+  assert.equal(isRewriteView(firstPass, '#demo-rewrite'), true);
+  assert.equal(isRewriteView(firstPass, ''), false);
+  assert.equal(isRewriteView(new URLSearchParams('?rewrite=1'), ''), true);
+});
 
 test('crossing each configured threshold changes only the relevant grade state', () => {
   const {default_competence_score: competence, default_redo_eligible_below: redoBelow} = instrument.thresholds;

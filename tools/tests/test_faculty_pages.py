@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from fresh_site_build import build_fresh_site
 from test_demo_tour import Tags, assert_hidden_target
+import build_site
 
 SAMPLE = json.loads((ROOT / "data/demo/halvard-sample.json").read_text())
 
@@ -52,6 +53,71 @@ def test_planner_lists_the_sample_matter_first_in_one_list(faculty_site):
     assert len(items) == panel.count("<a ") == 4 and "m05-dwi-meridian" in items[0]
     for href in items:
         assert (faculty_page(faculty_site, "planner").parent / href).is_file()
+
+
+def test_planner_links_stay_in_the_current_frame(faculty_site):
+    tags = Tags(faculty_page(faculty_site, "planner")).tags
+    links = [link for link in tags["a"] if link["href"].startswith("../../matters/")
+             or link["href"] == "../../../cost-per-credit.html"]
+    assert len(links) > 1
+    assert all(link.get("target", "_self") == "_self" for link in links)
+
+
+def test_planner_matter_links_have_minimum_pressable_height():
+    css = (ROOT / "app/demo/tour.css").read_text()
+    rule = re.search(r"\.faculty-matters\s+a\s*\{([^}]+)\}", css)
+    assert rule and "display: inline-flex" in rule[1] and "min-height: 44px" in rule[1]
+
+
+def test_faculty_selects_can_shrink_to_their_card_content_width():
+    css = (ROOT / "app/demo/tour.css").read_text()
+    rule = re.search(r"\.faculty-page main select\s*\{([^}]+)\}", css)
+    assert rule and "width: 100%" in rule[1] and "min-width: 0" in rule[1]
+
+
+@pytest.mark.parametrize(("leaf", "field"), [
+    ("oral.total", "points"),
+    ("oral.total", "maximum"),
+    ("grading.window", "redo_eligible_below"),
+    ("grading.cap", "rewrite_cap"),
+])
+def test_production_build_rejects_a_required_template_field_removal(leaf, field, monkeypatch, capsys):
+    section, name = leaf.split(".")
+    copy = json.loads((ROOT / "data/copy/faculty.json").read_text())
+    copy[section][name] = copy[section][name].replace("{" + field + "}", "49")
+    load_json = build_site.load_json
+
+    def edited_copy(path):
+        if Path(path) == ROOT / "data/copy/faculty.json":
+            return copy
+        return load_json(path)
+
+    class OutputStarted(Exception):
+        pass
+
+    def clean_output():
+        raise OutputStarted
+
+    monkeypatch.setattr(build_site, "load_json", edited_copy)
+    monkeypatch.setattr(build_site, "clean_output", clean_output)
+    monkeypatch.setattr(build_site, "EDMAP", build_site._EditorMap())
+    try:
+        result = build_site.main(["--check"])
+    except OutputStarted:
+        pytest.fail("The build accepted a template with a missing field")
+    assert result == 1
+    output = capsys.readouterr().out
+    assert leaf in output and field in output
+
+
+def test_oral_renderer_sums_the_section_scores(monkeypatch):
+    sample = json.loads((ROOT / "data/demo/halvard-sample.json").read_text())
+    sample["oral_assessment"]["point_total"] = 39
+    markup = []
+    monkeypatch.setattr(build_site, "write_faculty_page",
+                        lambda _, __, screen, body, **kwargs: markup.append(body))
+    build_site.build_faculty_oral(build_site.load_corpus(), sample)
+    assert re.search(r"data-oral-complete[^>]*>40 out of 49</span>", markup[0])
 
 
 def test_oral_letter_grades_skip_e(faculty_site):

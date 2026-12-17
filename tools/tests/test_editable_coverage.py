@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
@@ -37,6 +38,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -55,6 +57,8 @@ COMMITTED_MAP = os.path.join(REPO, "build", "editor-map.generated.json")
 NEW_TREES = ("data/taxonomy/", "data/firm/", "data/jurisdictions/", "data/copy/")
 
 _FRESH = {}   # module-level cache: one in-process site build for the whole file
+FACULTY_PAGES = {screen: f"faculty/{screen}/index.html"
+                 for screen in ("planner", "class-setup", "grading", "standing", "oral")}
 
 
 def _build_fresh_map():
@@ -65,7 +69,18 @@ def _build_fresh_map():
     if "bundle" in _FRESH:
         return _FRESH["bundle"]
 
-    tmp, site_out, bundle = build_fresh_site("edcov-")
+    build_editor_map = build_site.build_editor_map
+
+    def capture_faculty_markup(*args, **kwargs):
+        # Public HTML loses the temporary editor attributes when the map is written.
+        root = Path(build_site.OUT)
+        _FRESH["faculty_html"] = {screen: (root / path).read_text(encoding="utf-8")
+                                  for screen, path in FACULTY_PAGES.items()}
+        _FRESH["student_feedback_html"] = (root / "chat/assessment.html").read_text(encoding="utf-8")
+        return build_editor_map(*args, **kwargs)
+
+    with patch.object(build_site, "build_editor_map", capture_faculty_markup):
+        tmp, site_out, bundle = build_fresh_site("edcov-")
     with open(os.path.join(site_out, "firm", "index.html"), encoding="utf-8") as fh:
         _FRESH["firm_html"] = fh.read()
     shutil.rmtree(tmp, ignore_errors=True)
@@ -74,6 +89,64 @@ def _build_fresh_map():
     _FRESH["corpus_tasks"] = json.load(
         open(os.path.join(REPO, "data", "taxonomy", "tasks.json"), encoding="utf-8"))
     return bundle
+
+
+class _UnanchoredMainText(HTMLParser):
+    """Collect prose outside editor targets and passive references in either rendered view."""
+
+    def __init__(self, markup):
+        super().__init__()
+        self.stack = []
+        self.prose = set()
+        self.options = set()
+        self.feed(markup)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "main" or self.stack and tag not in {"br", "hr", "img", "input", "wbr"}:
+            self.stack.append((tag, bool(dict(attrs).keys() & {"data-ebsrc", "data-ebrender"})))
+
+    def handle_endtag(self, tag):
+        if self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+
+    def handle_data(self, data):
+        if not self.stack or any(anchored for _, anchored in self.stack):
+            return
+        tag = self.stack[-1][0]
+        if re.search(r"\w", data):
+            if tag == "option":
+                self.options.add(text_norm.norm_hash(data))
+            elif tag != "script":
+                self.prose.add(text_norm.normalize(data))
+
+
+def _faculty_dataset_prose(sample):
+    instrument = build_site.load_assessment_instrument()
+    headings = {dimension["id"]: dimension["heading"] for dimension in instrument["dimensions"]}
+    grading = set()
+    for version in ("first_pass", "rewrite"):
+        excerpt = sample[version]
+        for heading, memo in excerpt["memo"].items():
+            grading.add(headings[heading])
+            grading.update(memo.split("\n\n"))
+        for card in excerpt["result"]["assessment"]["headings"]:
+            grading.add(headings[card["heading_id"]])
+            for observation in card["observations"]:
+                grading.add(" · ".join(observation["evidence_spans"]))
+                grading.add(observation["rationale"])
+    corpus = build_site.load_corpus()
+    shape_labels = corpus["copy"]["matters"]["shape_labels"]
+    subjects = json.loads(Path(REPO, "data/taxonomy/subjects.json").read_text())
+    shapes = {shape for subject_shapes in subjects.values() for shape in subject_shapes}
+    return {
+        "planner": {f"{shape_labels[m['shape']]} · {m['jurisdiction'].upper() if m['tier'] == 'real' else 'Meridian'}"
+                    for m in corpus["matters"] if m["id"] != sample["matter_id"] and m["shape"] in shapes},
+        "class-setup": set(),
+        "grading": grading,
+        "standing": {str(row["points"]) for row in sample["class_standing"]["rows"]}
+                    | {sample["student"]["name"] + " ("},
+        "oral": {sample["oral_assessment"][field] for field in ("exercise", "critique")},
+    }
 
 
 def _new_coverage_blocks(bundle):
@@ -151,10 +224,9 @@ class NewCoverageTest(unittest.TestCase):
                 else:
                     yield path
 
-        for screen in ("planner", "class-setup", "grading", "standing", "oral"):
+        for screen, page in FACULTY_PAGES.items():
             section = screen.replace("-", "_")
             with self.subTest(screen=screen):
-                page = f"faculty/{screen}/index.html"
                 refs = [b["source_ref"] for b in self.pages[page]
                         if b["source_ref"].startswith("data/copy/faculty.json#")]
                 expected = ["data/copy/faculty.json#" + path
@@ -166,6 +238,22 @@ class NewCoverageTest(unittest.TestCase):
                 notice = [b for b in self.pages[page]
                           if b["source_ref"] == "data/demo/halvard-sample.json#sample_notice"]
                 self.assertEqual(len(notice), 1)
+
+    def test_faculty_main_leaves_only_dataset_text_outside_the_editor_map(self):
+        sample = json.loads(Path(REPO, "data/demo/halvard-sample.json").read_text())
+        expected = _faculty_dataset_prose(sample)
+        student_feedback = _FRESH["student_feedback_html"]
+        self.assertNotIn("data-ebsrc", student_feedback)
+        self.assertNotIn("data-ebrender", student_feedback)
+        student_prose = _UnanchoredMainText(student_feedback).prose
+        self.assertIn(text_norm.normalize(sample["first_pass"]["memo"]["issues"]), student_prose)
+        for screen, page in FACULTY_PAGES.items():
+            with self.subTest(screen=screen):
+                main = _UnanchoredMainText(_FRESH["faculty_html"][screen])
+                mirrored = {block["original_hash"] for block in self.pages[page]
+                            if block["source_ref"].startswith("data/copy/faculty.json#")}
+                self.assertLessEqual(main.options, mirrored)
+                self.assertSetEqual(main.prose, {text_norm.normalize(text) for text in expected[screen]})
 
     def test_restored_home_leaves_are_shared_candidates(self):
         restored_refs = {

@@ -128,7 +128,7 @@
 .demo-end {
   display: none;
   margin-top: var(--sp-8);
-  scroll-margin-top: var(--sp-4);
+  scroll-margin-top: var(--sp-3);
 }
 
 .demo-end:target {
@@ -156,7 +156,6 @@
 .faculty-page main :is(select, textarea) {
   display: block;
   min-height: 44px;
-  min-width: 44px;
   max-width: 100%;
   margin-block: var(--sp-2) var(--sp-6);
   padding: var(--sp-2);
@@ -165,6 +164,11 @@
   background: var(--paper);
   border: var(--rule) solid var(--ink-soft);
   border-radius: var(--radius);
+}
+
+.faculty-page main select {
+  width: 100%;
+  min-width: 0;
 }
 
 .faculty-page main :is(select, textarea):disabled {
@@ -212,6 +216,12 @@
   list-style: disc;
 }
 
+.faculty-matters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 [data-oral-total] {
   margin-bottom: var(--sp-3);
 }
@@ -244,8 +254,8 @@
 }
 
 /* The fragment selects the returned rewrite before scripts run in the tour. */
-#demo-rewrite:target ~ [data-faculty-grading] #faculty-first-pass,
-#demo-watch:target ~ main #faculty-rewrite {
+#demo-rewrite:target ~ [data-faculty-grading]:not([data-grading-ready]) #faculty-first-pass,
+#demo-watch:target ~ main [data-faculty-grading]:not([data-grading-ready]) #faculty-rewrite {
   display: none;
 }
 

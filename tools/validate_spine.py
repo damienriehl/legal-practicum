@@ -1200,6 +1200,11 @@ class Validator:
         for lo in loaded:
             scope = self._scope_of(lo)
             errs = self.schemas.validate(lo.entity_type, lo.obj)
+            if lo.entity_type == "demo_sample" and not errs:
+                try:
+                    build_site.validate_demo_oral_total(lo.obj)
+                except ValueError as exc:
+                    errs.append(("oral_assessment", str(exc)))
             if errs:
                 lo.schema_ok = False
                 for loc, msg in errs[:12]:

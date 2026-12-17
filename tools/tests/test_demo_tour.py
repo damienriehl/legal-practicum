@@ -4,6 +4,7 @@ from collections import defaultdict
 from html.parser import HTMLParser
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -13,6 +14,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fresh_site_build import build_fresh_site
+
+
+def test_tour_spacing_uses_defined_theme_tokens():
+    repo = Path(__file__).resolve().parents[2]
+    tour = (repo / "app/demo/tour.css").read_text()
+    theme = (repo / "site/platform/assets/theme.css").read_text()
+    used = set(re.findall(r"var\((--sp-[\w-]+)", tour))
+    defined = set(re.findall(r"(--sp-[\w-]+)\s*:", theme))
+    assert used <= defined
 
 
 STUDENT = ("start-week", "pick-matter", "case-file", "interview", "draft-memo",
@@ -269,6 +279,33 @@ def test_story_position_and_controls_are_named_copy_leaves(built_tour):
             assert expected <= refs
             assert all(block["kind"] == "json_scalar" and "[" not in block["json_path"]
                        for block in blocks)
+
+
+def test_demo_copy_has_no_unused_leaves(built_tour):
+    _, bundle = built_tour
+    repo = Path(__file__).resolve().parents[2]
+    copy = json.loads((repo / "data/copy/demo.json").read_text())
+
+    def leaves(tree, prefix=""):
+        for key, value in tree.items():
+            path = prefix + key
+            if isinstance(value, dict):
+                yield from leaves(value, path + ".")
+            else:
+                yield path
+
+    mapped = {ref.split("#", 1)[1] for ref in bundle["occurrences"]
+              if ref.startswith("data/copy/demo.json#")}
+    # Navigation and frame labels are attributes. Feedback renders outside the editor.
+    attribute_labels = {"controls.label", "screens.hours", "screens.record"}
+    template = (repo / "app/chat/assessment.html").read_text()
+    generated = {"heading", "sample_notice", "thresholds", "original_memo", "rewritten_memo",
+                 "omitted_headings", "first_pass_cards", "rewrite_cards"}
+    assessment_slots = set(re.findall(r"\{\{([a-z_]+)\}\}", template)) - generated
+    card_slots = {"score", "competent", "developing", "rewrite_open", "rewrite_closed",
+                  "evidence", "feedback"}
+    feedback = {"screens.assessment"} | {"assessment." + key for key in assessment_slots | card_slots}
+    assert set(leaves(copy)) == mapped | attribute_labels | feedback
 
 
 def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_tour):

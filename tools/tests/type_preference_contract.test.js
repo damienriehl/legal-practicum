@@ -116,3 +116,11 @@ test('standalone Faculty pages keep the type toggle in memory', () => {
   assert.equal(state.storageAccesses, 0);
   assert.deepEqual(Object.fromEntries(state.values), saved);
 });
+
+test('standalone Faculty pages reload only on a persisted pageshow', () => {
+  const state = boot({}, '', 'top', true);
+  state.handlers.pageshow?.({persisted: false});
+  assert.equal(state.reloads, 0);
+  state.handlers.pageshow?.({persisted: true});
+  assert.equal(state.reloads, 1);
+});

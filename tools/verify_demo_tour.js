@@ -646,9 +646,16 @@ async function facultyPlanning(page, base) {
   const length = '#faculty-length';
   await page.waitForSelector(subject + ':not(:disabled)', {visible: true});
   assert.equal(await page.$eval(subject, (control) => control.selectedOptions[0].text), 'Criminal law and procedure');
-  await page.waitForSelector('[data-faculty-subject-result="criminal"]:not([hidden]) a[href*="m05-dwi-meridian"]', {visible: true});
+  const matters = '[data-faculty-subject-result]:not([hidden]) .faculty-matters a';
+  async function assertMatterTargets() {
+    const heights = await page.$$eval(matters, (links) => links.map((link) => link.getBoundingClientRect().height));
+    assert(heights.length && heights.every((height) => height >= 44), JSON.stringify(heights));
+  }
+  await page.waitForSelector(matters + '[href*="m05-dwi-meridian"]', {visible: true});
+  await assertMatterTargets();
   await page.select(subject, 'family');
-  await page.waitForSelector('[data-faculty-subject-result="family"]:not([hidden]) a', {visible: true});
+  await page.waitForSelector(matters, {visible: true});
+  await assertMatterTargets();
   await page.select(subject, 'administrative');
   await page.waitForSelector('[data-faculty-no-matters]', {visible: true});
   assert.match(await page.$eval('[data-faculty-no-matters]', (line) => line.innerText), /no matter yet/i);
@@ -660,6 +667,22 @@ async function facultyPlanning(page, base) {
   await page.waitForSelector('#faculty-attendance:not(:disabled)', {visible: true});
   await page.select('#faculty-attendance', 'optional');
   assert.equal(await page.$eval('#faculty-attendance', (control) => control.value), 'optional');
+
+  await go(page, base + stepPath('faculty', 'plan-course'));
+  const frame = await (await page.$('.demo-screen')).contentFrame();
+  const geometry = await frame.$eval(length, (control) => {
+    const card = control.closest('.card');
+    const box = card.getBoundingClientRect();
+    const style = getComputedStyle(card);
+    const bounds = control.getBoundingClientRect();
+    return {
+      value: control.value,
+      fits: bounds.left >= box.left + parseFloat(style.paddingLeft) + card.clientLeft - 1
+        && bounds.right <= box.left + card.clientLeft + card.clientWidth - parseFloat(style.paddingRight) + 1,
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+    };
+  });
+  assert.deepEqual(geometry, {value: 'semester', fits: true, overflow: false});
 }
 
 async function facultyGrading(page, base) {
@@ -722,14 +745,23 @@ async function facultyGrading(page, base) {
   }
   assert.deepEqual(reached, expected.map(({heading_id}) => 'original-' + heading_id + '-input'));
 
-  await go(page, path + '?rewrite=1');
   const returned = '#returned-' + sampleHeading.heading_id + '-input';
+  await page.evaluate(() => { location.hash = '#demo-rewrite'; });
   await page.waitForSelector(returned + ':not(:disabled)', {visible: true});
+  await page.waitForSelector('#faculty-first-pass', {hidden: true});
+  assert(await page.$eval(score, (control) => control.disabled));
   const previous = await page.$eval(returned, (control) => control.value);
   await page.select(returned, String(maximum));
   assert.equal(await page.$eval(returned, (control) => control.value), previous);
   assert.match(await page.$eval('#faculty-rewrite [role="status"]', (live) => live.textContent),
     new RegExp('at most ' + cap + '\\b', 'i'));
+  await page.evaluate(() => { location.hash = ''; });
+  await page.waitForSelector(score + ':not(:disabled)', {visible: true});
+  await page.waitForSelector('#faculty-rewrite', {hidden: true});
+  assert(await page.$eval(returned, (control) => control.disabled));
+
+  await go(page, path + '?rewrite=1');
+  await page.waitForSelector(returned + ':not(:disabled)', {visible: true});
 }
 
 async function facultyOral(page, base) {
@@ -763,6 +795,38 @@ async function facultyOral(page, base) {
   assert.equal(await page.$eval('#oral-critique', (field) => field.value), sample.critique);
 }
 
+async function facultyOralBack(page, base) {
+  const sample = require('../data/demo/halvard-sample.json').oral_assessment;
+  const [section, points] = Object.entries(sample.sections)[0];
+  const score = '#oral-' + section;
+  const critique = '#oral-critique';
+  const path = base + '/platform/faculty/oral/index.html';
+  let restored = false;
+  page.on('console', (message) => {
+    if (message.text() === 'faculty oral persisted pageshow') restored = true;
+  });
+  await page.evaluateOnNewDocument((url) => {
+    if (location.href === url) window.addEventListener('pageshow', (event) => {
+      if (event.persisted) console.debug('faculty oral persisted pageshow');
+    });
+  }, path);
+  await go(page, path);
+  await page.waitForSelector(score + ':not(:disabled)', {visible: true});
+  const changedScore = points === 7 ? '1' : '7';
+  await page.select(score, changedScore);
+  await page.$eval(critique, (field) => { field.value = ''; });
+  await page.type(critique, 'Sample visit comment.');
+  assert.equal(await page.$eval(score, (control) => control.value), changedScore);
+  assert.equal(await page.$eval(critique, (field) => field.value), 'Sample visit comment.');
+  await go(page, base + '/platform/faculty/standing/index.html');
+  await page.goBack({waitUntil: 'load'});
+  await page.waitForFunction((score, critique, points, text) =>
+    Number(document.querySelector(score)?.value) === points && document.querySelector(critique)?.value === text,
+  {}, score, critique, points, sample.critique);
+  assert.equal(page.url(), path);
+  assert(restored, 'Browser Back must restore the document from the back-forward cache');
+}
+
 async function facultyWatch(page, base) {
   for (const scripts of [true, false]) {
     await page.setJavaScriptEnabled(scripts);
@@ -788,6 +852,19 @@ async function facultyWatch(page, base) {
       if (!readOnly) assert(state.locked, step);
       assert.equal(state.first, step === 'grade-submission');
       assert.equal(state.rewrite, step === 'rewrite-cycle');
+      if (!scripts && step === 'plan-course') {
+        const tour = page.url();
+        for (const selector of ['.faculty-matters a[href*="m05-dwi-meridian"]', '.faculty-action a']) {
+          const planner = await (await page.$('.demo-screen')).contentFrame();
+          const destination = await planner.$eval(selector, (link) => link.href);
+          await Promise.all([
+            page.waitForFrame((candidate) => candidate === planner && candidate.url() === destination),
+            planner.click(selector),
+          ]);
+          assert.equal(page.url(), tour);
+          await go(page, tour);
+        }
+      }
     }
   }
 }
@@ -891,6 +968,7 @@ async function run() {
     await check('Faculty planner subject and length choices and class attendance', facultyPlanning);
     await check('Faculty grading layout, keyboard scores, rewrite eligibility, cap and reload', facultyGrading);
     await check('Faculty oral scoring targets, totals, incomplete scores and reload', facultyOral);
+    await check('Browser Back restores the Faculty oral sample after a cached visit', facultyOralBack);
     await check('Faculty frames use locked Watch controls and hide chrome with and without JavaScript', facultyWatch);
     await check('feedback and rewrite at phone and desktop widths with and without JavaScript', assessmentSteps);
     await check('home entry, direct path links, and screenshots at 390 and 1280 pixels', homeEntry);

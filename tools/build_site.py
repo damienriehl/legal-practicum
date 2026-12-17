@@ -2233,7 +2233,7 @@ def build_faculty_planning(corpus, sample):
         return [(name, path + "." + name, text) for name, text in labels.items()]
 
     def matter_item(matter):
-        attrs = f' href="../../matters/{esc(matter["_slug"])}/index.html" target="_top"'
+        attrs = f' href="../../matters/{esc(matter["_slug"])}/index.html"'
         # A list item is itself an editor target, so an editable link needs a neutral item.
         if matter["id"] == sample["matter_id"]:
             label = leaf("a", "planner.halvard", ' class="eb-candidate"' + attrs)
@@ -2275,7 +2275,7 @@ def build_faculty_planning(corpus, sample):
              + leaf("p", "planner.budget") + leaf("p", "planner.stipend")
              + '<div class="faculty-action">'
              + leaf("a", "planner.budget_link",
-                    ' class="arrow-link eb-candidate" href="../../../cost-per-credit.html" target="_top"')
+                    ' class="arrow-link eb-candidate" href="../../../cost-per-credit.html"')
              + '</div></section>')
     write_faculty_page(corpus, sample, "planner", body, script="plan")
 
@@ -2413,6 +2413,17 @@ def faculty_copy(corpus, screen):
     return leaf
 
 
+def validate_faculty_templates(copy):
+    for section, name, fields in (
+        ("oral", "total", ("points", "maximum")),
+        ("grading", "window", ("redo_eligible_below",)),
+        ("grading", "cap", ("rewrite_cap",)),
+    ):
+        for field in fields:
+            if "{" + field + "}" not in copy[section][name]:
+                raise ValueError(f"faculty.json#{section}.{name} is missing the {{{field}}} field")
+
+
 def faculty_score_choices(corpus, scale):
     copy = corpus["copy"]["faculty"]["scores"]
     return [(str(n), f"scores.point_{n}", copy[f"point_{n}"])
@@ -2531,7 +2542,7 @@ def build_faculty_oral(corpus, sample):
     body += (leaf("h3", "oral.total_heading")
              + '<div class="faculty-status" data-oral-total role="status" aria-live="polite">'
              + leaf("span", "oral.total", ' class="eb-candidate" data-oral-complete',
-                    fields={"points": oral["point_total"], "maximum": maximum})
+                    fields={"points": sum(oral["sections"].values()), "maximum": maximum})
              + leaf("span", "oral.incomplete", ' class="eb-candidate" data-oral-incomplete hidden')
              + '</div>'
              + faculty_select(leaf, "oral-letter-grade", "oral.letter_grade", grades, oral["letter_grade"])
@@ -4872,6 +4883,12 @@ class _DemoPageText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.attributes = []
+
+    def handle_starttag(self, tag, attrs):
+        self.attributes.extend(value for name, value in attrs if value and (
+            name in {"aria-label", "aria-description", "aria-valuetext", "title", "alt",
+                     "label", "placeholder", "value"} or name.startswith("data-")))
 
     def handle_data(self, data):
         self.parts.append(data)
@@ -4954,7 +4971,13 @@ def check_demo_sample_leaks(corpus, *, sample=None, pages=None):
             except ValueError:
                 leaks.append(f"cannot read generated sample data in {path}")
         else:
-            targets[path] = [_demo_page_text(markup)]
+            if path.endswith(".js"):
+                targets[path] = [markup]
+            else:
+                parser = _DemoPageText()
+                parser.feed(markup)
+                parser.close()
+                targets[path] = [" ".join(parser.parts), *parser.attributes]
     if sample is not None:
         targets[DEMO_SAMPLE_REL] = list(_demo_text_values(sample))
 
@@ -5030,7 +5053,10 @@ def check_no_instructor_leaks(corpus):
             if fn in INSTRUCTOR_FILENAMES:
                 leaks.append("instructor file copied into output: "
                              + os.path.relpath(os.path.join(root, fn), OUT))
-    sample_surfaces = {DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES}
+    sample_surfaces = {
+        DEMO_ASSESSMENT_PAGE, DEMO_SAMPLE_SCRIPT, "templates/index.html", *DEMO_LOG_FRAMES,
+        "demo/faculty-plan.js", "demo/faculty-grade.js", "demo/faculty-oral.js",
+    }
     demo_pages = {rel: content for rel, content in hay
                   if rel in sample_surfaces or
                   (rel.startswith(("demo/", "faculty/")) and rel.endswith((".html", ".htm")))}
@@ -5056,6 +5082,18 @@ def clean_output():
         else:
             os.remove(path)
 
+
+def validate_demo_oral_total(sample):
+    oral = sample.get("oral_assessment")
+    sections = oral.get("sections") if isinstance(oral, dict) else None
+    if (not isinstance(sections, dict) or not sections
+            or any(type(score) is not int for score in sections.values())
+            or type(oral.get("point_total")) is not int):
+        raise ValueError("oral_assessment requires integer section scores and point_total")
+    if oral["point_total"] != sum(sections.values()):
+        raise ValueError("oral_assessment.point_total does not match the sum of the section scores")
+
+
 def main(argv):
     do_check = "--check" in argv or True   # link check always runs; --check makes it fatal
     strict = "--check" in argv
@@ -5068,6 +5106,11 @@ def main(argv):
 
     corpus = load_corpus()
     front = load_json(os.path.join(DATA, "copy", "front.json"))
+    try:
+        validate_faculty_templates(corpus["copy"]["faculty"])
+    except ValueError as exc:
+        print(f"Invalid Faculty template in {exc}")
+        return 1
     sample_path = os.path.join(DATA, DEMO_SAMPLE_REL)
     sample = assessment = sample_script = None
     if strict or os.path.exists(sample_path):
@@ -5079,6 +5122,7 @@ def main(argv):
                 print("  LEAK: " + leak)
             return 1
         try:
+            validate_demo_oral_total(sample)
             assessment = render_demo_assessment(sample, corpus["copy"]["demo"])
             sample_script = render_demo_sample_script(sample)
         except ValueError as exc:

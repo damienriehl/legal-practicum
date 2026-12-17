@@ -45,11 +45,11 @@
     return apply(enabled, true);
   }
 
-  if (embed) {
+  if (memoryOnly) {
     window.addEventListener('pageshow', function (event) {
       if (event.persisted) location.reload();
     });
-  } else if (!memoryOnly) {
+  } else {
     apply(readAndMigrate(), false);
     window.addEventListener('storage', function (event) {
       if (event.key === CANONICAL_KEY || event.key === LEGACY_KEY || event.key === null) {
