@@ -6,12 +6,13 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
+const { commentTurnstileStub } = require('../verify_demo_tour.js');
 
 const root = join(__dirname, '../..');
 const read = path => readFileSync(join(root, path), 'utf8');
 const source = read('app/demo/reviewer-comments.js');
 
-function formFixture() {
+function formFixture({ loadTurnstile = false, width = 320, appendError } = {}) {
   const document = { activeElement: null, querySelector: () => null };
   function control(props = {}) {
     const listeners = {};
@@ -27,10 +28,14 @@ function formFixture() {
   const name = control({ value: '', maxLength: 80 });
   const fields = control();
   const status = control();
-  const send = control();
+  const send = control({ disabled: true });
   const retry = control({ hidden: true });
-  const challenge = control();
-  const container = control({ contains: node => node === container || node === challenge });
+  const challenge = control({ style: {}, remove() {} });
+  const container = control({
+    clientWidth: width,
+    contains: node => node === container || node === challenge,
+    append() {},
+  });
   const controls = new Map([
     ['fieldset', fields], ['[data-comment-remaining]', control()], ['[role="status"]', status],
     ['button[type="submit"]', send], ['[data-comment-retry]', retry],
@@ -65,11 +70,27 @@ function formFixture() {
     },
   };
   window.top = window.self = window;
+  if (loadTurnstile) delete window.turnstile;
+  let script = null;
+  document.createElement = tag => tag === 'script' ? control({
+    async: true,
+    remove() { script = null; },
+  }) : challenge;
+  document.head = {
+    append(node) {
+      if (appendError) {
+        const error = appendError;
+        appendError = null;
+        throw error;
+      }
+      script = node;
+    },
+  };
 
   const timers = new Map();
   const posts = [];
   let timerId = 0;
-  runInNewContext(source, {
+  const globals = {
     window, document, matchMedia: () => control({ matches: true }),
     navigator: { onLine: true }, crypto: { randomUUID }, AbortController,
     setTimeout(callback, ms) { timers.set(++timerId, { callback, ms }); return timerId; },
@@ -80,10 +101,25 @@ function formFixture() {
         signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     },
-  });
+  };
+  runInNewContext(source, globals);
   return {
-    document, form, text, fields, status, retry, container, challenge, posts,
+    window, document, form, text, fields, status, send, retry, container, challenge, posts,
     get widget() { return widget; },
+    get script() { return script; },
+    async loadScript() {
+      assert.ok(script, 'Turnstile script was injected');
+      const current = script;
+      document.currentScript = current;
+      try {
+        runInNewContext('(' + commentTurnstileStub.toString() + ')();', { ...globals, URL });
+      } finally {
+        document.currentScript = null;
+      }
+      current.onload?.();
+      await new Promise(resolve => setImmediate(resolve));
+    },
+    finishCheck() { window.finishCommentCheck(); },
     tick(ms) {
       const entry = [...timers].find(([, timer]) => timer.ms === ms);
       assert.ok(entry, 'timer scheduled for ' + ms + ' ms');
@@ -92,6 +128,49 @@ function formFixture() {
     },
   };
 }
+
+test('the first check renders after the explicit callback from an async Turnstile script', async () => {
+  const f = formFixture({ loadTurnstile: true });
+  f.form.emit('focusin');
+  await f.loadScript();
+  f.tick(0);
+  assert.equal(f.status.textContent, 'Complete the check above to send.');
+  assert.equal(f.challenge.dataset.theme, 'light');
+  assert.equal(f.challenge.dataset.size, 'normal');
+  assert.equal(f.send.disabled, true);
+  f.finishCheck();
+  assert.equal(f.send.disabled, false);
+});
+
+test('an unsuccessful Turnstile load releases the form for retry', async (t) => {
+  for (const [name, fail, options] of [
+    ['script error', (f) => f.script.onerror()],
+    ['missing API in the callback', (f) => {
+      const onload = new URL(f.script.src).searchParams.get('onload');
+      f.window[onload]();
+    }],
+    ['script timeout', (f) => f.tick(8000)],
+    ['script insertion throws', () => {}, { appendError: new Error('Cannot append script') }],
+  ]) {
+    await t.test(name, async () => {
+      const f = formFixture({ loadTurnstile: true, ...options });
+      f.form.emit('focusin');
+      fail(f);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.status.textContent, 'The human check failed. Try again.');
+      assert.equal(f.send.disabled, true);
+      assert.equal(f.retry.hidden, false);
+      assert.equal(f.script, null);
+      assert.equal(Object.keys(f.window).some(key => key.startsWith('onloadReviewerCommentTurnstile')), false);
+      f.retry.emit('click');
+      assert.equal(f.retry.hidden, true);
+      await f.loadScript();
+      f.tick(0);
+      assert.equal(f.status.textContent, 'Complete the check above to send.');
+      assert.equal(f.retry.hidden, true);
+    });
+  }
+});
 
 test('a stalled send retains the draft and retries with the same submission identifier', async () => {
   const f = formFixture();
@@ -120,7 +199,7 @@ test('a stalled send retains the draft and retries with the same submission iden
 });
 
 test('an expired check preserves draft focus and Retry leads to the interactive check', async () => {
-  const f = formFixture();
+  const f = formFixture({ width: 280 });
   f.text.focus();
   await f.form.emit('focusin');
   f.widget.callback('token');
@@ -129,13 +208,18 @@ test('an expired check preserves draft focus and Retry leads to the interactive 
   assert.equal(f.retry.hidden, false);
   f.retry.focus();
   await f.retry.emit('click');
+  assert.equal(f.retry.hidden, true);
   assert.equal(f.widget.action, 'reviewer_comment');
+  assert.equal(f.widget.theme, 'light');
+  assert.equal(f.widget.size, 'compact');
   f.widget['before-interactive-callback']();
   assert.equal(f.status.textContent, 'Complete the check above to send.');
   assert.equal(f.document.activeElement, f.container);
   f.challenge.focus();
   f.widget['error-callback']();
   assert.equal(f.document.activeElement, f.retry);
+  assert.equal(f.retry.hidden, false);
+  assert.equal(f.container.dataset.commentWidgetSize, 'compact');
 });
 
 test('the reviewer comments link uses its own light, focus-visible banner style', () => {
