@@ -2,16 +2,16 @@
 (function () {
   'use strict';
 
-  window.SonstengSessionCheck = function ({skip = false, siteName, notice, mount, tokenAvailable = () => {}}) {
+  window.SonstengSessionCheck = function ({skip = false, siteName, notice, mount, interactiveDeadline = false, tokenAvailable = () => {}}) {
     var widgetId = null, token = '', settled = false, waiters = [], timer = null, interactive = false, timedOut = false;
     function armTimer() {
-      if (settled || interactive) return;
+      if (interactiveDeadline && (settled || interactive)) return;
       clearTimeout(timer);
-      timer = setTimeout(function () { settle(''); }, 8000);
+      if (!settled && !interactive) timer = setTimeout(function () { settle(''); }, 8000);
     }
     function settle(t) {
       clearTimeout(timer);
-      interactive = false;
+      if (interactiveDeadline) interactive = false;
       token = t || ''; settled = true;
       var w = waiters; waiters = [];
       if (w.length) token = '';
@@ -57,19 +57,21 @@
           sitekey: sk,
           action: 'session-mint',
           'data-action': 'turnstile-spin-v1',
-          'refresh-timeout': 'manual',
+          ...(interactiveDeadline ? {'refresh-timeout': 'manual', 'timeout-callback': timeout} : {
+            'after-interactive-callback': function () { interactive = false; armTimer(); }
+          }),
           callback: function (t) {
             if (timedOut) return;
+            interactive = false;
             settle(t);
             if (token) tokenAvailable();
           },
           'before-interactive-callback': function () {
-            if (timedOut || interactive) return;
+            if (interactiveDeadline && (timedOut || interactive)) return;
             interactive = true; settled = false; token = ''; clearTimeout(timer);
-            timer = setTimeout(timeout, 120000);
+            if (interactiveDeadline) timer = setTimeout(timeout, 120000);
             notice();
           },
-          'timeout-callback': timeout,
           'error-callback': function () { if (!timedOut) settle(''); return true; },
           'expired-callback': function () {
             if (timedOut) return;

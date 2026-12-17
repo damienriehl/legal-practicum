@@ -642,7 +642,15 @@
     refreshDebriefBtn();
     if (refs.chambers) { refs.chambers.remove(); refs.chambers = null; }
 
+    var draft = findTurn(draftTurnId);
+    if (cfg.tour && draft && draft.user !== text) {
+      dropTurn(draftTurnId);
+      draftTurnId = null;
+      draft = null;
+    }
     var turn_id = draftTurnId || uuid();
+    var partial = cfg.tour && draft ? draft.partial || '' : '';
+    var uncertain = cfg.tour && Boolean(draft?.uncertain);
     draftTurnId = null;
     var userNode = appendMessage('user', text);
     writePending(turn_id, text);
@@ -668,7 +676,7 @@
       if (b) { b.textContent += chunk; scrollToEnd(); }
     }
 
-    runWithRetry(body, onToken).then(function (out) {
+    runWithRetry(body, onToken, uncertain).then(function (out) {
       hideConsidering();
       if (out.ok) {
         var r = out.data;
@@ -693,45 +701,80 @@
           enableInput();
         }
       } else {
-        // A partially-streamed reply that then errored: drop the partial bubble
-        // so recovery restores a clean slate (same UX as the non-streamed error).
-        if (streamNode && streamNode.parentNode) streamNode.remove();
-        handleError(out, turn_id, text, userNode);
+        var received = streamNode?.querySelector('.msg__body')?.textContent;
+        if (cfg.tour && out.data?.error?.code === 'tour_reply_unavailable' && out.data.receipt) {
+          keepTourAnswer(turn_id, text, received || partial, out.data.receipt, streamNode);
+        } else {
+          if (cfg.tour) {
+            var rec = findTurn(turn_id);
+            rec.partial = received || partial;
+            rec.uncertain = uncertain || out.deliveryUncertain || out.data?.error?.code === 'tour_turn_pending';
+          }
+          if (streamNode && streamNode.parentNode) streamNode.remove();
+          handleError(out, turn_id, text, userNode, cfg.tour && rec.uncertain);
+        }
       }
       refreshDebriefBtn();
     });
   }
 
-  // one sequential retry, same turn_id, only on network throw or upstream_unavailable.
-  // onToken is threaded to the streaming transport; once a stream has emitted
-  // tokens (out.emitted) we never retry — that would re-render over the partial.
-  function runWithRetry(body, onToken) {
-    function attempt(n, token) {
-      return postChat(Object.assign({}, body, {session_token: token}), onToken).then(function (out) {
-        if (out.ok) return out;
-        if (out.emitted) return out; // partial already rendered — terminal
-        var code = out.data && out.data.error && out.data.error.code;
-        if (code === 'upstream_unavailable' && n === 0) { setState(S.RETRYING); return attempt(1, token); }
-        return out; // terminal, non-ok
-      }, function (err) {
-        if (n === 0) { setState(S.RETRYING); return attempt(1, token); }
-        return { ok: false, status: 0, data: { error: { code: 'network', message: (err && err.message) || 'network error' } }, network: true };
-      });
+  function keepTourAnswer(turn_id, text, partial, receipt, streamNode) {
+    var loss = window.SonstengTry.copyText('reply_unavailable');
+    var reply = partial ? partial + '\n\n' + loss : loss;
+    commitTurn(turn_id, text, Object.assign({reply: reply}, receipt));
+    if (streamNode) streamNode.querySelector('.msg__body').textContent = reply;
+    else appendMessage('assistant', reply);
+    updateCounter(receipt.turn);
+    refs.exportCard.hidden = false;
+    if (receipt.remaining === 0 || receipt.state === 'ended') {
+      setState(S.ENDED);
+      disableInput();
+      offerFreshInterview(refs.stream);
+    } else {
+      setState(S.IDLE);
+      enableInput();
+      refs.input.focus();
     }
-    if (cfg.tour) {
-      var original = body.session_token;
-      return window.SonstengTry.withTourRemint(function (token) {
-        return attempt(token === original ? 0 : 1, token);
-      }, original, renewTourSession);
-    }
-    return attempt(0, body.session_token);
   }
 
-  function handleError(out, turn_id, text, userNode) {
+  function runWithRetry(body, onToken, uncertain) {
+    function networkFailure(err) {
+      return {ok: false, status: 0, data: {error: {code: 'network', message: err?.message}}, deliveryUncertain: true};
+    }
+    function attempt(n, token) {
+      return Promise.resolve().then(function () {
+        return postChat(Object.assign({}, body, {session_token: token}), onToken);
+      }).then(function (out) {
+        if (out.ok) {
+          return typeof out.data?.reply === 'string' ? out : networkFailure();
+        }
+        var code = out.data?.error?.code;
+        if (cfg.tour) {
+          if (!out.data || code === 'network' || code === 'upstream_unavailable') out.deliveryUncertain = true;
+        } else if (!out.emitted && code === 'upstream_unavailable' && n === 0) {
+          setState(S.RETRYING);
+          return attempt(1, token);
+        }
+        return out;
+      }, function (err) {
+        if (!cfg.tour && n === 0) { setState(S.RETRYING); return attempt(1, token); }
+        return networkFailure(err);
+      });
+    }
+    var original = body.session_token;
+    if (cfg.tour && !uncertain) {
+      return window.SonstengTry.withTourRemint(function (token) {
+        return attempt(0, token);
+      }, original, renewTourSession);
+    }
+    return attempt(0, original);
+  }
+
+  function handleError(out, turn_id, text, userNode, uncertain) {
     var e = (out.data && out.data.error) || { code: 'unknown' };
     var code = e.code || 'unknown';
 
-    // recoverable — the turn did NOT commit; let the user resend on the SAME turn_id
+    // Keep the draft and its turn ID when the same question can be retried.
     function recoverable(msg) {
       if (userNode && userNode.parentNode) userNode.remove();   // remove the un-sent bubble
       markUnresolved(turn_id);
@@ -790,7 +833,7 @@
       dropTurn(turn_id);
       if (cfg.tour) {
         cappedQuestion = text;
-        showTourLimit(e.reset_at);
+        showTourLimit(e.reset_at, userNode);
         return;
       }
       if (userNode && userNode.parentNode) userNode.remove();
@@ -807,33 +850,34 @@
       disableInput();
       return;
     }
-    if (code === 'tour_reply_unavailable') {
-      discardTurn();
-      stageDirection(window.SonstengTry.copyText('reply_unavailable'));
-      setState(S.IDLE);
-      enableInput();
-      refs.input.focus();
+    if (cfg.tour && code === 'tour_turn_pending') {
+      recoverable(window.SonstengTry.copyText('turn_pending'));
       return;
     }
-    if (code === 'validation_error' || code === 'session_invalid') {
+    if (cfg.tour && code === 'session_invalid' && uncertain) {
+      recoverable(window.SonstengTry.copyText('turn_pending'));
+      return;
+    }
+    if (code === 'validation_error' || (cfg.tour && code === 'session_invalid')) {
       discardTurn();
-      refs.input.value = text;
+      if (cfg.tour) refs.input.value = text;
       if (code === 'session_invalid') {
         session = null;
         saveSession();
-        var reconnect = 'Your interview session is no longer valid. Press Send to reconnect.';
-        connectionNotice(cfg.tour ? window.SonstengTry.copyText('reconnect') : reconnect);
+        connectionNotice(window.SonstengTry.copyText('reconnect'));
       } else {
         stageDirection('That message couldn’t be sent as written. Please shorten or rephrase it and try again.');
       }
       setState(S.IDLE);
       enableInput();
-      refs.input.focus();
+      if (cfg.tour) refs.input.focus();
       return;
     }
-    if (code === 'origin_forbidden') {
+    if (code === 'origin_forbidden' || code === 'session_invalid') {
       discardTurn();
-      plainNotice('This interview can’t be reached from this address. If you’re running your own Worker, check its allowed-origins list.');
+      plainNotice(code === 'session_invalid'
+        ? 'Your interview session has expired or isn’t valid anymore. Reload this page to start a fresh session — your existing transcript stays in this tab until then.'
+        : 'This interview can’t be reached from this address. If you’re running your own Worker, check its allowed-origins list.');
       setState(S.ENDED);
       disableInput();
       return;
@@ -864,7 +908,8 @@
     scrollToEnd();
   }
 
-  function showTourLimit(resetAt) {
+  function showTourLimit(resetAt, questionNode) {
+    var wasEnded = state === S.ENDED;
     if (refs.connection) { refs.connection.remove(); refs.connection = null; }
     setState(S.CAPPED);
     disableInput();
@@ -874,10 +919,22 @@
     refs.debriefBtn.parentElement.hidden = true;
     if (!cappedQuestion && refs.input.value.trim()) {
       cappedQuestion = refs.input.value;
-      appendMessage('user', cappedQuestion);
+      questionNode = appendMessage('user', cappedQuestion);
     }
     refs.exportCard.hidden = committed().length === 0 && !cappedQuestion;
-    window.SonstengTry.renderLimit(refs.stream, resetAt);
+    window.SonstengTry.renderLimit(refs.stream, resetAt, function () {
+      questionNode?.remove();
+      refs.exportCard.hidden = committed().length === 0;
+      refs.debriefBtn.parentElement.hidden = false;
+      refs.form.hidden = false;
+      refs.input.value = cappedQuestion;
+      cappedQuestion = '';
+      setState(wasEnded ? S.ENDED : S.IDLE);
+      if (!wasEnded) enableInput();
+      refreshDebriefBtn();
+      if (wasEnded) refs.debriefBtn.focus();
+      else refs.input.focus();
+    });
     scrollToEnd();
   }
 
@@ -982,9 +1039,11 @@
     debriefUnavailable = true;
     refreshDebriefBtn();
     refs.exportCard.hidden = false;
-    var copy = window.SonstengTry.copyText;
-    var notice = plainNotice(copy('debrief_expired'));
-    var fresh = el('button', 'btn btn--ghost', copy('fresh_interview'));
+    offerFreshInterview(plainNotice(window.SonstengTry.copyText('debrief_expired')));
+  }
+
+  function offerFreshInterview(notice) {
+    var fresh = el('button', 'btn btn--ghost', window.SonstengTry.copyText('fresh_interview'));
     fresh.type = 'button';
     fresh.addEventListener('click', function () { location.reload(); });
     notice.appendChild(fresh);
@@ -1179,6 +1238,7 @@
     skip: cfg.sample || Boolean(cfg.bypass),
     siteName: meta('turnstile-sitekey'),
     mount: cfg.tour ? function () { return refs.form; } : null,
+    interactiveDeadline: cfg.tour,
     notice: function () {
       connectionNotice(cfg.tour ? window.SonstengTry.quickCheckText()
         : 'Complete the verification check (bottom right) to connect.');
@@ -1207,7 +1267,7 @@
     if (cfg.tour) connectionNotice(window.SonstengTry.quickCheckText());
     minting = turnstile.get().then(function (ts) {
       var params = [];
-      if (cfg.tour) params.push('tour=1');
+      if (cfg.tour) params.push('tour=1', 'step=interview');
       // bypass token forwarded here ONLY, and only via query — never stored, logged, or rendered
       if (cfg.bypass) params.push('bypass=' + encodeURIComponent(cfg.bypass));
       // Turnstile token (single-use, ~300s TTL) — query only, never stored/logged.
@@ -1246,9 +1306,9 @@
         return out;
       });
     }).catch(function (error) {
-      if (error.code === 'check_timeout') {
+      if (cfg.tour && error.code === 'check_timeout') {
         queuedSubmission = null;
-        connectionNotice(cfg.tour ? window.SonstengTry.copyText('check_timeout') : 'The check timed out. Try again.');
+        connectionNotice(window.SonstengTry.copyText('check_timeout'));
         return {ok: false, data: {error: {code: 'check_timeout'}}};
       }
       connectionNotice('The interview server didn’t answer. Check your connection or the API address, then press SEND to retry.');

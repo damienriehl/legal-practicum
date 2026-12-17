@@ -9,7 +9,7 @@ function room(options = {}) {
   const timers = new Map(), requests = [], notices = [], elements = new Map();
   let callbacks, nextTimer = 0, sends = 0;
   const context = {
-    cfg: {sample: false, bypass: '', ...options}, session: null, refs: {input: {value: 'draft'}},
+    cfg: {sample: false, bypass: '', ...options}, session: null, refs: {input: {value: 'draft'}, form: {appendChild(el) { elements.set(el.id, el); }}},
     state: 'IDLE', S: {IDLE: 'IDLE'}, Promise, AbortController, encodeURIComponent, URLSearchParams,
     location: {search: '?view=chat&scenario=turnstile_late'},
     meta: () => 'mock-sitekey', maxTurns: 20,
@@ -21,7 +21,7 @@ function room(options = {}) {
       head: {appendChild() {}},
       body: {appendChild(el) { elements.set(el.id, el); }}
     },
-    window: {turnstile: {render(el, opts) { callbacks = opts; if (options.interactiveAtRender) opts['before-interactive-callback'](); return 'widget'; }, reset() { callbacks['before-interactive-callback'](); }}},
+    window: {SonstengTry: {quickCheckText: () => 'Quick check', copyText: () => 'The check timed out. Try again.'}, turnstile: {render(el, opts) { callbacks = opts; if (options.interactiveAtRender) opts['before-interactive-callback'](); return 'widget'; }, reset() { callbacks['before-interactive-callback'](); }}},
     connectionNotice(text) { notices.splice(0, notices.length, text); },
     api(path, opts) {
       requests.push(path);
@@ -195,10 +195,12 @@ test('sample and bypass never render an interactive widget', async () => {
 test('shared tour URLs open an ordinary interview outside its tour frame', () => {
   const config = source.slice(source.indexOf('  var Q = new URLSearchParams'),
     source.indexOf('  /* ---------- API base resolution chain'));
-  for (const [embedded, search, expectedSample] of [
-    [false, '?embed=1&sample=1&matter=m05', false],
-    [false, '?sample=1&matter=m05', true],
-    [true, '?embed=1&sample=1&matter=m05', true],
+  for (const [embedded, search, expectedSample, expectedTour] of [
+    [false, '?embed=1&sample=1&matter=m05', false, false],
+    [false, '?sample=1&matter=m05', true, false],
+    [true, '?embed=1&sample=1&matter=m05', true, false],
+    [false, '?embed=1&tour=1&matter=m05', false, false],
+    [true, '?embed=1&tour=1&matter=m05', false, true],
   ]) {
     const context = {URLSearchParams, location: {search}, document: {documentElement: {
       classList: {contains: (name) => name === 'demo-embed' && embedded}
@@ -206,6 +208,7 @@ test('shared tour URLs open an ordinary interview outside its tour frame', () =>
     vm.runInNewContext(config, context);
     assert.equal(context.embed, embedded);
     assert.equal(context.cfg.sample, expectedSample);
+    assert.equal(context.cfg.tour, expectedTour);
   }
 });
 
@@ -255,7 +258,7 @@ test('the framed live debrief does not offer persistent practice-record storage'
 
 for (const expiry of ['watchdog', 'widget', 'render']) {
   test(`interactive ${expiry} timeout releases Send and keeps the question for deliberate retry`, async () => {
-    const r = room({interactiveAtRender: expiry === 'render'});
+    const r = room({tour: true, interactiveAtRender: expiry === 'render'});
     r.context.mintSession();
     if (expiry !== 'render') r.callbacks()['before-interactive-callback']();
     r.context.submit();
@@ -278,17 +281,21 @@ for (const expiry of ['watchdog', 'widget', 'render']) {
 
 function recoveryRoom() {
   const notices = [], removed = [], requests = [];
+  let nextId = 0;
   const refs = {
     input: {value: '', focus() { this.focused = true; }},
-    sendBtn: {}, form: {}, exportCard: {hidden: true}, stream: {},
+    sendBtn: {}, form: {}, exportCard: {hidden: true}, stream: {appendChild(control) { context.fresh = control; }},
     debriefBtn: {parentElement: {}},
   };
   const context = {
-    cfg: {tour: true, title: 'Test interview'}, embed: true, refs,
-    state: 'SENDING', S: {SENDING: 'SENDING', IDLE: 'IDLE', CAPPED: 'CAPPED', ENDED: 'ENDED'},
+    cfg: {tour: true, title: 'Test interview', client: 'Client'}, embed: true, refs,
+    Response, TextDecoder, apiBase: () => '',
+    turns: [], draftTurnId: null, uuid: () => 'generated-turn-' + ++nextId, saveTurns() {},
+    showConsidering() {}, hideConsidering() {},
+    updateCounter(turn) { context.displayedTurn = turn; },
+    state: 'SENDING', S: {SENDING: 'SENDING', RETRYING: 'RETRYING', IDLE: 'IDLE', CAPPED: 'CAPPED', ENDED: 'ENDED'},
     session: {session_token: 'interview-session'},
     dropTurn(id) { removed.push(id); },
-    markUnresolved() {},
     stageDirection(line) { notices.push(line); },
     connectionNotice(line) { notices.push(line); },
     saveSession() {},
@@ -299,14 +306,19 @@ function recoveryRoom() {
     location: {reload() { this.reloaded = true; }},
     setState(state) { context.state = state; },
     enableInput() { refs.input.disabled = false; },
-    appendMessage() {},
+    appendMessage(_, text) {
+      const body = {textContent: text};
+      return {parentNode: true, remove() { this.parentNode = null; }, querySelector: () => body};
+    },
     debriefUnavailable: false,
     disableInput() { refs.input.disabled = true; },
     refreshDebriefBtn() { refs.debriefBtn.disabled = context.debriefUnavailable; }, scrollToEnd() {},
-    committed: () => [], cappedQuestion: '',
+    committed: () => context.turns.filter(t => t.status === 'committed'), cappedQuestion: '',
     window: {SonstengTry: {
       renderLimit() {}, copyText: name => ({
-        reply_unavailable: 'That answer was already sent. Ask your next question.',
+        reply_unavailable: 'The rest of this answer was lost in transit.',
+        turn_pending: 'Still working on that question.',
+        reconnect: 'Press Send to reconnect.',
         debrief_expired: 'This interview’s debrief has expired. Copy or download your transcript.',
         fresh_interview: 'Start a fresh interview',
       })[name],
@@ -325,26 +337,57 @@ function recoveryRoom() {
   function load(start, end) {
     vm.runInContext(source.slice(source.indexOf(start), source.indexOf(end)), context);
   }
-  load('  function handleError(', '  function plainNotice(');
+  load('  function postChat(', '  function uuid(');
+  load('  function writePending(', '  function dropTurn(');
+  load('  function findTurn(', '  function plainNotice(');
   load('  function showTourLimit(', '  function copyTranscript(');
   load('  function doDebrief(', '  var TRIGGER_LABELS');
   return {context, refs, removed, notices, requests};
 }
 
-test('validation and invalid sessions restore the question and keep the interview open', () => {
+test('standalone invalid sessions end the room and retain the saved session until reload', () => {
+  const r = recoveryRoom();
+  r.context.cfg.tour = false;
+  const token = r.context.session;
+  r.context.saveSession = () => assert.fail('standalone recovery rewrote token storage');
+  r.context.handleError({data: {error: {code: 'session_invalid'}}}, 'turn', 'question', null);
+  assert.equal(r.context.session, token);
+  assert.equal(r.context.state, 'ENDED');
+  assert.equal(r.refs.input.disabled, true);
+  assert.deepEqual(r.removed, ['turn']);
+  assert.match(r.notices[0], /Reload this page to start a fresh session/);
+  r.context.submit();
+  assert.deepEqual(r.requests, []);
+});
+
+test('standalone interactive verification has no hard timeout and resumes the grace period', async () => {
+  const r = room();
+  r.context.mintSession();
+  const check = r.callbacks();
+  check['before-interactive-callback']();
+  r.tick(120000); await flush();
+  assert.ok(r.context.minting);
+  assert.equal(r.requests.length, 0);
+  assert.equal(check['refresh-timeout'], undefined);
+  assert.equal(check['timeout-callback'], undefined);
+  check['after-interactive-callback']();
+  r.tick(7999); await flush();
+  assert.equal(r.requests.length, 0);
+  r.tick(); await flush();
+  assert.deepEqual(r.requests, ['/v1/session']);
+});
+
+test('Try restores the draft on validation and clears an invalid session for reconnect', () => {
   for (const code of ['validation_error', 'session_invalid']) {
     const r = recoveryRoom();
-    const draft = 'a'.repeat(4001);
-    r.context.cfg.tour = false;
-    r.context.handleError({data: {error: {code}}}, 'turn', draft, null);
-    assert.equal(r.refs.input.value, draft);
+    r.context.handleError({data: {error: {code}}}, 'turn', 'question', null);
+    assert.equal(r.refs.input.value, 'question');
     assert.equal(r.refs.input.disabled, false);
     assert.equal(r.refs.input.focused, true);
     assert.deepEqual(r.removed, ['turn']);
     if (code === 'session_invalid') {
       assert.equal(r.context.session, null);
       assert.match(r.notices[0], /Send to reconnect/);
-      assert.doesNotMatch(r.notices[0], /reload/i);
     }
   }
 });
@@ -357,13 +400,70 @@ test('a limit during initial verification exposes the unsent question in transcr
   assert.match(r.context.transcriptMarkdown(), /An unsent question/);
 });
 
-test('a completed turn whose reply cannot be replayed prompts for the next question', () => {
+for (const partial of ['', 'Partial answer']) {
+  test(`lost final answer leaves the question and ${partial ? 'received text' : 'loss notice'} in the export`, async () => {
+    const r = recoveryRoom();
+    let posts = 0;
+    r.context.postChat = async (body, onToken) => {
+      posts++;
+      if (posts === 1) {
+        if (partial) onToken(partial);
+        return {ok: false, emitted: Boolean(partial), data: {error: {code: 'network'}}};
+      }
+      return {ok: false, data: {error: {code: 'tour_reply_unavailable'},
+        receipt: {turn: 20, remaining: 0, state: 'ended'}}};
+    };
+    r.context.send('question'); await flush();
+    r.context.send('question'); await flush();
+    assert.equal(r.context.state, 'ENDED');
+    assert.equal(r.refs.input.disabled, true);
+    assert.equal(r.refs.exportCard.hidden, false);
+    assert.equal(r.context.displayedTurn, 20);
+    assert.equal(r.context.fresh.text, 'Start a fresh interview');
+    const markdown = r.context.transcriptMarkdown();
+    assert.match(markdown, /question/);
+    if (partial) assert.match(markdown, /Partial answer/);
+    assert.match(markdown, /The rest of this answer was lost in transit\./);
+  });
+}
+
+for (const tour of [false, true]) {
+  test(`a truncated JSON success releases Send and preserves the same turn in ${tour ? 'Try' : 'standalone'}`, async () => {
+    const ids = [];
+    const r = recoveryRoom();
+    r.context.cfg.tour = tour;
+    r.context.fetch = async (_, opts) => {
+      ids.push(JSON.parse(opts.body).turn_id);
+      return new Response(ids.length === 1 ? '{"reply":' : '', {status: 200});
+    };
+    r.context.send('question'); await new Promise(setImmediate);
+    assert.equal(r.context.state, 'IDLE');
+    assert.equal(r.refs.input.value, 'question');
+    assert.equal(r.context.draftTurnId, ids[0]);
+    assert.match(r.notices.at(-1), /Try sending again/);
+    r.context.submit(); await new Promise(setImmediate);
+    assert.ok(ids.length >= 2);
+    assert.ok(ids.every(id => id === ids[0]));
+  });
+}
+
+test('a pending duplicate retains the question ID and an ambiguous expiry never remints', async () => {
   const r = recoveryRoom();
-  r.context.handleError({data: {error: {code: 'tour_reply_unavailable'}}}, 'turn', 'question', null);
-  assert.deepEqual(r.notices, ['That answer was already sent. Ask your next question.']);
-  assert.equal(r.refs.input.value, '');
-  assert.equal(r.refs.input.disabled, false);
-  assert.deepEqual(r.removed, ['turn']);
+  const ids = [];
+  r.context.postChat = async body => {
+    ids.push(body.turn_id);
+    if (ids.length === 1) throw new Error('Transport interrupted');
+    if (ids.length === 2) return {ok: false, status: 409, data: {error: {code: 'tour_turn_pending'}}};
+    return {ok: false, status: 401, data: {error: {code: 'tour_session_expired'}}};
+  };
+  r.context.send('question'); await flush();
+  assert.equal(ids.length, 1);
+  r.context.submit(); await flush();
+  assert.equal(r.context.draftTurnId, ids[0]);
+  assert.equal(r.notices.at(-1), 'Still working on that question.');
+  r.context.submit(); await flush();
+  assert.deepEqual(ids, [ids[0], ids[0], ids[0]]);
+  assert.deepEqual(r.requests, []);
 });
 
 test('a debrief from an expired interview stays on the transcript with a fresh interview action', async () => {

@@ -33,7 +33,8 @@ async function setup(t, overrides = {}, { tour = !!overrides.ANTHROPIC_API_KEY }
   const ctx = { waitUntil(task) { background.push(task); } };
   const input = { session_token: token, persona_id: personaId, matter_id: persona.matter_id, messages: [{ role: 'user', content: 'Tell me what happened.', injected: 'discard' }], byok, turn_id: 'completion-turn' };
   return { budget, env, input, background, async call(path = '/v1/chat', extra = {}) {
-    return worker.fetch(new Request(`https://worker.example.test${path}`, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...extra }) }), env, ctx);
+    const memo = tour && path === '/v1/memo-assessment' ? { request_id: crypto.randomUUID() } : {};
+    return worker.fetch(new Request(`https://worker.example.test${path}`, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, ...memo, ...extra }) }), env, ctx);
   } };
 }
 function spent(budget) { return budget.sql.exec('SELECT public_cents FROM budget WHERE id=1').toArray()[0]?.public_cents || 0; }
@@ -118,7 +119,7 @@ for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} s
   if (hosted) {
     await error(replay, 409, 'tour_reply_unavailable');
     const row = f.budget.sql.exec('SELECT last_result FROM sessions WHERE sid=?', SID).toArray()[0];
-    assert.deepEqual(JSON.parse(row.last_result), { completed: true, usage });
+    assert.deepEqual(JSON.parse(row.last_result), { completed: true, turn: 1, remaining: 19, state: 'active', usage });
   } else assert.equal((await replay.json()).reply, 'Hello client');
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(sentModels, [hosted ? 'claude-haiku-5-5' : 'gpt-6-luna']);
@@ -603,7 +604,7 @@ test('tour mint checks the bot challenge and both ceilings even with a valid byp
   for (let i = 0; i < 20; i++) assert.equal((await mint('tour=1&bypass=fixture-professor&cf_ts=passed')).status, 200);
   await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed'), 429, 'rate_limited');
   assert.equal((await mint('tour=1&bypass=fixture-professor&cf_ts=passed', 'ip-b')).status, 200);
-  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed', 'ip-c'), 429, 'rate_limited');
+  await error(await mint('tour=1&bypass=fixture-professor&cf_ts=passed', 'ip-c'), 429, 'cap_exceeded');
   const ordinary = await mint('bypass=fixture-professor', 'ip-c');
   assert.equal(ordinary.status, 200);
   assert.equal((await verifySession(SECRET, (await ordinary.json()).session_token)).tour, undefined);
@@ -992,4 +993,60 @@ for (const mode of ['chat', 'evaluator']) test(`hosted ${mode} warns when report
   });
   assert.equal(response.status, 200);
   assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [['hosted_prompt_bound_exceeded']]);
+});
+
+test('the final tour turn has a distinct pending duplicate before it settles', async t => {
+  const f = await setup(t, {ANTHROPIC_API_KEY: 'hosted-fixture', MAX_TURNS: '1'});
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    started.resolve();
+    await finish.promise;
+    return upstream('Final answer', true);
+  });
+  const first = f.call('/v1/chat', {byok: null});
+  try {
+    await started.promise;
+    await error(await f.call('/v1/chat', {byok: null}), 409, 'tour_turn_pending');
+  } finally {
+    finish.resolve();
+  }
+  assert.equal((await first).status, 200);
+  assert.equal(transport.mock.callCount(), 1);
+});
+
+test('a tour memo ID fences pending and settled copies across sessions without storing content', async t => {
+  const f = await setup(t, {ANTHROPIC_API_KEY: 'hosted-fixture'});
+  const replacement = await mintSession(SECRET, {tour: true});
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    if (transport.mock.callCount() === 0) {
+      started.resolve();
+      await finish.promise;
+    }
+    return upstream(JSON.stringify(memoCard()), true);
+  });
+  const input = {byok: null, deliverable_text: submission, request_id: crypto.randomUUID()};
+  const send = extra => f.call('/v1/memo-assessment', {...input, ...extra});
+  const first = send();
+  try {
+    await started.promise;
+    const duplicate = await send({session_token: replacement.token});
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(await duplicate.json(), {
+      error: {code: 'tour_feedback_pending', message: 'This memo is still being read.'},
+      receipt: {state: 'pending'},
+    });
+  } finally {
+    finish.resolve();
+  }
+  assert.equal((await first).status, 200);
+  const replay = await send({session_token: replacement.token});
+  assert.equal(replay.status, 409);
+  const payload = await replay.json();
+  assert.equal(payload.error.code, 'tour_feedback_unavailable');
+  assert.deepEqual(payload.receipt, {state: 'completed'});
+  assert.doesNotMatch(JSON.stringify(f.budget.sql.exec('SELECT * FROM tour_feedback_requests').toArray()), /Evidence for|supports this score/);
+  assert.equal(transport.mock.callCount(), 1);
+  assert.equal((await send({request_id: crypto.randomUUID(), deliverable_text: submission + ' Revised.'})).status, 200);
+  assert.equal(transport.mock.callCount(), 2);
 });

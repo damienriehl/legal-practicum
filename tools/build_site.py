@@ -2212,7 +2212,7 @@ def build_demo(corpus, front):
 
             body += f'<nav class="demo-controls" aria-label="{nav_label}">' + controls()
             if can_try:
-                availability = f' data-try-api="{esc(api_origin)}"' if live_ai else ""
+                availability = f' data-try-api="{esc(api_origin)}" data-try-step="{mode}"' if live_ai else ""
                 hidden = " hidden" if live_ai else ""
                 body += f'<div class="demo-try-controls" data-try-controls{availability}>'
                 body += leaf("a", "try_mode.open",
@@ -2223,12 +2223,16 @@ def build_demo(corpus, front):
                     body += '<p role="status" aria-live="polite" data-try-status></p>'
                     body += leaf("a", "try_mode.recorded",
                                  ' class="btn btn--ghost eb-candidate" href="index.html" data-try-recorded hidden')
+                    body += leaf("button", "try_mode.refresh",
+                                 ' class="btn btn--ghost eb-candidate" type="button" data-try-refresh hidden')
                     body += leaf("p", "try_mode.limit", " data-try-limit-copy hidden", fields={})
                     quick_check = "quick_check_feedback" if mode == "feedback" else "quick_check"
                     body += leaf("p", f"try_mode.{quick_check}", " data-try-quick-copy hidden")
                     live_copy = ["check_timeout"]
                     if mode == "interview":
-                        live_copy += ["reply_unavailable", "reconnect", "debrief_expired", "fresh_interview"]
+                        live_copy += ["reply_unavailable", "turn_pending", "reconnect", "debrief_expired", "fresh_interview"]
+                    else:
+                        live_copy += ["feedback_slow", "feedback_read"]
                     for name in live_copy:
                         body += leaf("p", f"try_mode.{name}", f' data-try-copy="{name}" hidden')
                 body += '</div>'

@@ -112,7 +112,7 @@ test("Worker endpoints, refusals, upstream failures, streaming and logs keep cre
   async function request(path, { method = "GET", body, headers = {} } = {}) {
     const response = await worker.fetch(new Request("https://worker.example.test" + path, {
       method, headers: { Origin: ORIGIN, ...headers },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? JSON.stringify(path === "/v1/memo-assessment" ? { ...body, request_id: crypto.randomUUID() } : body) : undefined,
     }), env, {});
     const text = await response.text();
     checkClean(text, path + " body");

@@ -233,14 +233,15 @@ supervised `damienadmin` acts documented in Packet A2.
 Send a request with an `Origin` in the public `ALLOWED_ORIGINS` list. Missing
 or unmatched origins receive 403 without CORS headers.
 
-The 200 JSON body has exactly two boolean fields.
+The optional `step` query selects `interview` or `feedback` and defaults to
+`feedback`. The 200 JSON body has exactly two boolean fields.
 
-- `hosted` is true when hosted credentials, a priced feedback model, both valid
-  caps, and Turnstile verification are configured.
-- `limit_reached` is true when the public pool or combined allowance cannot
-  cover the largest single tour reservation, a feedback call with a memo at
-  the input limit. The calculation includes outstanding holds and charges
-  that may apply today. When hosted mode is unavailable, this field is false.
+- `hosted` is true when the selected step has a priced model and hosted
+  credentials, valid caps, and Turnstile verification are configured.
+- `limit_reached` is true when the global daily mint ceiling is exhausted
+  or the public or combined allowance cannot cover the tour admission
+  reserve for the selected step's model. The calculation includes relevant
+  holds and charges. When hosted mode is unavailable, this field is false.
 
 Every status response uses `Cache-Control: no-store`. Status reads leave the
 ledger unchanged. Each live request still has to fit its own reservation
@@ -255,7 +256,8 @@ Mint a signed, stateless session token.
 
 **Query:** `?tour=1` (optional). A tour mint always requires successful Turnstile
 verification and counts toward both the per-IP and global mint ceilings. The
-tour claim authorizes hosted calls through the end of its signed UTC mint day.
+optional `step` query selects the model validated before minting and defaults
+to `feedback`. The tour claim authorizes hosted calls through the end of its signed UTC mint day.
 If the verified tour cannot start because the hosted limit is reached, minting
 returns `429 cap_exceeded` with the next midnight UTC in `error.reset_at`.
 
@@ -300,9 +302,11 @@ One interview turn (user message + client reply).
 - `messages`: `role` ∈ `user|assistant`, `content` a string. Server caps: per
   message ≤4000 chars, ≤60 messages, ≤24000 total chars (else `validation_error`).
 - `turn_id` deduplicates retries of the most recent turn. Ordinary sessions
-  return the stored result after that turn settles. Tour sessions record
-  completion and usage only and return `409 tour_reply_unavailable` on a
-  settled duplicate. Neither response bills again.
+  return the stored result after that turn settles. Tour sessions return
+  `409 tour_turn_pending` while the turn is in progress. A settled duplicate
+  returns `409 tour_reply_unavailable` with a text-free `receipt` containing
+  completion, turn, remaining turns, state, and usage. Duplicates do not bill
+  again.
 
 **200:**
 ```json
@@ -399,6 +403,11 @@ A true multi-provider panel is explicit and closed:
 - A tour session uses one hosted Sonnet grader and returns `reduced_assurance`.
   It accepts neither `byok` nor `byok_panel`. The response omits
   `assessment_audit_id`, and the Worker does not write an audit record.
+  Send a version 4 UUID as `request_id` and reuse it for retries of that memo,
+  including across a renewed session. The Worker stores the ID and outcome
+  state. A duplicate returns a text-free `receipt.state` with
+  `409 tour_feedback_pending` while in progress or
+  `409 tour_feedback_unavailable` after completion or failure.
 - An ordinary session with a single BYOK credential still runs one grader and
   records an audit. An explicit panel retains its multi-provider behavior.
 - Hosted and BYOK requests share an atomic per-session/day request cap. The
@@ -619,7 +628,7 @@ proxy. **Uniform 404 for BOTH a missing doc AND insufficient scope** (no oracle)
 
 ## Assessment signer review (Access-authenticated `damienadmin`)
 
-Every successful `POST /v1/memo-assessment` writes a reconstructable audit record
+Every successful ordinary `POST /v1/memo-assessment` writes a reconstructable audit record
 before returning. The response includes `assessment_audit_id`; persistence keeps
 the submitted evidence, derived 1–7 section result, provider/config/instrument
 provenance, summative blockers, and a declared retention period (30 days by

@@ -18,6 +18,9 @@ export const ERROR_CODES = new Set([
   "session_invalid",
   "tour_session_expired",
   "tour_reply_unavailable",
+  "tour_turn_pending",
+  "tour_feedback_pending",
+  "tour_feedback_unavailable",
   "no_hosted_key",
 ]);
 
@@ -39,7 +42,7 @@ export function errorEnvelope(code, message, status, extra = {}) {
   if (IN_CHARACTER[code]) err.in_character = IN_CHARACTER[code];
   if (extra.in_character) err.in_character = extra.in_character;
   if (extra.reset_at) err.reset_at = extra.reset_at;
-  return json({ error: err }, status);
+  return json(extra.receipt ? { error: err, receipt: extra.receipt } : { error: err }, status);
 }
 
 export const MODEL_REFUSAL_MESSAGE = "The AI could not respond to this request. Try rephrasing it.";

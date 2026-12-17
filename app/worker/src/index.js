@@ -117,29 +117,41 @@ function upstreamFailureResponse(up, result, ev, metadata = {}) {
   return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
 }
 
-const memoReservationByModel = new Map();
+const tourReservationByModel = new Map();
 
-function tourAvailability(budget, pool, feedback) {
-  let reserveCents = memoReservationByModel.get(feedback.model);
+function tourUpstream(url, env) {
+  const task = url.searchParams.get("step") ?? "feedback";
+  if (task !== "interview" && task !== "feedback") {
+    return { ok: false, code: "validation_error", message: "Unknown demo step.", status: 400 };
+  }
+  return resolveUpstream(env, null, { tour: true, day: utcDay(), task });
+}
+
+function tourAvailability(budget, pool, upstream, maxSessionsPerDay) {
+  // Size a conservative admission reserve against the requested step's model.
+  // The maximum escaped memo and rubric provide headroom for a live session.
+  let reserveCents = tourReservationByModel.get(upstream.model);
   if (reserveCents === undefined) {
     const prompt = buildMemoScorecardPrompt(bundle.memo_scorecard_template, {
       instrument: bundle.assessment_instrument,
       // One UTF-16 code unit can expand to six bytes when JSON-escaped.
       submission: "\0".repeat(MEMO_ASSESSMENT_MAX_CHARS),
     });
-    const request = buildHostedEvaluationRequest(feedback, prompt, MEMO_GRADER_MAX_TOKENS);
+    const request = buildHostedEvaluationRequest(upstream, prompt, MEMO_GRADER_MAX_TOKENS);
     reserveCents = Math.max(1, worstCaseReserveCents(
-      feedback.model, hostedInputTokenUpperBound(request.body), MEMO_GRADER_MAX_TOKENS,
+      upstream.model, hostedInputTokenUpperBound(request.body), MEMO_GRADER_MAX_TOKENS,
     ));
-    memoReservationByModel.set(feedback.model, reserveCents);
+    tourReservationByModel.set(upstream.model, reserveCents);
   }
-  return budget.hostedAvailability({ ...feedback.caps, pool, reserveCents });
+  return budget.hostedAvailability({ ...upstream.caps, pool, reserveCents, maxSessionsPerDay });
 }
 
-async function handleDemoStatus(env) {
-  const feedback = resolveUpstream(env, null, { tour: true, day: utcDay(), task: "feedback" });
-  const hosted = Boolean(feedback.ok && turnstileEnabled(env) && env.TURNSTILE_SECRET);
-  const availability = hosted ? await tourAvailability(budgetStub(env), "public", feedback) : null;
+async function handleDemoStatus(url, env) {
+  const upstream = tourUpstream(url, env);
+  const hosted = Boolean(upstream.ok && turnstileEnabled(env) && env.TURNSTILE_SECRET);
+  const availability = hosted
+    ? await tourAvailability(budgetStub(env), "public", upstream, capsFor(env).maxSessionsPerDay)
+    : null;
   return json({ hosted, limit_reached: availability?.reason === "cap_exceeded" });
 }
 
@@ -166,17 +178,18 @@ async function handleSession(request, env, origin) {
   const stub = budgetStub(env);
   const pool = isDemo ? "demo" : "public";
   if (tour) {
-    const feedback = resolveUpstream(env, null, { tour, day: utcDay(), task: "feedback" });
-    if (!feedback.ok) return errorEnvelope(feedback.code, feedback.message, feedback.status);
-    const availability = await tourAvailability(stub, pool, feedback);
+    const upstream = tourUpstream(url, env);
+    if (!upstream.ok) return errorEnvelope(upstream.code, upstream.message, upstream.status);
+    const availability = await tourAvailability(stub, pool, upstream, caps.maxSessionsPerDay);
     if (availability.reason === "cap_exceeded") return hostedLimitResponse(availability.resetAt);
   }
   const mint = await stub.mint(ipHash, {
     maxSessionsPerDay: caps.maxSessionsPerDay,
     perIpCeiling: PER_IP_MINT_CEILING,
-    bypass: isDemo && !tour,
+    bypass: isDemo && !tour, tour,
   });
   if (!mint.ok) {
+    if (mint.reason === "cap_exceeded") return hostedLimitResponse(mint.resetAt);
     logMeta({ ev: "mint_denied", ipHash, reason: mint.reason });
     return errorEnvelope("rate_limited", "Too many sessions have been started today. Please try again later.", 429);
   }
@@ -283,7 +296,12 @@ async function handleChat(request, env, ctx) {
 
   if (pre.ok && pre.replay === true) {
     if (session.tour === true) {
-      return errorEnvelope("tour_reply_unavailable", "That answer was already sent. Ask your next question.", 409);
+      // Older receipts omit turn metadata. Whitelist the replay fields.
+      const turn = pre.result.turn ?? pre.turn;
+      const remaining = pre.result.remaining ?? pre.remaining;
+      const state = pre.result.state ?? (remaining === 0 ? "ended" : turn >= WARNING_TURN ? "warning" : "active");
+      const receipt = { completed: true, turn, remaining, state, usage: pre.result.usage };
+      return errorEnvelope("tour_reply_unavailable", "That answer was already sent.", 409, { receipt });
     }
     return json(pre.result);
   }
@@ -291,7 +309,7 @@ async function handleChat(request, env, ctx) {
     if (pre.reason === "turn_limit")
       return errorEnvelope("turn_limit", "This interview has reached its turn limit.", 429);
     if (pre.reason === "duplicate")
-      return errorEnvelope("validation_error", "A request for this turn is already in progress.", 409);
+      return errorEnvelope(session.tour ? "tour_turn_pending" : "validation_error", "A request for this turn is already in progress.", 409);
     if (pre.reason === TOUR_SESSION_EXPIRED.code) {
       return errorEnvelope(TOUR_SESSION_EXPIRED.code, TOUR_SESSION_EXPIRED.message, TOUR_SESSION_EXPIRED.status);
     }
@@ -317,7 +335,9 @@ async function handleChat(request, env, ctx) {
   });
 
   const settle = async (payload, usage, retainReserve, completedDay) => {
-    const receipt = session.tour === true ? { completed: true, usage: payload.usage } : payload;
+    const receipt = session.tour === true
+      ? { completed: true, turn, remaining: pre.remaining, state, usage: payload.usage }
+      : payload;
     const settled = await reconcileBudgetTransition(() => stub.settle(
       session.sid, up.skipBudget ? null : usage, admissionId, receipt, up.model, retainReserve, completedDay,
       unknownBillingUntil,
@@ -547,6 +567,12 @@ async function handleMemoAssessment(request, env, origin) {
     );
   }
 
+  const requestId = session.tour ? body.request_id : undefined;
+  if (session.tour && (typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId))) {
+    return errorEnvelope("validation_error", "A demo feedback request ID is required.", 400);
+  }
+
   const panel = resolvePanelUpstreams(env, {
     byok: body.byok, byokPanel: body.byok_panel, tour: session.tour, day: session.d,
   });
@@ -554,45 +580,57 @@ async function handleMemoAssessment(request, env, origin) {
 
   const caps = capsFor(env);
   const stub = budgetStub(env);
-  const assessmentClaim = await stub.claimAssessmentRequest(
-    session.sid,
-    caps.maxAssessmentsPerSessionDay
-  );
+  const assessmentClaim = await stub.claimAssessmentRequest(session.sid, caps.maxAssessmentsPerSessionDay, requestId);
   if (!assessmentClaim.ok) {
+    const receipt = assessmentClaim.receipt;
+    if (receipt) {
+      return receipt.state === "pending"
+        ? errorEnvelope("tour_feedback_pending", "This memo is still being read.", 409, { receipt })
+        : errorEnvelope("tour_feedback_unavailable", "This memo was already submitted.", 409, { receipt });
+    }
     logMeta({ ev: "memo_assessment_rate_limited", reason: assessmentClaim.reason });
-    return errorEnvelope(
-      "rate_limited",
-      "This session has reached the daily memo assessment limit.",
-      429
-    );
+    return errorEnvelope("rate_limited", "This session has reached the daily memo assessment limit.", 429);
   }
-  const run = await runFormativeMemoPanel({
-    submission,
-    instrument: bundle.assessment_instrument,
-    thresholdConfig: thresholdResolution.config,
-    scorecardTemplate: bundle.memo_scorecard_template,
-    graders: panel.graders,
-    complete: ({ grader, prompt, maxTokens, jsonMode }) => completeEvaluation(
-      stub, session, grader, prompt, maxTokens, jsonMode, grader.skipBudget ? undefined : 1,
-    ),
-  });
-  if (!run.ok && run.kind === "upstream") {
-    return upstreamFailureResponse(run.grader, run.upstreamResult, "memo_assessment_upstream_fail");
-  }
-  if (!run.ok) {
-    logMeta({ ev: "memo_assessment_invalid" });
-    return errorEnvelope("validation_error", "The memo assessment could not be generated. Please try again.", 502);
-  }
-
-  const blockers = new Set(run.result.summative_blockers || []);
-  if (run.result.assessment_use !== "formative" || run.result.summative_eligible !== false ||
-      !SUMMATIVE_BLOCKERS.every((blocker) => blockers.has(blocker))) {
-    logMeta({ ev: "memo_assessment_safety_contract_failed" });
-    return errorEnvelope("validation_error", "The memo assessment safety contract failed.", 502);
-  }
-
   const credentials = [env.ANTHROPIC_API_KEY, body.session_token, ...panel.graders.map((grader) => grader.apiKey)];
-  const assessment = scrubModelValue(run.result, ...credentials);
+  let assessment;
+  let outcome = "failed";
+  try {
+    const run = await runFormativeMemoPanel({
+      submission,
+      instrument: bundle.assessment_instrument,
+      thresholdConfig: thresholdResolution.config,
+      scorecardTemplate: bundle.memo_scorecard_template,
+      graders: panel.graders,
+      complete: ({ grader, prompt, maxTokens, jsonMode }) => completeEvaluation(
+        stub, session, grader, prompt, maxTokens, jsonMode, grader.skipBudget ? undefined : 1,
+      ),
+    });
+    if (!run.ok && run.kind === "upstream") {
+      if (run.upstreamResult.kind === "cap" || run.upstreamResult.kind === TOUR_SESSION_EXPIRED.code) outcome = null;
+      return upstreamFailureResponse(run.grader, run.upstreamResult, "memo_assessment_upstream_fail");
+    }
+    if (!run.ok) {
+      logMeta({ ev: "memo_assessment_invalid" });
+      return errorEnvelope("validation_error", "The memo assessment could not be generated. Please try again.", 502);
+    }
+
+    const blockers = new Set(run.result.summative_blockers || []);
+    if (run.result.assessment_use !== "formative" || run.result.summative_eligible !== false ||
+        !SUMMATIVE_BLOCKERS.every((blocker) => blockers.has(blocker))) {
+      logMeta({ ev: "memo_assessment_safety_contract_failed" });
+      return errorEnvelope("validation_error", "The memo assessment safety contract failed.", 502);
+    }
+
+    assessment = scrubModelValue(run.result, ...credentials);
+    outcome = "completed";
+  } finally {
+    if (requestId) {
+      // An unconfirmed outcome leaves the pending fence in place.
+      // Releasing a rejected admission is conditional and must run only once.
+      if (outcome === null) await stub.finishTourAssessment(requestId, null);
+      else await reconcileBudgetTransition(() => stub.finishTourAssessment(requestId, outcome));
+    }
+  }
   if (session.tour === true) return json({ assessment });
 
   // Persist the redacted evidence and result before returning a reviewable assessment.
@@ -614,8 +652,8 @@ async function handleMemoAssessment(request, env, origin) {
   logMeta({
     ev: "memo_assessment_ok",
     pool: session.p,
-    assurance: run.result.assurance,
-    providers: run.result.providers.map((provider) => provider.provider).join(","),
+    assurance: assessment.assurance,
+    providers: assessment.providers.map((provider) => provider.provider).join(","),
   });
   return json({ assessment, assessment_audit_id: audit.assessment_audit_id });
 }
@@ -717,7 +755,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/session") {
         response = await handleSession(request, env, origin);
       } else if (request.method === "GET" && statusPath) {
-        response = await handleDemoStatus(env);
+        response = await handleDemoStatus(url, env);
       } else if (request.method === "POST" && url.pathname === "/v1/reviewer-comments") {
         response = await reviewerCommentEndpoint(request, env, origin);
       } else if (request.method === "POST" && url.pathname === "/v1/chat") {

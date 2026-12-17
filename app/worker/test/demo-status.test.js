@@ -22,8 +22,9 @@ function request(from = origin, path = "/v1/demo-status", method = "GET") {
   return new Request("https://worker.example.test" + path, { method, headers });
 }
 
-async function status(settings, expected) {
-  const response = await worker.fetch(request(), settings);
+async function status(settings, expected, step) {
+  const path = step ? '/v1/demo-status?step=' + step : '/v1/demo-status';
+  const response = await worker.fetch(request(origin, path), settings);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
   assert.match(response.headers.get("Vary"), /\bOrigin\b/i);
@@ -181,7 +182,7 @@ test("status and verified mint leave room for the biggest feedback reservation",
 
 for (const tour of [true, false]) {
   test(`chat with a quoted question ${tour ? "stores only a completion receipt" : "replays the original reply"}`, async t => {
-    const settings = await budgetEnv(t);
+    const settings = {...await budgetEnv(t), MAX_TURNS: '1'};
     const { token, sid } = await mintSession(settings.SESSION_SIGNING_KEY, { tour });
     const question = "Was the door unlocked?";
     const quote = `You asked: "${question}"`;
@@ -206,13 +207,44 @@ for (const tour of [true, false]) {
     const duplicate = await run();
     if (tour) {
       assert.doesNotMatch(JSON.stringify(stored), /door unlocked/);
-      assert.deepEqual(JSON.parse(stored.last_result), { completed: true, usage: answer.usage });
+      assert.deepEqual(JSON.parse(stored.last_result), { completed: true, turn: 1, remaining: 0, state: 'ended', usage: answer.usage });
       assert.equal(duplicate.status, 409);
-      assert.equal((await duplicate.json()).error.code, "tour_reply_unavailable");
+      const replay = await duplicate.json();
+      assert.equal(replay.error.code, "tour_reply_unavailable");
+      assert.deepEqual(replay.receipt, JSON.parse(stored.last_result));
+      assert.doesNotMatch(JSON.stringify(replay), /door unlocked/);
     } else {
       assert.equal(duplicate.status, 200);
       assert.deepEqual(await duplicate.json(), answer);
     }
     assert.equal(provider.mock.callCount(), 1);
+  });
+}
+
+test('the global mint ceiling limits both steps even with a full spending allowance', async t => {
+  const settings = {...await budgetEnv(t), MAX_SESSIONS_PER_DAY: '1'};
+  t.mock.method(globalThis, 'fetch', async () => Response.json({success: true}));
+  const mint = step => worker.fetch(request(origin, '/v1/session?tour=1&cf_ts=fixture&step=' + step), settings);
+  assert.equal((await mint('interview')).status, 200);
+  for (const step of ['interview', 'feedback']) {
+    await status(settings, {hosted: true, limit_reached: true}, step);
+    const response = await mint(step);
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).error.code, 'cap_exceeded');
+  }
+});
+
+for (const [field, available, unavailable] of [
+  ['HOSTED_FEEDBACK_MODEL', 'interview', 'feedback'],
+  ['HOSTED_INTERVIEW_MODEL', 'feedback', 'interview'],
+]) {
+  test(`status and mint isolate a broken ${unavailable} model`, async t => {
+    const settings = {...await budgetEnv(t), [field]: 'unpriced-fixture'};
+    t.mock.method(globalThis, 'fetch', async () => Response.json({success: true}));
+    const mint = step => worker.fetch(request(origin, '/v1/session?tour=1&cf_ts=fixture&step=' + step), settings);
+    await status(settings, {hosted: true, limit_reached: false}, available);
+    await status(settings, {hosted: false, limit_reached: false}, unavailable);
+    assert.equal((await mint(available)).status, 200);
+    assert.equal((await mint(unavailable)).status, 503);
   });
 }

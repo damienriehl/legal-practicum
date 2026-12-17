@@ -31,10 +31,13 @@ function feedback(send) {
   };
   const context = {
     window: {
-      SonstengTry: {quickCheckText: () => 'Quick check', withTourRemint: require('../../app/demo/try.js').withTourRemint},
+      SonstengTry: {quickCheckText: () => 'Quick check', copyText: name => ({
+        feedback_slow: 'This is taking longer than usual. Still working.',
+        feedback_read: 'That memo was already read. Change it to get new feedback.',
+      })[name], withTourRemint: require('../../app/demo/try.js').withTourRemint},
       SonstengSessionCheck: () => ({init() {}, get: async () => 'verification'}),
     },
-    location: {search: '?tour=1'}, URLSearchParams, AbortController, AbortSignal,
+    location: {search: '?tour=1'}, URLSearchParams, AbortController, AbortSignal, crypto: require("node:crypto").webcrypto,
     document: {
       documentElement: {classList: {contains: () => true, add() {}}},
       addEventListener(_, fn) { fn(); },
@@ -59,28 +62,49 @@ function feedback(send) {
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 const success = () => ({ok: true, json: async () => ({assessment: {headings: []}})});
 
-test('feedback times out while parsing and waits for a deliberate retry with the memo intact', async () => {
-  let parse, posts = 0;
-  const r = feedback(() => ++posts === 1 ? {ok: true, json: () => new Promise(resolve => { parse = resolve; })} : success());
+test('feedback stays locked and renders the original result after the slow notice during parsing', async () => {
+  let parse;
+  const r = feedback(() => ({ok: true, json: () => new Promise(resolve => { parse = resolve; })}));
   const waiting = r.form.submit(); await flush();
   assert.equal(r.status.textContent, 'Reading your memo.');
   assert.equal(typeof parse, 'function');
-  assert.equal(r.submit.disabled, true);
   const timers = [...r.timers.values()];
   assert.deepEqual(timers.map(timer => timer.ms), [90000]);
   timers[0].fn();
-  await waiting;
-  assert.equal(r.requests[0].signal.aborted, true);
+  await flush();
+  assert.equal(r.status.textContent, 'This is taking longer than usual. Still working.');
+  assert.equal(r.submit.disabled, true);
   assert.equal(r.input.value, 'My memo');
-  assert.equal(r.status.textContent, 'Your memo couldn’t be read.');
-  assert.equal(r.submit.disabled, false);
-  assert.equal(posts, 1);
   await r.form.submit();
-  parse({assessment: {headings: []}}); await flush();
-  assert.equal(posts, 2);
+  assert.equal(r.requests.length, 1);
+  parse({assessment: {headings: []}});
+  await waiting;
   assert.equal(r.status.textContent, '');
   assert.equal(r.result.hidden, false);
   assert.equal(r.timers.size, 0);
+});
+
+test('feedback retries use a stable ID for the same memo and recognize a text-free outcome', async () => {
+  let posts = 0;
+  const r = feedback(() => {
+    if (++posts === 1) throw new Error('Response lost');
+    if (posts === 2) return {ok: false, status: 409, json: async () => ({
+      error: {code: 'tour_feedback_unavailable'}, receipt: {state: 'completed'},
+    })};
+    return success();
+  });
+  await r.form.submit();
+  await r.form.submit();
+  assert.equal(r.status.textContent, 'That memo was already read. Change it to get new feedback.');
+  r.input.value = 'Edited memo';
+  await r.form.submit();
+  r.input.value = 'My memo';
+  await r.form.submit();
+  const ids = r.requests.map(request => JSON.parse(request.body).request_id);
+  assert.ok(ids[0]);
+  assert.equal(ids[0], ids[1]);
+  assert.notEqual(ids[0], ids[2]);
+  assert.equal(ids[0], ids[3]);
 });
 
 test('feedback restores submit focus after failure and scrolls the focused result into view', async () => {

@@ -30,12 +30,14 @@
     let session;
     let pendingMint;
     let capped = false;
+    const requestIds = new Map();
 
     function announceCheck() {
       checking.textContent = tour.quickCheckText();
     }
     const check = window.SonstengSessionCheck({
       siteName: meta('turnstile-sitekey'),
+      interactiveDeadline: true,
       notice: announceCheck,
       mount: () => panel.querySelector('[data-feedback-widget]'),
       tokenAvailable() {
@@ -45,20 +47,24 @@
       },
     });
 
-    async function request(path, options, timeoutMs) {
+    async function request(path, options) {
+      const response = await fetch(api + path, {
+        cache: 'no-store', credentials: 'omit', ...options,
+      });
+      return {ok: response.ok, status: response.status, data: await response.json()};
+    }
+
+    async function requestSession(path) {
       const controller = new AbortController();
       let timer;
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(new Error());
-        }, timeoutMs);
+        }, 15000);
       });
-      const response = fetch(api + path, {
-        cache: 'no-store', credentials: 'omit', ...options, signal: controller.signal,
-      }).then(async res => ({ok: res.ok, status: res.status, data: await res.json()}));
       try {
-        return await Promise.race([response, deadline]);
+        return await Promise.race([request(path, {method: 'GET', signal: controller.signal}), deadline]);
       } finally {
         clearTimeout(timer);
       }
@@ -72,9 +78,9 @@
       status.textContent = '';
       pendingMint = (async () => {
         const token = await check.get();
-        const params = new URLSearchParams({tour: '1'});
+        const params = new URLSearchParams({tour: '1', step: 'feedback'});
         if (token) params.set('cf_ts', token);
-        const out = await request('/v1/session?' + params, {method: 'GET'}, 15000);
+        const out = await requestSession('/v1/session?' + params);
         if (!out.ok || !out.data?.session_token) throw out;
         session = out.data;
         return session;
@@ -94,7 +100,16 @@
         input.disabled = true;
         submit.disabled = true;
         status.textContent = '';
-        tour.renderLimit(panel, error.reset_at);
+        tour.renderLimit(panel, error.reset_at, () => {
+          capped = false;
+          input.disabled = false;
+          submit.disabled = false;
+          submit.focus();
+        });
+      } else if (error?.code === 'tour_feedback_pending') {
+        status.textContent = tour.copyText('feedback_slow');
+      } else if (error?.code === 'tour_feedback_unavailable' && out.data.receipt?.state === 'completed') {
+        status.textContent = tour.copyText('feedback_read');
       } else if (out?.code === 'check_timeout') {
         status.textContent = tour.copyText('check_timeout');
       } else {
@@ -141,12 +156,19 @@
       submit.disabled = true;
       try {
         const active = await mintSession();
-        const send = token => {
+        if (!requestIds.has(text)) requestIds.set(text, crypto.randomUUID());
+        const requestId = requestIds.get(text);
+        const send = async token => {
           status.textContent = progressText;
-          return request('/v1/memo-assessment', {
-            method: 'POST', headers: {'content-type': 'application/json'},
-            body: JSON.stringify({session_token: token, deliverable_text: text}),
-          }, 90000);
+          const slow = setTimeout(() => { status.textContent = tour.copyText('feedback_slow'); }, 90000);
+          try {
+            return await request('/v1/memo-assessment', {
+              method: 'POST', headers: {'content-type': 'application/json'},
+              body: JSON.stringify({session_token: token, deliverable_text: text, request_id: requestId}),
+            });
+          } finally {
+            clearTimeout(slow);
+          }
         };
         const response = await tour.withTourRemint(send, active.session_token, renewSession);
         if (!response.ok) throw response;

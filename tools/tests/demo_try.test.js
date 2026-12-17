@@ -47,12 +47,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const tourScript = fs.readFileSync(require.resolve('../../app/demo/tour.js'), 'utf8');
 
-function navigation(search = '') {
+function navigation(search = '', hosted = false) {
   const url = new URL('https://site.example.test/platform/demo/student/case-file/index.html' + search);
   const handlers = {};
-  const controls = new Map(['open', 'back', 'recorded'].map(id => ['[data-try-' + id + ']', {
+  const controls = new Map(['open', 'back', 'recorded', 'refresh', 'status', 'limit-copy'].map(id => ['[data-try-' + id + ']', {
     href: id === 'open' ? '?try=1' : 'index.html',
     addEventListener(_, fn) { handlers[id] = fn; },
+    focus() {},
   }]));
   const location = {href: url.href, search, hash: '', origin: url.origin};
   const stack = ['/previous', url.href];
@@ -64,19 +65,30 @@ function navigation(search = '') {
     pushState(state, _, href) { this.state = state; stack[++position] = new URL(href, url).href; setURL(stack[position]); },
     back() { position--; this.state = null; setURL(stack[position]); handlers.popstate(); },
   };
+  const calls = [];
+  let now = 0, limited = true;
   const document = {
     getElementById: () => ({focus() {}}),
     querySelectorAll: () => [],
     querySelector: selector => selector === '[data-try-controls]'
-      ? {dataset: {}, querySelector: name => controls.get(name)}
+      ? {dataset: hosted ? {tryApi: 'https://api.example.test', tryStep: 'feedback'} : {},
+        querySelector: name => controls.get(name)}
       : {},
     addEventListener() {},
   };
   const window = {scrollTo() {}, addEventListener(name, fn) { handlers[name] = fn; },
     SonstengTry: require('../../app/demo/try.js')};
-  vm.runInNewContext(tourScript, {document, window, history, location, URL, URLSearchParams});
+  controls.get('[data-try-limit-copy]').textContent = 'Limited until {time}';
+  vm.runInNewContext(tourScript, {document, window, history, location, URL, URLSearchParams, AbortController,
+    setTimeout() {}, clearTimeout() {}, performance: {now: () => now},
+    async fetch(address) {
+      calls.push(address);
+      return {ok: true, async json() { return {hosted: true, limit_reached: limited}; }};
+    },
+  });
   const click = id => handlers[id]({button: 0, preventDefault() {}});
-  return {click, history, location, url};
+  return {click, history, location, url, calls, controls,
+    advance(ms) { now += ms; }, openCapacity() { limited = false; }};
 }
 
 test('Back to the tour traverses a Try entry and replaces a direct Try URL', () => {
@@ -144,4 +156,23 @@ test('browser tour fixture rejects wrong methods, origins, missing and reused ve
   assert.equal((await request(mint, 'GET', base)).status, 200);
   assert.equal((await request(mint, 'GET', base)).status, 403);
   assert.equal(stub.mints.length, 1);
+});
+
+test('a limited step checks its own status at most once per 30 seconds on demand', async () => {
+  const r = navigation('', true);
+  const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  await flush();
+  assert.deepEqual(r.calls, ['https://api.example.test/v1/demo-status?step=feedback']);
+  assert.equal(r.controls.get('[data-try-refresh]').hidden, false);
+  assert.equal(r.controls.get('[data-try-open]').hidden, true);
+  r.click('refresh'); await flush();
+  r.advance(29999);
+  r.click('refresh'); await flush();
+  assert.equal(r.calls.length, 2);
+  r.advance(1);
+  r.openCapacity();
+  r.click('refresh'); await flush();
+  assert.equal(r.calls.length, 3);
+  assert.equal(r.controls.get('[data-try-refresh]').hidden, true);
+  assert.equal(r.controls.get('[data-try-open]').hidden, false);
 });

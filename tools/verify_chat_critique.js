@@ -226,6 +226,17 @@ async function exerciseRegressions(browser, base) {
     await page.waitForSelector('.byok-drawer.is-open', {visible: true});
     assert(await page.$eval('#composer-input', el => el.value === 'What do you remember?'),
       'ordinary interview restores the draft when opening the own-key drawer');
+    await open('?view=chat&scenario=session_invalid');
+    await page.waitForFunction(() => !!sessionStorage.getItem('sonsteng_sess'));
+    const savedSession = await page.evaluate(() => sessionStorage.getItem('sonsteng_sess'));
+    await page.evaluate(() => window.SonstengChat.send('A question for an expired session.'));
+    await page.waitForFunction(() => window.SonstengChat.getState() === 'ENDED');
+    assert(await page.$eval('.budget-banner', el => el.textContent.includes('Reload this page to start a fresh session')),
+      'invalid session shows the reload banner');
+    const keptSession = await page.evaluate(() => sessionStorage.getItem('sonsteng_sess'));
+    assert(keptSession === savedSession,
+      'invalid session keeps the stored session token: expected ' + JSON.stringify(savedSession) + ', got ' + JSON.stringify(keptSession));
+    assert(await page.$eval('#composer-input', el => el.disabled), 'invalid session disables the composer');
     await open('?view=chat&scenario=turnstile_interactive');
     assert(await page.$eval('#cf-turnstile', el => !el.hasAttribute('aria-hidden') && !!el.getAttribute('aria-label')), 'F8 accessible check');
     await page.evaluate(() => { window.SonstengChat.send('Tell me what happened.'); window.SonstengChat.submit(); });
@@ -310,7 +321,7 @@ async function exerciseRegressions(browser, base) {
       const url = new URL(request.url());
       if (url.origin === base && !/(?:^|\/)v1\//.test(url.pathname)) return request.continue();
       // The step asks once whether live Try is available: a bodiless read that starts no session.
-      if (url.pathname === '/v1/demo-status' && !url.search && request.method() === 'GET' &&
+      if (url.pathname === '/v1/demo-status' && url.search === '?step=interview' && request.method() === 'GET' &&
           request.headers().origin === base && !request.hasPostData() && request.frame() === page.mainFrame()) {
         statusReads.push(Object.keys(request.headers()).filter((name) => /^(cookie|authorization)$/.test(name)));
         return request.respond({status: 200, contentType: 'application/json',

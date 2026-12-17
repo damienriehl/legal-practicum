@@ -78,8 +78,12 @@ export class BudgetCounter extends DurableObject {
     return this._sweepThen(() => this.core.committedTurnsForPersona(sid, personaId));
   }
 
-  claimAssessmentRequest(sid, maxRequests) {
-    return this._sweepThen(() => this.core.claimAssessmentRequest(sid, maxRequests));
+  claimAssessmentRequest(sid, maxRequests, requestId) {
+    return this._sweepThen(() => this.core.claimAssessmentRequest(sid, maxRequests, requestId));
+  }
+
+  finishTourAssessment(requestId, state) {
+    return this.ctx.storage.transactionSync(() => this.core.finishTourAssessment(requestId, state));
   }
 
   async reserveOneShot(id, opts) {

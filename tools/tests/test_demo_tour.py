@@ -462,13 +462,19 @@ def test_try_controls_are_server_rendered_only_on_interactive_steps(built_tour):
                     quick = "quick_check_feedback" if step == "feedback" else "quick_check"
                     other_quick = "quick_check" if step == "feedback" else "quick_check_feedback"
                     assert f"data/copy/demo.json#try_mode.{other_quick}" not in refs
+                    wrapper, = [node for node in page.tags["div"] if "data-try-controls" in node]
+                    assert wrapper["data-try-step"] == step
+                    refresh, = [node for node in page.tags["button"] if "data-try-refresh" in node]
+                    assert "hidden" in refresh and "data-page-copy" in refresh
                     expected = {"check_timeout"}
                     if step == "interview":
-                        expected |= {"reply_unavailable", "reconnect", "debrief_expired", "fresh_interview"}
+                        expected |= {"reply_unavailable", "turn_pending", "reconnect", "debrief_expired", "fresh_interview"}
+                    else:
+                        expected |= {"feedback_slow", "feedback_read"}
                     recovery = [node for node in page.tags["p"] if "data-try-copy" in node]
                     assert {node["data-try-copy"] for node in recovery} == expected
                     assert all("hidden" in node and "data-page-copy" in node for node in recovery)
-                    for name in ("limit", "recorded", quick, *expected):
+                    for name in ("limit", "recorded", "refresh", quick, *expected):
                         assert refs.count(f"data/copy/demo.json#try_mode.{name}") == 1
 
 

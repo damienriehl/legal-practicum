@@ -90,7 +90,7 @@ class EditorMapReachabilityTest(unittest.TestCase):
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["getting-started/index.html"]), 13)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 41)
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 43)
         self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 37)
 
     def test_faculty_copy_is_reachable_from_the_editor(self):

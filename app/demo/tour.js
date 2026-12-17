@@ -135,11 +135,13 @@
   const back = controls.querySelector('[data-try-back]');
   const recorded = controls.querySelector('[data-try-recorded]');
   const notice = controls.querySelector('[data-try-status]');
+  const refresh = controls.querySelector('[data-try-refresh]');
   const watchStory = document.querySelector('[data-watch-story]');
   const tryStory = document.querySelector('[data-try-story]');
   const api = controls.dataset.tryApi;
   const {modeFor, nextReset, limitText} = window.SonstengTry;
   let resetTimer;
+  let lastRefresh = -Infinity;
   let statusRequest;
   let status = null;
   let framesLive = false;
@@ -153,6 +155,7 @@
     if (notice) {
       clearTimeout(resetTimer);
       recorded.hidden = mode !== 'limit';
+      refresh.hidden = mode !== 'limit';
       notice.textContent = '';
     }
     if (mode === 'limit') {
@@ -184,29 +187,53 @@
     });
   }
 
-  async function checkStatus() {
+  async function checkStatus(onAvailable) {
     statusRequest?.abort();
-    status = null;
-    show();
     const controller = new AbortController();
     statusRequest = controller;
     const started = performance.now();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetch(api + '/v1/demo-status', {
+      const response = await fetch(api + '/v1/demo-status?step=' + controls.dataset.tryStep, {
         signal: controller.signal, cache: 'no-store', credentials: 'omit',
       });
       if (!response.ok) return;
       const result = await response.json();
       if (!controller.signal.aborted && performance.now() - started < 5000) {
-        status = result;
-        show();
+        if (onAvailable) {
+          if (modeFor(true, true, result) === 'live') onAvailable();
+        } else {
+          status = result;
+          show();
+        }
       }
     } catch (_) {
       // Watch remains available when the status cannot be read.
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  function refreshStatus(button, onAvailable) {
+    const now = performance.now();
+    if (now - lastRefresh < 30000) return;
+    lastRefresh = now;
+    button.disabled = true;
+    setTimeout(() => { button.disabled = false; }, 30000);
+    const fromFrame = Boolean(onAvailable);
+    checkStatus(onAvailable).then(() => {
+      if (!fromFrame && refresh.hidden) {
+        if (open.hidden) focusHeading();
+        else open.focus();
+      }
+    });
+  }
+
+  if (api) {
+    refresh.addEventListener('click', () => refreshStatus(refresh));
+    frames.forEach(frame => frame.addEventListener('tour-status-refresh', event => {
+      refreshStatus(event.detail.button, event.detail.onAvailable);
+    }));
   }
 
   function returnToWatch() {

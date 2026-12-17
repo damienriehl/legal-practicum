@@ -49,7 +49,7 @@
     return tourCopy('[data-try-quick-copy]').textContent;
   }
 
-  function renderLimit(parent, resetAt) {
+  function renderLimit(parent, resetAt, onAvailable) {
     if (parent.querySelector('[data-try-limit]')) return;
     const box = document.createElement('div');
     box.className = 'tour-live-limit';
@@ -71,6 +71,18 @@
       else link.dataset.tryBack = '';
       actions.append(link);
     }
+    const refresh = document.createElement('button');
+    refresh.className = 'btn btn--ghost';
+    refresh.type = 'button';
+    refresh.textContent = tourCopy('[data-try-refresh]').textContent;
+    refresh.addEventListener('click', () => {
+      const frame = window.frameElement;
+      frame.dispatchEvent(new CustomEvent('tour-status-refresh', {detail: {
+        button: refresh,
+        onAvailable() { box.remove(); onAvailable(); },
+      }}));
+    });
+    actions.append(refresh);
     box.append(notice, actions);
     parent.append(box);
     notice.textContent = limitText(tourCopy('[data-try-limit-copy]').textContent, resetAt);

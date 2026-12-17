@@ -135,7 +135,8 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # Reviewer comments add editable form copy to the tour steps and links to both end cards.
     # Try adds links and editor copy on the interactive tour steps.
     # Try stories, checks, and recovery notices add editable copy and advance reading order.
+    # The interview and feedback recovery copy adds editor blocks on those two pages.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "4d542056c114d2e63de01262f933491f53dd12efb2698906546b0cfdc8a2e2a5"
-    assert baseline["fields"]["editor_blocks"] == "d21365313da81fb9f37464d6be141b5547dc66006cfe6a0a5a7e3b0d0e133809"
-    assert baseline["fields"]["reading_order"] == "3de550950669783994cbd491d40f31f0c65c95929bded6c5ad171df43f62492b"
+    assert baseline["fields"]["editor_blocks"] == "00ff6c0bd5ec1faac3ab8d834bf53f5782a282b835340788f2d3a416068b09b0"
+    assert baseline["fields"]["reading_order"] == "46a37b64fbe1188daaa3c9172aebd0aefe233991fc938ec61a7cb2689190ebb9"

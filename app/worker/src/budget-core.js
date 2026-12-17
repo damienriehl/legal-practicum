@@ -21,6 +21,12 @@ import { centsForUsage, hasCompleteHostedUsage, warnIfPromptExceedsBound } from 
 const COMBINED_CAP_CENTS = 500;
 export const HOLD_TTL_MS = 15 * 60_000;
 
+function nextUtcReset(today) {
+  const reset = new Date(today);
+  reset.setUTCDate(reset.getUTCDate() + 1);
+  return reset.toISOString();
+}
+
 function charge(model, usage, reserve, retainReserve) {
   if (retainReserve || (usage != null && !hasCompleteHostedUsage(usage))) return reserve;
   return usage ? centsForUsage(model, usage) : 0;
@@ -99,6 +105,10 @@ export const SCHEMA_SQL = `
       demo_cents = demo_cents + CASE WHEN NEW.pool = 'demo' THEN NEW.reserve_cents ELSE 0 END
     WHERE id = 1;
   END;
+  CREATE TABLE IF NOT EXISTS tour_feedback_requests (
+    id TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'completed', 'failed'))
+  );
   CREATE TABLE IF NOT EXISTS assessment_requests (
     sid TEXT PRIMARY KEY,
     day TEXT NOT NULL,
@@ -300,15 +310,16 @@ export class BudgetCore {
     const cap = pool === "demo" ? capDemoCents : capPublicCents;
     if (spent + reserveCents > cap ||
         budget.public_cents + budget.demo_cents + reserveCents > COMBINED_CAP_CENTS) {
-      const reset = new Date(today);
-      reset.setUTCDate(reset.getUTCDate() + 1);
-      return { ok: false, reason: "cap_exceeded", resetAt: reset.toISOString() };
+      return { ok: false, reason: "cap_exceeded", resetAt: nextUtcReset(today) };
     }
     return { ok: true };
   }
 
   hostedAvailability(options) {
     const today = this._today();
+    if (this._mintCeilingReached(today, options.maxSessionsPerDay)) {
+      return { ok: false, reason: "cap_exceeded", resetAt: nextUtcReset(today) };
+    }
     const active = this._one("SELECT day,public_cents,demo_cents FROM budget WHERE id=1");
     if (active?.day === today) return this._reservationGate(today, options, active);
 
@@ -329,14 +340,17 @@ export class BudgetCore {
   }
 
   // ---- Session-mint throttling (the real DoS vector) -----------------------
+  _mintCeilingReached(today, maxSessionsPerDay) {
+    return (this._one("SELECT count FROM mints WHERE day=?", today)?.count ?? 0) >= maxSessionsPerDay;
+  }
+
   mint(ipHash, opts) {
     const today = this._today();
     const { maxSessionsPerDay, perIpCeiling, bypass } = opts;
 
-    const m = this._one("SELECT count FROM mints WHERE day=?", today);
-    const mintCount = m ? m.count : 0;
-    if (!bypass && mintCount >= maxSessionsPerDay) {
-      return { ok: false, reason: "rate_limited" };
+    if (!bypass && this._mintCeilingReached(today, maxSessionsPerDay)) {
+      return opts.tour ? { ok: false, reason: "cap_exceeded", resetAt: nextUtcReset(today) }
+        : { ok: false, reason: "rate_limited" };
     }
 
     if (!bypass) {
@@ -383,7 +397,15 @@ export class BudgetCore {
     // still in flight (no stored result yet), reject the duplicate rather than
     // increment the turn again — this closes the pre-settle double-count race.
     if (turnId && sameDay && sess.last_turn_id === turnId) {
-      if (sess.last_result) return { ok: true, replay: true, result: JSON.parse(sess.last_result) };
+      if (sess.last_result) {
+        const result = JSON.parse(sess.last_result);
+        const replay = { ok: true, replay: true, result };
+        if (result.completed === true && result.turn === undefined) {
+          replay.turn = sess.turns;
+          replay.remaining = Math.max(0, maxTurns - sess.turns);
+        }
+        return replay;
+      }
       return { ok: false, reason: "duplicate" };
     }
 
@@ -512,10 +534,14 @@ export class BudgetCore {
   // Atomic per-session/day gate for memo assessments. This applies to hosted
   // and BYOK requests alike: BYOK skips only platform spend, not request abuse
   // controls or the global audit-write footprint.
-  claimAssessmentRequest(sid, maxRequests) {
+  claimAssessmentRequest(sid, maxRequests, requestId) {
     const today = this._today();
     if (typeof sid !== "string" || !sid || !Number.isInteger(maxRequests) || maxRequests < 1) {
       return { ok: false, reason: "validation_error" };
+    }
+    if (requestId) {
+      const receipt = this._one("SELECT state FROM tour_feedback_requests WHERE id=?", requestId);
+      if (receipt) return { ok: false, reason: "duplicate", receipt };
     }
     const row = this._one("SELECT day,count FROM assessment_requests WHERE sid=?", sid);
     const count = row && row.day === today ? row.count : 0;
@@ -529,7 +555,17 @@ export class BudgetCore {
       sid,
       today
     );
+    if (requestId) this.sql.exec("INSERT INTO tour_feedback_requests VALUES (?, 'pending')", requestId);
     return { ok: true, count: next, remaining: Math.max(0, maxRequests - next) };
+  }
+
+  finishTourAssessment(requestId, state) {
+    if (state === null) {
+      this.sql.exec("DELETE FROM tour_feedback_requests WHERE id=? AND state='pending'", requestId);
+    } else {
+      this.sql.exec("UPDATE tour_feedback_requests SET state=? WHERE id=? AND state='pending'", state, requestId);
+    }
+    return { ok: true };
   }
 
   reserveOneShot(id, opts) {
