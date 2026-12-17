@@ -2126,7 +2126,8 @@ def build_demo(corpus, front):
 
         messages = {
             "checking", "sent", "required", "comment_too_long", "name_too_long",
-            "rate_limited", "turnstile_failed", "offline", "send_failed",
+            "rate_limited", "attempt_limited", "turnstile_failed", "interactive",
+            "offline", "sending", "send_timeout", "send_failed",
         }
         labels = ("text_label", "remaining", "name_label", "send", "retry", "another")
         return (
@@ -2142,7 +2143,7 @@ def build_demo(corpus, front):
               '<span data-comment-label="remaining"></span></div>'
             + '<label for="tour-comment-name" data-comment-label="name_label"></label>'
             + '<input id="tour-comment-name" name="name" type="text" maxlength="80" />'
-            + '<div data-comment-widget></div></fieldset>'
+            + '<div data-comment-widget tabindex="-1"></div></fieldset>'
             + '<div class="demo-comment-actions">'
               '<p role="status" aria-live="polite" tabindex="-1"></p>'
             + '<button type="submit" class="btn btn--claret" data-comment-label="send" disabled></button>'
@@ -4848,9 +4849,11 @@ def write_build_stamp(spine_build_id):
     return stamp
 
 # --------------------------------------------------------------------------- #
-# Link checker — parse generated HTML, assert every internal href/src resolves
+# Link checker — check generated HTML and published Markdown destinations
 # --------------------------------------------------------------------------- #
 _HREF_RE = re.compile(r'(?:href|src)="([^"]+)"')
+_MD_DEST_RE = re.compile(r"\[[^\]\n]+\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)")
+_MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", re.M | re.S)
 
 # The site is otherwise fully self-contained. Turnstile is the only sanctioned
 # external runtime dependency; the CC BY and public source-repository URLs are
@@ -4870,8 +4873,10 @@ _ID_RE = re.compile(r'id="([^"]+)"')
 def check_links():
     errors = []
     # assets/ is input-only (design gallery); it is not part of generated nav.
-    pages = sorted(p for p in glob.glob(os.path.join(OUT, "**", "*.html"), recursive=True)
+    pages = sorted(p for suffix in ("html", "md")
+                   for p in glob.glob(os.path.join(OUT, "**", "*." + suffix), recursive=True)
                    if not os.path.relpath(p, OUT).startswith("assets" + os.sep))
+    site_root = os.path.dirname(os.path.abspath(OUT))
     ids_cache = {}
 
     def ids_of(path):
@@ -4887,7 +4892,10 @@ def check_links():
         rel = os.path.relpath(page, OUT)
         with open(page, "r", encoding="utf-8") as fh:
             content = fh.read()
-        for url in _HREF_RE.findall(content):
+        markdown_page = page.endswith(".md")
+        urls = (_MD_DEST_RE.findall(_INLINE_CODE.sub("", _MD_FENCE_RE.sub("", content)))
+                if markdown_page else _HREF_RE.findall(content))
+        for url in urls:
             if url.startswith(("http://", "https://", "mailto:", "data:", "javascript:")):
                 if url.startswith(("http://", "https://")) and not url.startswith(_EXTERNAL_ALLOW):
                     errors.append("{p}: EXTERNAL request {u}".format(p=rel, u=url))
@@ -4897,13 +4905,15 @@ def check_links():
                 url, frag = url.split("#", 1)
             url = url.split("?", 1)[0]
             if not url:  # same-page fragment
-                if frag and frag not in ids_of(page):
+                if frag and not markdown_page and frag not in ids_of(page):
                     errors.append("{p}: missing anchor #{f}".format(p=rel, f=frag))
                 continue
-            target = os.path.normpath(os.path.join(os.path.dirname(page), url))
+            target = (os.path.join(site_root, url.lstrip("/")) if url.startswith("/")
+                      else os.path.join(os.path.dirname(page), url))
+            target = os.path.abspath(target)
             if url.endswith("/"):
                 target = os.path.join(target, "index.html")
-            if not os.path.exists(target):
+            if os.path.commonpath((site_root, target)) != site_root or not os.path.exists(target):
                 errors.append("{p}: broken link {u}".format(p=rel, u=url))
                 continue
             if frag and target.endswith(".html") and frag not in ids_of(target):

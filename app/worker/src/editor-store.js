@@ -23,18 +23,21 @@ export class EditorStore extends DurableObject {
       // Crash reconciliation runs before the DO serves any claim: no limbo.
       this.core.reconcile();
       this.core.expireAssessmentAudits();
-      await this._scheduleAssessmentExpiry();
+      this.core.expireReviewerCommentData();
+      await this._scheduleExpiry();
     });
   }
 
-  async _scheduleAssessmentExpiry() {
-    const expiresAt = this.core.nextAssessmentAuditExpiry();
-    if (expiresAt !== null) await this.storage.setAlarm(expiresAt);
+  async _scheduleExpiry() {
+    const expiresAt = Math.min(this.core.nextAssessmentAuditExpiry() ?? Infinity,
+      this.core.nextReviewerCommentExpiry());
+    if (Number.isFinite(expiresAt)) await this.storage.setAlarm(expiresAt);
   }
 
   async alarm() {
     this.core.expireAssessmentAudits();
-    await this._scheduleAssessmentExpiry();
+    this.core.expireReviewerCommentData();
+    await this._scheduleExpiry();
   }
 
   suggest(input, ceilings, opts) { return this.core.suggest(input, ceilings, opts); }
@@ -43,8 +46,17 @@ export class EditorStore extends DurableObject {
   heartbeatAgeS() { return this.core.heartbeatAgeS(); }
   listForEditor(editor, page) { return this.core.listForEditor(editor, page); }
   listForPage(page) { return this.core.listForPage(page); }
-  recordReviewerComment(input, ceilings) { return this.core.recordReviewerComment(input, ceilings); }
-  listReviewerComments() { return this.core.listReviewerComments(); }
+  async reserveReviewerCommentAttempt(visitorHash, limits) {
+    const result = this.core.reserveReviewerCommentAttempt(visitorHash, limits);
+    if (result.ok) await this._scheduleExpiry();
+    return result;
+  }
+  async recordReviewerComment(input, ceilings) {
+    const result = this.core.recordReviewerComment(input, ceilings);
+    if (result.ok) await this._scheduleExpiry();
+    return result;
+  }
+  listReviewerComments(cursor) { return this.core.listReviewerComments(cursor); }
   recordClientError(input) { return this.core.recordClientError(input); }
   listClientErrors(since) { return this.core.listClientErrors(since); }
   listAll() { return this.core.listAll(); }
@@ -68,7 +80,7 @@ export class EditorStore extends DurableObject {
   groupOutcome(groupId) { return this.core.groupOutcome(groupId); }
   async recordAssessmentAudit(input) {
     const result = this.core.recordAssessmentAudit(input);
-    if (result.ok) await this._scheduleAssessmentExpiry();
+    if (result.ok) await this._scheduleExpiry();
     return result;
   }
   readAssessmentAudit(input) { return this.core.readAssessmentAudit(input); }

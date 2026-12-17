@@ -26,6 +26,7 @@
   let loader;
   let timer;
   let attempt = 0;
+  let submission;
 
   function announce(message, focus) {
     status.textContent = messages.get(message) || '';
@@ -78,7 +79,8 @@
   }
 
   function checkFailed() {
-    const focus = details.open && details.contains(document.activeElement) ? retry : null;
+    const active = document.activeElement;
+    const focus = details.open && (container.contains(active) || active === send) ? retry : null;
     failed(navigator.onLine ? 'turnstile_failed' : 'offline', focus);
   }
 
@@ -100,6 +102,7 @@
       armTimer();
       widget = window.turnstile.render(container, {
         sitekey: form.dataset.commentSitekey,
+        action: 'reviewer_comment',
         appearance: 'interaction-only',
         size: 'compact',
         'response-field': false,
@@ -107,7 +110,9 @@
         'refresh-expired': 'manual',
         'refresh-timeout': 'manual',
         'before-interactive-callback': () => {
-          if (attempt === current) clearTimeout(timer);
+          if (attempt !== current || phase !== 'checking') return;
+          clearTimeout(timer);
+          announce('interactive', document.activeElement === retry ? container : null);
         },
         'after-interactive-callback': armTimer,
         'error-callback': onFailure,
@@ -119,7 +124,7 @@
           token = value;
           phase = 'ready';
           send.disabled = false;
-          if (document.activeElement === retry) send.focus();
+          if (document.activeElement === retry || container.contains(document.activeElement)) send.focus();
           retry.hidden = true;
           announce(null);
         },
@@ -163,6 +168,7 @@
     comment_too_long: text,
     name_too_long: name,
     rate_limited: status,
+    attempt_limited: status,
     turnstile_failed: retry,
   };
   form.addEventListener('submit', async (event) => {
@@ -171,26 +177,35 @@
     if (!text.value.trim()) return announce('required', text);
     if (text.value.length > text.maxLength) return announce('comment_too_long', text);
     if (name.value.length > name.maxLength) return announce('name_too_long', name);
+    const draft = { text: text.value, name: name.value.trim() };
+    if (submission?.text !== draft.text || submission.name !== draft.name) {
+      submission = { ...draft, submissionId: crypto.randomUUID() };
+    }
+    const body = { step: form.dataset.reviewerComments, ...submission, token };
     phase = 'sending';
+    announce('sending', status);
     send.disabled = true;
-    const body = { step: form.dataset.reviewerComments, text: text.value, name: name.value, token };
     removeWidget();
-    announce(null);
     fields.disabled = true;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 20000);
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'omit',
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
-      fields.disabled = false;
       if (!response.ok) {
         const code = (await response.json()).error?.code;
+        fields.disabled = false;
         const focus = Object.hasOwn(errors, code) ? errors[code] : status;
         return failed(Object.hasOwn(errors, code) ? code : 'send_failed', focus);
       }
+      fields.disabled = false;
       phase = 'sent';
+      submission = null;
       form.reset();
       updateCount();
       fields.hidden = true;
@@ -199,7 +214,13 @@
       announce('sent', status);
     } catch {
       fields.disabled = false;
-      failed('offline', status);
+      if (controller.signal.aborted) {
+        failed('send_timeout', document.activeElement === status ? retry : null);
+      } else {
+        failed('offline', status);
+      }
+    } finally {
+      clearTimeout(deadline);
     }
   });
 

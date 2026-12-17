@@ -24,7 +24,8 @@ export function turnstileEnabled(env) {
 
 // Call Turnstile siteverify with the client-supplied token. `fetchImpl` is
 // injectable so unit tests can mock the network without a live challenge.
-// Returns { success, reason } — never throws (a network/parse failure resolves
+// Returns { success, reason } with verified action and hostname when supplied.
+// A network/parse failure resolves
 // to success:false so the caller rejects rather than crashing the mint).
 export async function siteverify(secret, token, ip, fetchImpl = fetch) {
   if (!secret || typeof token !== "string" || token.length === 0) {
@@ -53,7 +54,8 @@ export async function siteverify(secret, token, ip, fetchImpl = fetch) {
     return { success: false, reason: "parse_error" };
   }
   const codes = data && Array.isArray(data["error-codes"]) ? data["error-codes"].join(",") : "";
-  return { success: !!(data && data.success === true), reason: codes };
+  return { success: data?.success === true, reason: codes,
+    action: data?.action, hostname: data?.hostname };
 }
 
 // Decide whether a session mint may proceed. Pure enough to unit-test end to end

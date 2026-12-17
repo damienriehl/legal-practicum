@@ -115,7 +115,8 @@ export const SCHEMA_SQL = `
     text TEXT NOT NULL,
     name TEXT,
     created_at INTEGER NOT NULL,
-    test INTEGER NOT NULL CHECK (test IN (0, 1))
+    test INTEGER NOT NULL CHECK (test IN (0, 1)),
+    submission_id TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_reviewer_comments_created
     ON reviewer_comments(created_at DESC, id DESC);
@@ -125,6 +126,13 @@ export const SCHEMA_SQL = `
     visitor_hash TEXT NOT NULL,
     count INTEGER NOT NULL,
     PRIMARY KEY (day, visitor_hash)
+  );
+
+  CREATE TABLE IF NOT EXISTS reviewer_comment_attempts (
+    expires_at INTEGER NOT NULL,
+    visitor_hash TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (expires_at, visitor_hash)
   );
 
   CREATE TABLE IF NOT EXISTS suggest_counts (
@@ -410,6 +418,8 @@ const ASSESSMENT_AUDIT_SCHEMA_VERSION = "assessment-audit/v1";
 const ASSESSMENT_OVERRIDE_SCHEMA_VERSION = "assessment-override/v1";
 const ASSESSMENT_RETENTION_MAX_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const REVIEWER_COMMENT_RETENTION_MS = 365 * DAY_MS;
+const REVIEWER_COMMENT_PAGE_SIZE = 50;
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -520,6 +530,9 @@ export class EditorStoreCore {
     this._ensureColumn("production_noop_applications", "match", "TEXT NOT NULL DEFAULT 'exact'");
     this._ensureColumn("production_review_revisions", "source_original_text", "TEXT");
     this._ensureColumn("production_review_revisions", "source_proposed_text", "TEXT");
+    this._ensureColumn("reviewer_comments", "submission_id", "TEXT");
+    this.sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_reviewer_comments_submission
+      ON reviewer_comments(submission_id) WHERE submission_id IS NOT NULL`);
     this._migrateClientErrors();
     this._backfillReviewOperations();
     this.sql.exec(`INSERT OR IGNORE INTO production_published_operation_sources
@@ -528,29 +541,84 @@ export class EditorStoreCore {
       FROM production_published_operations`);
   }
 
-  recordReviewerComment({ step, text, name, test, visitorHash }, { perVisitor, perSite }) {
+  reserveReviewerCommentAttempt(visitorHash, { windowMs, perVisitor, perSite }) {
+    const expiresAt = (Math.floor(this.now() / windowMs) + 1) * windowMs;
     return this.transactionSync(() => {
-      const dayMs = 86400000;
+      const site = this._one(`SELECT count FROM reviewer_comment_attempts
+        WHERE expires_at=? AND visitor_hash=''`, expiresAt);
+      if ((site?.count || 0) >= perSite) return { ok: false };
+      const visitor = this._one(`SELECT count FROM reviewer_comment_attempts
+        WHERE expires_at=? AND visitor_hash=?`, expiresAt, visitorHash);
+      if ((visitor?.count || 0) >= perVisitor) return { ok: false };
+      this.sql.exec(`INSERT INTO reviewer_comment_attempts (expires_at,visitor_hash,count) VALUES (?,'',1),(?,?,1)
+        ON CONFLICT(expires_at,visitor_hash) DO UPDATE SET count=count+1`, expiresAt, expiresAt, visitorHash);
+      return { ok: true };
+    });
+  }
+
+  recordReviewerComment({ step, text, name, test, visitorHash, submissionId = null }, { perVisitor, perSite }) {
+    return this.transactionSync(() => {
+      if (submissionId) {
+        const existing = this._one("SELECT step,text,name FROM reviewer_comments WHERE submission_id=?", submissionId);
+        if (existing) {
+          return existing.step === step && existing.text === text && existing.name === name
+            ? { ok: true } : { ok: false, conflict: true };
+        }
+      }
       const createdAt = this.now();
-      const day = Math.floor(createdAt / dayMs);
+      const day = Math.floor(createdAt / DAY_MS);
       const visitor = this._one("SELECT count FROM reviewer_comment_visitors WHERE day=? AND visitor_hash=?",
         day, visitorHash);
       if ((visitor?.count || 0) >= perVisitor) return { ok: false };
       const site = this._one("SELECT COUNT(*) AS count FROM reviewer_comments WHERE created_at>=? AND created_at<?",
-        day * dayMs, (day + 1) * dayMs);
+        day * DAY_MS, (day + 1) * DAY_MS);
       if (site.count >= perSite) return { ok: false };
 
       this.sql.exec("DELETE FROM reviewer_comment_visitors WHERE day<?", day);
       this.sql.exec(`INSERT INTO reviewer_comment_visitors (day,visitor_hash,count) VALUES (?,?,1)
         ON CONFLICT(day,visitor_hash) DO UPDATE SET count=count+1`, day, visitorHash);
-      this.sql.exec("INSERT INTO reviewer_comments (step,text,name,created_at,test) VALUES (?,?,?,?,?)",
-        step, text, name, createdAt, Number(test));
+      this.sql.exec("INSERT INTO reviewer_comments (step,text,name,created_at,test,submission_id) VALUES (?,?,?,?,?,?)",
+        step, text, name, createdAt, Number(test), submissionId);
       return { ok: true };
     });
   }
 
-  listReviewerComments() {
-    return this._all("SELECT step,text,name,created_at,test FROM reviewer_comments ORDER BY created_at DESC,id DESC");
+  listReviewerComments(cursor = null) {
+    const cutoff = this.now() - REVIEWER_COMMENT_RETENTION_MS;
+    const ascending = cursor?.direction === "newer";
+    const edge = cursor ? `AND (created_at,id) ${ascending ? ">" : "<"} (?,?)` : "";
+    const order = ascending ? "ASC" : "DESC";
+    const comments = this._all(`SELECT id,step,text,name,created_at,test FROM reviewer_comments
+      WHERE created_at>? ${edge} ORDER BY created_at ${order},id ${order} LIMIT ?`,
+    cutoff, ...(cursor ? [cursor.createdAt, cursor.id] : []), REVIEWER_COMMENT_PAGE_SIZE);
+    if (!comments.length) {
+      return cursor ? this.listReviewerComments() : { comments, hasNewer: false, hasOlder: false };
+    }
+    if (ascending) comments.reverse();
+    const first = comments[0];
+    const last = comments.at(-1);
+    const edges = this._one(`SELECT
+      EXISTS(SELECT 1 FROM reviewer_comments WHERE (created_at,id)>(?,?)) AS hasNewer,
+      EXISTS(SELECT 1 FROM reviewer_comments WHERE created_at>? AND (created_at,id)<(?,?)) AS hasOlder`,
+    first.created_at, first.id, cutoff, last.created_at, last.id);
+    return { comments, ...edges };
+  }
+
+  expireReviewerCommentData() {
+    const now = this.now();
+    this.transactionSync(() => {
+      this.sql.exec("DELETE FROM reviewer_comment_attempts WHERE expires_at<=?", now);
+      this.sql.exec("DELETE FROM reviewer_comment_visitors WHERE day<?", Math.floor(now / DAY_MS));
+      this.sql.exec("DELETE FROM reviewer_comments WHERE created_at<=?", now - REVIEWER_COMMENT_RETENTION_MS);
+    });
+  }
+
+  nextReviewerCommentExpiry() {
+    const { attempt, visitor, comment } = this._one(`SELECT
+      (SELECT MIN(expires_at) FROM reviewer_comment_attempts) AS attempt,
+      (SELECT (MIN(day)+1)*? FROM reviewer_comment_visitors) AS visitor,
+      (SELECT MIN(created_at)+? FROM reviewer_comments) AS comment`, DAY_MS, REVIEWER_COMMENT_RETENTION_MS);
+    return Math.min(attempt ?? Infinity, visitor ?? Infinity, comment ?? Infinity);
   }
 
   _migrateClientErrors() {

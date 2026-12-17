@@ -491,6 +491,11 @@
   outline-offset: 2px;
 }
 
+/* A floor for any button the human check adds. Zero specificity keeps the taller .btn size. */
+:where(.demo-comments) button {
+  min-height: 44px;
+}
+
 .demo-comments button:disabled {
   opacity: 1;
   cursor: default;
@@ -510,7 +515,9 @@
   margin-top: var(--sp-3);
 }
 
+/* The notice takes its own row, so an empty one never indents the buttons. */
 .demo-comment-actions [role="status"] {
+  flex-basis: 100%;
   margin: 0;
 }
 

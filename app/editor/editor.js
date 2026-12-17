@@ -2236,7 +2236,7 @@
 
     var commentsLink;
     if (MAP_ISLAND.page) {
-      commentsLink = el('a', IS_ADMIN ? 'editor-banner__history' : null, 'Reviewer comments');
+      commentsLink = el('a', 'editor-banner__comments', 'Reviewer comments');
       commentsLink.setAttribute('href', '/edit/reviewer-comments');
       if (IS_ADMIN) banner.appendChild(commentsLink);
     }

@@ -135,5 +135,5 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # Reviewer comments add editable form copy to the tour steps and links to both end cards.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "670b8819e72bac4b3ca6195cd79d92fe70f0dec391fd0949662d59d2a4cf9af5"
-    assert baseline["fields"]["editor_blocks"] == "40bb650a389830ee9139605393f32888c6c59346c6c10dc2dd84ab5ca32e68ec"
-    assert baseline["fields"]["reading_order"] == "a44696291c493890f85fce6b67cf6e37f0c113a1d92db45401561b18716eaa55"
+    assert baseline["fields"]["editor_blocks"] == "cfed1b39b8486fd9f0a0f1358f18635718607935135d80fe8acee8a40c76cea2"
+    assert baseline["fields"]["reading_order"] == "ba9fb00071753a7e855ae490059416dc7236bee42eb1814237854f50fe9641b6"

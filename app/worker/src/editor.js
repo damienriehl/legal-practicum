@@ -13,7 +13,7 @@ import { renderAdminPage, buildEditorialFlags } from "./editor-admin.js";
 import { resolvePagePath, resolveInstructorDoc, FRONT_PAGE_KEY } from "./editor-map.js";
 import { handleEditPage, serveSiteAsset } from "./editor-inject.js";
 import { renderInstructorDoc } from "./editor-instructor.js";
-import { renderReviewerComments } from "./reviewer-comments.js";
+import { renderReviewerComments, reviewerCommentCursor } from "./reviewer-comments.js";
 import { renderReviewPage } from "./editor-review.js";
 import { renderHistoryPage, renderHistoryIndex, findDocBySlug } from "./editor-history.js";
 import { renderPublisherPage } from "./editor-publisher.js";
@@ -333,7 +333,8 @@ export async function editorFetch(request, env, ctx) {
 
   if (path === "/edit/reviewer-comments") {
     if (request.method !== "GET" || !auth.scopes.edit.granted) return wrap(uniform404());
-    return wrap(renderReviewerComments(await editorStub(env).listReviewerComments()));
+    const cursor = reviewerCommentCursor(url.searchParams);
+    return wrap(renderReviewerComments(await editorStub(env).listReviewerComments(cursor)));
   }
 
   // ---- admin review page ----------------------------------------------------

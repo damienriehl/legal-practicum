@@ -1094,7 +1094,7 @@ async function reviewerComments(page, base, stub) {
   assert.equal(await page.$eval(region, el => el.open), false);
   await page.waitForFunction(() => !document.querySelector('[data-reviewer-comments]').hidden);
   await page.click(summary);
-  await notice("Checking you're human");
+  await notice('Complete the check above to send.');
   assert.equal(await page.$eval(send, el => el.disabled), true);
   await page.waitForSelector(status, {visible: true});
   await widget();
@@ -1165,14 +1165,26 @@ async function reviewerComments(page, base, stub) {
   await page.click('[data-comment-retry]');
   await widget();
   await page.evaluate(() => window.finishCommentCheck());
+  stub.mode = 'stalled';
+  await page.click(send);
+  await notice('Sending…');
+  await page.waitForFunction(selector => document.querySelector(selector).textContent ===
+    'This is taking too long. Your comment is still here. Try again.', {timeout: 25000}, status);
+  assert.equal(await page.$eval(text, el => el.value), draft);
+  assert.equal(await page.$eval('[data-comment-retry]', el => document.activeElement === el), true);
+  await page.click('[data-comment-retry]');
+  await widget();
+  await page.evaluate(() => window.finishCommentCheck());
   stub.mode = 'sent';
   await page.click(send);
   await notice('Thank you. Your comment was sent.');
   assert.equal(await page.$eval(text, el => el.value), '');
   assert.equal(await page.$eval(status, el => document.activeElement === el), true);
-  assert.equal(stub.posts.length, 4);
+  assert.equal(stub.posts.length, 5);
   assert.equal(stub.posts.at(-1).step, 'oral-exercise');
-  assert.equal(stub.posts.at(-1).token, 'fixture-pass');
+  assert.match(stub.posts.at(-1).submissionId, /^[\da-f-]{36}$/);
+  assert.equal(stub.posts.at(-1).submissionId, stub.posts.at(-2).submissionId);
+  assert.notEqual(stub.posts.at(-1).token, stub.posts.at(-2).token);
   const another = '[data-comment-another]';
   assert(await page.$eval(another, el => el.getBoundingClientRect().height) >= 44);
   await page.click(another);
@@ -1193,8 +1205,20 @@ async function reviewerCommentsKeyboard(page, base, stub) {
   }
   await tabTo('#tour-comments textarea');
   await page.keyboard.type('Keyboard feedback');
-  await page.waitForFunction(() => typeof window.finishCommentCheck === 'function');
-  await page.evaluate(() => window.finishCommentCheck());
+  const widget = '[data-comment-widget]';
+  const check = widget + ' button';
+  const retry = '[data-comment-retry]';
+  await page.waitForSelector(check, {visible: true});
+  await page.evaluate(() => window.expireCommentCheck());
+  assert(await page.$eval('#tour-comments textarea', el => document.activeElement === el));
+  await tabTo(retry);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, widget);
+  await page.waitForFunction(() => document.querySelector('#tour-comments [role=status]').textContent ===
+    'Complete the check above to send.');
+  await page.keyboard.press('Tab');
+  assert(await page.$eval(check, el => document.activeElement === el));
+  await page.keyboard.press('Enter');
   await tabTo('#tour-comments button[type=submit]');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#tour-comments [role=status]').textContent ===
@@ -1227,12 +1251,21 @@ async function reviewerCommentsWithoutScripts(page, base) {
 }
 
 function commentTurnstileStub() {
+  let checks = 0;
+  let challenge;
   window.turnstile = {
     render(container, callbacks) {
+      if (callbacks.action !== 'reviewer_comment') throw Error('Missing reviewer comment action');
+      const token = 'fixture-pass-' + (++checks);
+      challenge = document.createElement('button');
+      challenge.type = 'button';
+      challenge.textContent = 'Verify';
+      container.append(challenge);
       window.finishCommentCheck = () => {
         callbacks['after-interactive-callback']();
-        callbacks.callback('fixture-pass');
+        callbacks.callback(token);
       };
+      challenge.addEventListener('click', window.finishCommentCheck);
       window.failCommentCheck = () => callbacks['error-callback']();
       window.expireCommentCheck = () => callbacks['expired-callback']();
       setTimeout(() => callbacks['before-interactive-callback'](), 0);
@@ -1240,6 +1273,7 @@ function commentTurnstileStub() {
     },
     ready(callback) { callback(); },
     remove() {
+      challenge.remove();
       delete window.finishCommentCheck;
       delete window.failCommentCheck;
       delete window.expireCommentCheck;
@@ -1296,6 +1330,7 @@ async function run() {
             if (request.method() === 'OPTIONS') return request.respond({status: 204, headers});
             comments.posts.push(JSON.parse(request.postData()));
             if (comments.mode === 'offline') return request.abort('internetdisconnected');
+            if (comments.mode === 'stalled') return;
             const reply = {
               limit: {status: 429, error: {code: 'rate_limited'}},
               'too-long': {status: 413, error: {code: 'comment_too_long'}},

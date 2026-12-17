@@ -31,8 +31,57 @@ The normalized SSE event contract is provider-independent:
 
 ### Reviewer comments
 
-The tour uses a public intake and an edit-scope reading page.
-[Reviewer comments API contract](../../docs/API-CONTRACTS.md#reviewer-comments)
+#### POST /v1/reviewer-comments
+
+Send JSON with an `Origin` in the Worker's public `ALLOWED_ORIGINS` list.
+A matching preflight returns 204. Accepted origins receive CORS headers on
+success and errors. Other origins receive 403 without CORS headers.
+
+| Field | Value |
+| --- | --- |
+| `step` | Required step identifier from the generated tour. |
+| `text` | Required comment, up to 1,000 UTF-16 code units, with at least one non-whitespace character. |
+| `name` | Optional string, up to 80 UTF-16 code units. Whitespace is trimmed and a blank name is stored as absent. |
+| `token` | Required fresh, single-use Turnstile response, up to 2,048 characters. The verified action must be `reviewer_comment` and the verified hostname must match the requesting origin. |
+| `submissionId` | A page-generated UUID v4. Reuse it with the same step, text, and name after an ambiguous send. Older clients may omit it. |
+
+The JSON body is limited to 16 KiB. A new post or a matching retry returns
+`201 {"ok":true}`. Every attempt requires a valid Cloudflare connecting IP.
+The store uses a namespaced HMAC of that IP for both visitor limits. Incoming
+requests consume a short-window attempt slot before Siteverify with a ceiling
+per visitor and one shared across the public origins. Accepted comments
+consume a daily slot in the same SQLite transaction that stores the comment.
+A matching retry with a fresh token returns success without consuming another
+daily slot or creating another row.
+
+| HTTP | Code | Condition |
+| --- | --- | --- |
+| 400 | `validation_error` | Invalid JSON or fields, unknown step, blank text, or submission ID reused for different content. |
+| 403 | `origin_forbidden` | Missing or disallowed origin. |
+| 403 | `turnstile_failed` | Missing or invalid edge IP, or missing, invalid, expired, or rejected human check. |
+| 413 | `comment_too_long` | Comment exceeds 1,000 code units. |
+| 413 | `name_too_long` | Name exceeds 80 code units. |
+| 413 | `request_too_large` | Request exceeds the body size limit. |
+| 429 | `attempt_limited` | The visitor or site short-window attempt ceiling was reached. |
+| 429 | `rate_limited` | The visitor or site UTC-day ceiling was reached. |
+| 503 | `comment_unavailable` | Intake configuration or storage is unavailable. |
+
+Errors use `{"error":{"code":"…","message":"…"}}`. A rejected preflight has
+an empty body. The configurable positive integer limits are
+`REVIEWER_COMMENTS_ATTEMPT_WINDOW_SECONDS` (120 by default, up to 3,600),
+`REVIEWER_COMMENTS_ATTEMPTS_PER_VISITOR` (12 per window),
+`REVIEWER_COMMENTS_ATTEMPTS_PER_SITE` (120 per window),
+`REVIEWER_COMMENTS_PER_VISITOR_DAY` (10), and
+`REVIEWER_COMMENTS_PER_SITE_DAY` (300). Attempt counters expire at the window
+boundary and daily visitor counters expire at midnight UTC.
+
+#### GET /edit/reviewer-comments
+
+Edit-scope sign-ins receive a private, non-cacheable HTML page with 50 comments
+per page, newest first by creation time and ID. Use the page's Newer and Older
+links to navigate. Comments are escaped, and comments beginning with `[test]`
+receive a Test label. Other requests receive the editing site's standard
+missing-page response. Comments are kept for one year (365 days).
 
 ### Live DEV streaming verification
 
