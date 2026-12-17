@@ -151,3 +151,13 @@ Pages provenance: 200 + cda8ae399df1df9b245a32e8a26ec8de1712a193 on /, /platform
 DEV/production parity: SAME on /, /platform/, /platform/demo/, a Student step, a Faculty step, the feedback page, and /platform/adopt/ (spine-build meta masked)
 Operator: Claude (orchestrating agent) under Damien's standing deploy authorization and the 2026-09-02 pre-user lane
 Validation: full preflight 28/28 on each PR's head; headed walkthroughs on DEV and production recorded in docs/uat/2026-12-16-demo-pr1/; production dry run clean with no Access route
+
+Date (UTC): 2026-12-17
+Candidate SHA: 7f354048e8126bdfb0740cad0f4606b27c48bf2e (PRs #140 and #141: the demo tour's Faculty path, five generated pages in place of placeholders)
+Previous Worker version / Pages deployment: 19c03e50-15b9-40fb-af63-0c34b55ce166 / 79a9fea8-d2c1-4941-8f21-0b7d2e5c6aef (cda8ae3)
+New Worker version / Pages deployment: f7e90558-fb58-488d-94c0-13cfaf5ff4c0 / ee72879e
+Worker provenance: 204 + 7f354048e8126bdfb0740cad0f4606b27c48bf2e (activated at 100%); /v1/session 403 as expected
+Pages provenance: 200 + 7f354048e8126bdfb0740cad0f4606b27c48bf2e on /, /platform/, a Faculty tour step, and the grading page
+DEV/production parity: SAME except build stamp on seven pages (planner, oral, grading, a Faculty tour step, a Student tour step, /platform/, /)
+Operator: Claude (agent session) for the owner, under the standing deploy authorization and the 2026-09-02 pre-user lane
+Validation: full preflight 28/28 on each PR's head; headed walkthroughs on DEV (twice) and production recorded in docs/uat/2026-12-16-demo-pr2/; production walk found the release header on 146 of 146 page responses
