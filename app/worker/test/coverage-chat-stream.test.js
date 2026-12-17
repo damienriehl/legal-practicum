@@ -95,7 +95,7 @@ test('failure-finalizer rejection propagates to the consumer', async () => {
 test('pipeProviderStream propagates source failure without an optional finalizer', async () => {
   const upstreamBody = new ReadableStream({ start(c) { c.error(new Error('source gone')); } });
   const body = pipeProviderStream({ upstreamBody, transform: makeChatTransform({ buildDonePayload }) });
-  await assert.rejects(new Response(body).text(), /source gone/);
+  await assert.rejects(new Response(body).text(), /stream was interrupted/);
 });
 
 for (const successful of [true, false]) test(`fragmented Anthropic stream ${successful ? 'settles replay' : 'bills known failed usage and permits retry'} through real SQLite`, async () => {
@@ -111,10 +111,10 @@ for (const successful of [true, false]) test(`fragmented Anthropic stream ${succ
       + frame({ type: 'message_delta', usage: { output_tokens: usage.output_tokens } })
       + frame(successful ? { type: 'message_stop' } : { error: { message: 'provider interrupted' } });
     const events = await consume(wire.replaceAll('\n', '\r\n').trimEnd(), {
-      onSettle: async (payload, actual) => core.settle('stream-session', actual, options.turnId, payload),
-      onFailure: async actual => core.fail('stream-session', actual, options.turnId, options.personaId),
+      onSettle: async (payload, actual) => core.settle('stream-session', actual, options.turnId, payload, "claude-haiku-4-5"),
+      onFailure: async actual => core.fail('stream-session', actual, options.turnId, options.personaId, "claude-haiku-4-5"),
     }, true);
-    assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, centsForUsage(usage));
+    assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, centsForUsage("claude-haiku-4-5", usage));
     const next = core.preflight('stream-session', options);
     assert.equal(next.ok, true);
     if (successful) {

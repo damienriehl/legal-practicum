@@ -16,10 +16,10 @@ for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
 
 for (const value of [-100_000, Infinity, -Infinity, NaN, '2000', true, {}, 1.5, Number.MAX_VALUE]) {
   test(`billing ignores invalid token count ${String(value)}`, () => {
-    for (const field of ['input_tokens', 'output_tokens', 'thought_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) {
-      assert.equal(centsForUsage({ [field]: value }), 0, field);
+    for (const field of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) {
+      assert.equal(centsForUsage("claude-haiku-4-5", { [field]: value }), 0, field);
     }
-    assert.equal(centsForUsage({ output_tokens: value, thought_tokens: 2000 }), 1);
+    assert.equal(centsForUsage("claude-haiku-4-5", { output_tokens: value, cache_read_input_tokens: 2000 }), 1);
   });
 }
 
@@ -35,22 +35,25 @@ test('Google usage normalization excludes invalid cache, output and prompt count
 test('malformed provider usage cannot credit or corrupt real budget balances', async t => {
   const { object, sql, close } = await durableObject(BudgetCounter);
   t.after(close);
-  object.charge('public', { input_tokens: 100000 });
-  object.charge('public', { output_tokens: -100000, cache_read_input_tokens: Infinity });
-  const response = parseResponse({ usageMetadata: { promptTokenCount: 10000, cachedContentTokenCount: -10000, candidatesTokenCount: '2000', thoughtsTokenCount: 2000 } });
-  assert.equal(object.charge('public', response.usage).actualCents, 2);
-  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 12);
-  assert.equal(object.checkPool('public', 12, 300).ok, false);
+  const opts = { pool: 'public', capPublicCents: 12, capDemoCents: 300, reserveCents: 12 };
+  assert.equal(object.reserveOneShot('known-usage', opts).ok, true);
+  assert.equal(object.settleOneShot('known-usage', { input_tokens: 100_000 }, 0, "claude-haiku-4-5").actualCents, 10);
+  assert.equal(object.reserveOneShot('invalid-usage', { ...opts, reserveCents: 2 }).ok, true);
+  assert.equal(object.settleOneShot('invalid-usage', {
+    output_tokens: -100_000, cache_read_input_tokens: Infinity,
+  }, 0, "claude-haiku-4-5").actualCents, 0);
+  assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 10);
+  assert.equal(object.reserveOneShot('over-cap', { ...opts, reserveCents: 3 }).ok, false);
 });
 
 test('settlement refunds a malformed usage reserve without undoing prior spending', async t => {
   const { object, sql, close } = await durableObject(BudgetCounter);
   t.after(close);
-  object.charge('public', { input_tokens: 100000 });
+  sql.exec('INSERT INTO budget VALUES (1,?,10,0)', object.core._today());
   const options = { personaId: 'fixture.persona', pool: 'public', capPublicCents: 700,
     capDemoCents: 300, maxTurns: 3, reserveCents: 5, skipBudget: false, turnId: 'turn' };
   assert.equal(object.preflight('session', options).ok, true);
-  assert.equal(object.settle('session', { output_tokens: -100000 }, 'turn', { text: 'answer' }).actualCents, 0);
+  assert.equal(object.settle('session', { output_tokens: -100000 }, 'turn', { text: 'answer' }, "claude-haiku-4-5").actualCents, 0);
   assert.equal(sql.exec('SELECT public_cents FROM budget').toArray()[0].public_cents, 10);
   assert.equal(object.committedTurnsForPersona('session', options.personaId), 1);
 });

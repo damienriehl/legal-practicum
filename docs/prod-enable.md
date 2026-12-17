@@ -48,6 +48,21 @@ delete the caller-owned row-level file according to the faculty data-handling pr
 
 ---
 
+## Enable hosted AI for the demo tour
+
+1. Deploy and verify the guarded `sonsteng-chat` Worker. Run the Worker suite
+   before deployment and verify the signed tour restriction, combined daily
+   cap, and key-safety behavior. DEV and production share this Worker and counter.
+2. Create a dedicated Anthropic API key in its own workspace.
+3. Set that workspace's monthly spend limit in the Anthropic Console to about
+   $155. The Console limit runs by calendar month.
+4. Store the key as the `ANTHROPIC_API_KEY` secret on `sonsteng-chat`. Keep its
+   value out of source, deployment receipts, and logs.
+
+The previous Worker activates hosted calls as soon as the secret exists and
+allows two pools totaling $10 per day. Verify the guarded Worker first so the
+secret activates only tour sessions behind the shared $5 UTC-day cap.
+
 # Access door runbook (`edit.legalpracticum.org`)
 
 *Added 2026-07-27 with the Cloudflare Access door and moved to the de-named

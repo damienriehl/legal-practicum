@@ -148,9 +148,9 @@ supervised `damienadmin` acts documented in Packet A2.
   scans every logging call site).
 - A provider 4xx on a BYOK call (bad key, unavailable model) returns a plain
   `validation_error` naming the provider + HTTP status — never in-character.
-- **When `byok` is absent:** the hosted demo pool is used as documented — but if
-  the deployment has no `ANTHROPIC_API_KEY` secret (the hosted pool is dormant),
-  every such request returns:
+- **When `byok` is absent:** only sessions minted with the signed tour claim
+  can use hosted AI, and only when the Worker secret is installed. Other keyless
+  requests return `503`:
 
 ```json
 { "error": { "code": "no_hosted_key", "message": "This deployment has no hosted demo key. Add your own API key to interview the client." } }
@@ -175,6 +175,10 @@ Mint a signed, stateless session token.
 `crypto.subtle.timingSafeEqual`; a valid bypass yields pool `"demo"` and skips
 the per-IP mint ceiling (for the two professors). Scrubbed from all logs.
 
+**Query:** `?tour=1` (optional) — request a tour session. The Worker adds a signed
+`tour: true` claim after the existing bot and mint checks pass. This flag does
+not change the pool, bypass Turnstile, or change the mint ceiling.
+
 **Query:** `?cf_ts=<turnstile-token>` — the Cloudflare Turnstile token from the
 managed widget rendered client-side (WP6 bot-gate). The Worker calls Turnstile
 `siteverify` **before** minting; a missing/invalid token → `403 turnstile_failed`
@@ -195,7 +199,7 @@ from logs. A widget that fails to load client-side degrades to the retryable
   per-IP issuance ceiling (~20/day, HMAC-of-IP counter). Over either →
   `429 rate_limited` (bypass is exempt from the per-IP ceiling).
 
-The token payload is `{sid, d, p}` signed HMAC-SHA256. The **turn count is never
+The token payload is `{sid, d, p, tour?}` signed HMAC-SHA256. The **turn count is never
 in the token** — the authoritative counter lives in the BudgetCounter DO keyed by
 `sid`. Signed token = identity; DO = enforcement. This is the NAT-safe primary
 limit: caps key off `sid`, so students behind one classroom NAT each get their
@@ -239,7 +243,7 @@ One interview turn (user message + client reply).
 **Errors:** `cap_exceeded` (429), `turn_limit` (429), `upstream_unavailable`
 (503; retry-once then in-character "bad phone connection", **no turn burned**),
 `session_invalid` (401), `validation_error` (400), `no_hosted_key` (503; no
-`byok` supplied and the deployment has no hosted key).
+`byok` supplied and hosted AI is unavailable to the session).
 
 ---
 
@@ -314,8 +318,11 @@ A true multi-provider panel is explicit and closed:
 - `byok_panel` contains exactly three explicit credentials: one each for
   Anthropic, OpenAI, and Google. Duplicate providers fail.
 - `byok_panel` and the ordinary single `byok` record are mutually exclusive.
-- Hosted and ordinary single-BYOK requests run exactly one grader and return
-  `reduced_assurance`; one credential is never fanned out into a synthetic panel.
+- A tour session uses one hosted Sonnet grader and returns `reduced_assurance`.
+  It accepts neither `byok` nor `byok_panel`. The response omits
+  `assessment_audit_id`, and the Worker does not write an audit record.
+- An ordinary session with a single BYOK credential still runs one grader and
+  records an audit. An explicit panel retains its multi-provider behavior.
 - Hosted and BYOK requests share an atomic per-session/day request cap. The
   default is 20; exhaustion returns `429 rate_limited` before provider work.
 
@@ -370,8 +377,8 @@ The request MAY include a locally supplied threshold envelope:
 }
 ```
 
-The complete resolved configuration is returned with the result and persisted
-byte-equivalently in audit provenance. Under canonical defaults, score 4 is
+The complete resolved configuration is returned with the result. For ordinary
+sessions, audit provenance stores the same configuration. Under canonical defaults, score 4 is
 competent and score 5 remains redo-eligible.
 
 ---
@@ -384,7 +391,12 @@ Always JSON, always with CORS headers (for allowlisted origins):
 ```
 - `code` ∈ `cap_exceeded` | `turn_limit` | `rate_limited` | `validation_error` |
   `upstream_unavailable` | `origin_forbidden` | `session_invalid` |
-  `no_hosted_key` | `turnstile_failed`.
+  `no_hosted_key` | `turnstile_failed` | `model_refusal`.
+- `cap_exceeded` (429) includes `error.reset_at`, the next midnight UTC as an
+  ISO 8601 timestamp, for example `2026-12-18T00:00:00.000Z`.
+- `model_refusal` (422) carries a plain message. A streamed interview already
+  returning HTTP 200 sends the code and message in an SSE `error` frame.
+  The Worker charges reported usage and discards refused content.
 - `turnstile_failed` (`GET /v1/session` only): the bot-gate could not verify the
   request — missing/invalid Turnstile token (`403`) or the gate is enabled but
   its secret is unset (`503`, deploy error). Always **retryable**: the client
@@ -397,7 +409,7 @@ Always JSON, always with CORS headers (for allowlisted origins):
 
 ## Config (wrangler.jsonc `vars`) + secrets
 
-`vars`: `ALLOWED_ORIGINS`, `PUBLIC_BUDGET_USD` (7), `DEMO_RESERVE_USD` (3),
+`vars`: `ALLOWED_ORIGINS`,
 `MAX_TURNS` (20), `MAX_SESSIONS_PER_DAY` (200),
 `MAX_ASSESSMENTS_PER_SESSION_DAY` (20), plus the per-provider model
 config `MODEL_DEFAULT_ANTHROPIC` / `MODEL_DEFAULT_OPENAI` /
@@ -408,11 +420,20 @@ section table). **Turnstile (WP6):** `TURNSTILE_ENABLED` (`"true"` default;
 mirrored in the chat page's `<meta name="turnstile-sitekey">`, which is what the
 client actually reads).
 
+Hosted configuration uses `HOSTED_INTERVIEW_MODEL` and `HOSTED_DEBRIEF_MODEL`
+(`claude-haiku-5-5`), and `HOSTED_FEEDBACK_MODEL` (`claude-sonnet-5-5`) for
+seven-point feedback and the legacy critique. `PUBLIC_BUDGET_CENTS` (500) and
+`DEMO_RESERVE_CENTS` (300) are nonnegative integer cent amounts. Zero disables
+the corresponding pool. Missing or malformed caps and unpriced models return
+`503 upstream_unavailable` before contacting the provider. Both pools share a
+hard combined allowance of 500 cents per UTC day. Admission includes outstanding
+worst-case reservations. Reported usage settles a reservation to actual cost.
+
 Secrets (set with `wrangler secret put`, never in source): `SESSION_SIGNING_KEY`,
 `DEMO_BYPASS_TOKEN`, `TURNSTILE_SECRET` (the Turnstile verification secret — the
 gate rejects with `turnstile_failed` when enabled but unset), and **optionally**
 `ANTHROPIC_API_KEY` (gated on Damien; while unset the hosted demo pool is dormant
-and non-BYOK requests get `no_hosted_key`).
+and keyless requests get `no_hosted_key`).
 
 ## Privacy / logging
 

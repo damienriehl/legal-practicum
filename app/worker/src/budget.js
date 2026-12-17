@@ -26,31 +26,23 @@ export class BudgetCounter extends DurableObject {
   }
 
   preflight(sid, opts) {
-    return this.core.preflight(sid, opts);
+    return this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
   }
 
-  settle(sid, usage, turnId, result) {
-    return this.core.settle(sid, usage, turnId, result);
+  settle(sid, usage, turnId, result, model, admittedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.settle(sid, usage, turnId, result, model, admittedDay));
   }
 
-  fail(sid, usage, turnId, personaId) {
-    return this.core.fail(sid, usage, turnId, personaId);
+  fail(sid, usage, turnId, personaId, model, retainReserve, admittedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.fail(sid, usage, turnId, personaId, model, retainReserve, admittedDay));
   }
 
-  rollback(sid, turnId, personaId) {
-    return this.core.rollback(sid, turnId, personaId);
+  rollback(sid, turnId, personaId, admittedDay) {
+    return this.ctx.storage.transactionSync(() => this.core.rollback(sid, turnId, personaId, admittedDay));
   }
 
   committedTurnsForPersona(sid, personaId) {
     return this.core.committedTurnsForPersona(sid, personaId);
-  }
-
-  charge(pool, usage) {
-    return this.core.charge(pool, usage);
-  }
-
-  checkPool(pool, capPublicCents, capDemoCents) {
-    return this.core.checkPool(pool, capPublicCents, capDemoCents);
   }
 
   claimAssessmentRequest(sid, maxRequests) {
@@ -61,7 +53,7 @@ export class BudgetCounter extends DurableObject {
     return this.core.reserveOneShot(id, opts);
   }
 
-  settleOneShot(id, usage, retainedCents) {
-    return this.core.settleOneShot(id, usage, retainedCents);
+  settleOneShot(id, usage, retainedCents, model) {
+    return this.core.settleOneShot(id, usage, retainedCents, model);
   }
 }

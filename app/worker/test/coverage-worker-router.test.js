@@ -23,7 +23,7 @@ async function assertError(response, status, code) {
   assert.equal((await response.json()).error.code, code);
 }
 async function body(extra = {}) {
-  const { token } = await mintSession(SECRET, { sid: 'router-session' });
+  const { token } = await mintSession(SECRET, { sid: 'router-session', tour: extra.byok === null });
   return { session_token: token, persona_id: personaId, matter_id: persona.matter_id,
     messages: [{ role: 'user', content: 'Hello' }], byok: BYOK, turn_id: 'fixture-turn', ...extra };
 }
@@ -129,9 +129,9 @@ test('chat rejects exhausted turn and spending caps through the real budget wrap
     await assertError(await worker.fetch(request('/v1/chat', await body()), env), 429, 'turn_limit');
   }, { MAX_TURNS: '1' });
   await withBudget(async (env, fixture) => {
-    fixture.object.charge('public', { input_tokens: 7_000_000 });
+    fixture.sql.exec('INSERT INTO budget VALUES (1,?,500,0)', fixture.object.core._today());
     await assertError(await worker.fetch(request('/v1/chat', await body({ byok: null })), env), 429, 'cap_exceeded');
-  }, { ANTHROPIC_API_KEY: 'hosted-fixture-key' });
+  }, { ANTHROPIC_API_KEY: 'hosted-fixture-key', HOSTED_INTERVIEW_MODEL: 'claude-haiku-5-5', PUBLIC_BUDGET_CENTS: '500', DEMO_RESERVE_CENTS: '300' });
 });
 
 test('debrief cannot reveal oracle data without committed persona turns', async () => {

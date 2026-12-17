@@ -1,8 +1,10 @@
+import { completeBudgetedOneShot } from "../src/hosted-budget.js";
+import { hostedInputTokenUpperBound } from "../src/cost.js";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NodeSql } from './editor-sql-helper.mjs';
 import { BudgetCore } from '../src/budget-core.js';
-import { completeBudgetedOneShot, generateDebriefScorecard, debriefValidationMessage, debriefInputTokenUpperBound } from '../src/debrief.js';
+import { generateDebriefScorecard, debriefValidationMessage } from '../src/debrief.js';
 import { completeWithRetry } from '../src/providers/common.js';
 import { parseResponse } from '../src/providers/openai.js';
 import { centsForUsage, worstCaseReserveCents } from '../src/cost.js';
@@ -17,7 +19,7 @@ function budget(t) {
   return core;
 }
 function options(core, complete, extra = {}) {
-  return { budget: core, reservationId: 'test-reservation', pool: 'public', caps, inputTokens: 100, maxTokens: 1200, complete, ...extra };
+  return { budget: core, reservationId: 'test-reservation', pool: 'public', caps, model: "claude-haiku-4-5", providerMaxAttempts: 2, inputTokens: 100, maxTokens: 1200, complete, ...extra };
 }
 
 for (const pool of ['public', 'demo']) test(`debrief integrates native provider fetch, real validation and SQLite ${pool} settlement`, async t => {
@@ -33,7 +35,7 @@ for (const pool of ['public', 'demo']) test(`debrief integrates native provider 
   assert.deepEqual(result.attempt, { count: 1, initial_stop_reason: 'stop', outcome: 'completed' });
   assert.deepEqual(result.scorecard.axis_a.revealed_if_asked_missed, ['Timeline']);
   const spent = core._one('SELECT public_cents,demo_cents FROM budget WHERE id=1');
-  assert.equal(spent[pool + '_cents'], centsForUsage({ input_tokens: 100, output_tokens: 50 }));
+  assert.equal(spent[pool + '_cents'], centsForUsage("claude-haiku-4-5", { input_tokens: 100, output_tokens: 50 }));
   assert.equal(spent[(pool === 'public' ? 'demo' : 'public') + '_cents'], 0);
   assert.equal(core._one('SELECT COUNT(*) AS n FROM one_shot_reservations').n, 0);
   assert.equal(core._one('SELECT COUNT(*) AS n FROM one_shot_settlements').n, 1);
@@ -42,7 +44,7 @@ for (const pool of ['public', 'demo']) test(`debrief integrates native provider 
 test('budget cap rejects before provider invocation and leaves no reservation', async t => {
   const core = budget(t);
   const result = await completeBudgetedOneShot(options(core, () => assert.fail('provider must not run'), { caps: { capPublicCents: 0, capDemoCents: 0 } }));
-  assert.deepEqual(result, { ok: false, kind: 'cap' });
+  assert.deepEqual(result, { ok: false, kind: 'cap', resetAt: '2026-09-20T00:00:00.000Z' });
   assert.equal(core._one('SELECT COUNT(*) AS n FROM one_shot_reservations').n, 0);
 });
 
@@ -64,7 +66,7 @@ test('ambiguous attempts retain at most the reserved provider-attempt allowance'
   const core = budget(t);
   const completion = { ok: false, kind: 'upstream', ambiguous_attempts: 99 };
   assert.deepEqual(await completeBudgetedOneShot(options(core, () => completion)), completion);
-  const expected = Math.max(1, worstCaseReserveCents(100, 1200)) * 2;
+  const expected = Math.max(1, worstCaseReserveCents("claude-haiku-4-5", 100, 1200)) * 2;
   assert.equal(core._one('SELECT public_cents FROM budget WHERE id=1').public_cents, expected);
 });
 
@@ -112,8 +114,9 @@ test('oracle leak in truncation retry fails closed after real JSON validation', 
 
 test('token upper bound counts serialized control characters and surrogate escapes', () => {
   const prompt = '\u0000\n"\\\ud800';
-  const expected = Buffer.byteLength(JSON.stringify([{ role: 'user', content: prompt }]));
-  assert.equal(debriefInputTokenUpperBound(prompt), expected);
+  const bytes = Buffer.byteLength(JSON.stringify({ system: null, messages: [{ role: 'user', content: prompt }] }));
+  const expected = Math.ceil(bytes * 1.3) + 64;
+  assert.equal(hostedInputTokenUpperBound(null, [{ role: "user", content: prompt }]), expected);
   assert.equal(debriefValidationMessage('unknown'), debriefValidationMessage(undefined));
   assert.match(debriefValidationMessage('truncated'), /output limit/);
 });

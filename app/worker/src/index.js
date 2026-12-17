@@ -12,7 +12,7 @@
 //    but every other guard still applies (turn caps, dedupe, session validity,
 //    input caps, persona injection, ≥6-turn debrief guard). The user's key is
 //    NEVER stored and NEVER logged (see the log-scan unit test).
-//  * No byok + no hosted ANTHROPIC_API_KEY -> typed no_hosted_key error.
+//  * Keyless hosted calls require a signed tour session.
 //  * The BudgetCounter DO is the single authority for spend + turn caps + mint
 //    throttle + turn_id dedupe + the debrief ≥6-turn oracle guard.
 //  * Non-streaming: await the full JSON, settle the exact usage, then return.
@@ -22,20 +22,23 @@ import { parseAllowedOrigins, matchOrigin, handlePreflight, withCors } from "./c
 import { mintSession, verifySession, timingSafeEqualStr } from "./session.js";
 import { gateSessionMint } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
+import { usesAdaptiveThinking } from "./providers/anthropic.js";
+import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents } from "./cost.js";
+import { hostedLimitResponse } from "./hosted-budget.js";
+import { modelJson, scrubModelText } from "./model-output.js";
+import { callUpstream, completeEvaluation } from "./llm-completion.js";
 import { DEBRIEF_PROVIDER_MAX_ATTEMPTS } from "./providers/common.js";
 import { resolveUpstream, resolvePanelUpstreams } from "./byok.js";
 import { renderPersona, buildDebriefPrompt, buildCritiquePrompt, rubricCriteriaLabels } from "./prompts.js";
 import { validateCritiqueScorecard, validateLearnerResultRequest, parseModelJson } from "./validate.js";
 import {
-  completeBudgetedOneShot,
-  debriefInputTokenUpperBound,
   debriefValidationMessage,
   generateDebriefScorecard,
 } from "./debrief.js";
 import { runFormativeMemoPanel, SUMMATIVE_BLOCKERS } from "./panel.js";
 import { buildAssessmentAuditInput, persistAssessmentAudit } from "./assessment-audit.js";
 import { resolveAssessmentThresholdConfig } from "./assessment-config.js";
-import { json, errorEnvelope } from "./errors.js";
+import { json, errorEnvelope, MODEL_REFUSAL_MESSAGE } from "./errors.js";
 import { editorFetch, accessDoorwayRedirect } from "./editor.js";
 import { legacyEditorHostRedirect, publicHostRedirect } from "./host-routing.js";
 import { streamingEnabled, supportsStreaming, startProviderStream, makeChatTransform, pipeProviderStream } from "./chat-stream.js";
@@ -72,8 +75,6 @@ function clientIp(request) {
 function capsFor(env) {
   const maxTurns = parseInt(env.MAX_TURNS, 10) || 20;
   return {
-    capPublicCents: (parseInt(env.PUBLIC_BUDGET_USD, 10) || 7) * 100,
-    capDemoCents: (parseInt(env.DEMO_RESERVE_USD, 10) || 3) * 100,
     maxTurns,
     maxSessionsPerDay: parseInt(env.MAX_SESSIONS_PER_DAY, 10) || 200,
     maxAssessmentsPerSessionDay: Math.max(
@@ -89,37 +90,15 @@ function budgetStub(env) {
 
 function logMeta(fields) {
   // Metadata-only structured log (no message content, no query strings). Synchronous.
-  try { console.log(JSON.stringify({ t: Date.now(), ...fields })); } catch {}
-}
-
-// Reserve worst-case cents helper input estimate (chars -> ~tokens).
-function estTokens(chars) {
-  return Math.ceil(chars / 3.5);
+  try { console.log(scrubModelText(JSON.stringify({ t: Date.now(), ...fields }))); } catch {}
 }
 
 // Resolve the upstream (BYOK or hosted) for a request body, or return the typed
 // error Response. NEVER log the resolved object — it carries an API key.
-function upstreamOrError(env, body) {
-  const up = resolveUpstream(env, body.byok);
+function upstreamOrError(env, body, session, task) {
+  const up = resolveUpstream(env, body.byok, { tour: session.tour, task });
   if (!up.ok) return { error: errorEnvelope(up.code, up.message, up.status) };
   return { up };
-}
-
-// One upstream completion via the resolved provider adapter.
-function callUpstream(up, {
-  system,
-  messages,
-  maxTokens,
-  jsonMode,
-  thinkingBudget,
-  providerMaxAttempts,
-}) {
-  const provider = getProvider(up.provider);
-  return provider.complete({
-    system, messages, maxTokens, thinkingBudget,
-    providerCfg: { apiKey: up.apiKey, model: up.model, jsonMode: !!jsonMode },
-    providerMaxAttempts,
-  });
 }
 
 // Map an upstream failure to the right envelope. A 4xx "config" failure on a
@@ -135,6 +114,8 @@ function upstreamFailureResponse(up, result, ev, metadata = {}) {
     kind: result.kind,
     status: result.status || 0,
   });
+  if (result.kind === "cap") return hostedLimitResponse(result.resetAt);
+  if (result.kind === "refusal") return errorEnvelope("model_refusal", MODEL_REFUSAL_MESSAGE, 422);
   if (result.kind === "config" && up.mode === "byok") {
     return errorEnvelope(
       "validation_error",
@@ -180,7 +161,9 @@ async function handleSession(request, env, origin) {
   }
 
   const pool = isDemo ? "demo" : "public";
-  const { token, sid } = await mintSession(env.SESSION_SIGNING_KEY, { pool });
+  const { token, sid } = await mintSession(env.SESSION_SIGNING_KEY, {
+    pool, tour: url.searchParams.get("tour") === "1",
+  });
   logMeta({ ev: "mint", ipHash, pool });
   return json({ session_token: token, sid, pool, max_turns: caps.maxTurns });
 }
@@ -226,21 +209,31 @@ async function handleChat(request, env, origin) {
   if (!persona || persona.matter_id !== matterId)
     return errorEnvelope("validation_error", "Unknown persona for this matter.", 400);
 
-  const { up, error } = upstreamOrError(env, body);
+  const { up, error } = upstreamOrError(env, body, session, "interview");
   if (error) return error;
 
   const caps = capsFor(env);
   const stub = budgetStub(env);
-  const personaTail = renderPersona(persona);
-  const msgChars = messages.reduce((n, m) => n + m.content.length, 0);
-  const inputEst = estTokens(bundle.segment_a.length + personaTail.length + msgChars);
-  const reserveCents = Math.ceil((inputEst * 100 + CHAT_MAX_TOKENS * 500) / 1_000_000);
+  const system = { prefix: bundle.segment_a, tail: renderPersona(persona) };
+  const adaptive = up.provider === "anthropic" && usesAdaptiveThinking(up.model);
+  if (adaptive && messages.at(-1).role !== "user") {
+    return errorEnvelope("validation_error", "The interview must end with a user message.", 400);
+  }
+  let reserveCents = 0;
+  if (!up.skipBudget) {
+    const { body: requestBody } = getProvider(up.provider).buildRequest({
+      system, messages, maxTokens: CHAT_MAX_TOKENS, providerCfg: up,
+    });
+    reserveCents = worstCaseReserveCents(
+      up.model, hostedInputTokenUpperBound(requestBody.system, requestBody.messages), CHAT_MAX_TOKENS,
+    );
+  }
 
   // BYOK: skipBudget — no spend gate, no reserve (their key, their money). Turn
   // cap, turn_id dedupe, and persona-turn counting still enforced in the DO.
   const pre = await stub.preflight(session.sid, {
     personaId, pool: session.p,
-    capPublicCents: caps.capPublicCents, capDemoCents: caps.capDemoCents,
+    ...up.caps,
     maxTurns: caps.maxTurns, reserveCents, turnId, skipBudget: up.skipBudget,
   });
 
@@ -250,10 +243,10 @@ async function handleChat(request, env, origin) {
       return errorEnvelope("turn_limit", "This interview has reached its turn limit.", 429);
     if (pre.reason === "duplicate")
       return errorEnvelope("validation_error", "A request for this turn is already in progress.", 409);
-    return errorEnvelope("cap_exceeded", "The daily demo budget has been reached.", 429);
+    if (pre.reason === "cap_exceeded") return hostedLimitResponse(pre.resetAt);
+    return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
   }
 
-  const system = { prefix: bundle.segment_a, tail: personaTail };
   const turn = pre.turn;
   const state = turn >= caps.maxTurns ? "ended" : turn >= WARNING_TURN ? "warning" : "active";
   // Assemble the client-facing turn payload from the settled `usage`. Shared by
@@ -265,9 +258,9 @@ async function handleChat(request, env, origin) {
     remaining: pre.remaining,
     state,
     usage: {
-      input_tokens: usage.input_tokens || 0,
-      output_tokens: usage.output_tokens || 0,
-      cache_read_input_tokens: usage.cache_read_input_tokens || 0,
+      input_tokens: normalizeTokenCount(usage.input_tokens),
+      output_tokens: normalizeTokenCount(usage.output_tokens),
+      cache_read_input_tokens: normalizeTokenCount(usage.cache_read_input_tokens),
     },
   });
 
@@ -280,17 +273,21 @@ async function handleChat(request, env, origin) {
   if (streamingEnabled(env) && supportsStreaming(up.provider)) {
     const started = await startProviderStream({ up, system, messages, maxTokens: CHAT_MAX_TOKENS });
     if (!started.ok) {
-      await stub.rollback(session.sid, turnId, personaId); // no turn burned, no spend
+      if (started.ambiguous && !up.skipBudget) {
+        await stub.fail(session.sid, null, turnId, personaId, up.model, true, pre.day);
+      } else {
+        await stub.rollback(session.sid, turnId, personaId, pre.day);
+      }
       return upstreamFailureResponse(up, started, "chat_upstream_fail");
     }
     let failurePromise = null;
-    const finalizeStreamFailure = (usage, kind) => {
+    const finalizeStreamFailure = (usage, kind, retainReserve = false) => {
       if (!failurePromise) {
         failurePromise = stub.fail(
           session.sid,
           up.skipBudget ? null : usage,
           turnId,
-          personaId
+          personaId, up.model, retainReserve, pre.day
         ).then(() => {
           logMeta({ ev: "chat_stream_fail", kind, mode: up.mode, provider: up.provider, pool: session.p, turn });
         }).catch((error) => {
@@ -302,20 +299,22 @@ async function handleChat(request, env, origin) {
     };
     const transform = makeChatTransform({
       provider: up.provider,
+      hostedSecret: env.ANTHROPIC_API_KEY,
+      holdForRefusal: adaptive,
       buildDonePayload: (fullText, usage) => buildPayload(fullText, usage),
       onSettle: async (payload, usage) => {
         // usage=null on BYOK: nothing billed to the hosted pools, replay stored.
-        await stub.settle(session.sid, up.skipBudget ? null : usage, turnId, payload);
+        await stub.settle(session.sid, up.skipBudget ? null : usage, turnId, payload, up.model, pre.day);
         logMeta({ ev: "chat_ok", stream: true, mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
       },
-      onFailure: (usage) => finalizeStreamFailure(usage, "provider"),
+      onFailure: (usage, _text, { refused, sawError, sawTerminal }) =>
+        finalizeStreamFailure(usage, refused ? "refusal" : "provider", !sawTerminal && !sawError),
     });
     const clientStream = pipeProviderStream({
       upstreamBody: started.upstream.body,
       transform,
-      // A transport abort has no trustworthy terminal usage. Refund the reserve
-      // and clear the turn before the normalized stream is allowed to error.
-      onFailure: () => finalizeStreamFailure(null, "transport"),
+      // The provider may have billed an interrupted response without reporting usage.
+      onFailure: () => finalizeStreamFailure(null, "transport", true),
     });
     // withCors() (applied by the router) preserves this streaming body + headers.
     return new Response(clientStream, {
@@ -328,17 +327,24 @@ async function handleChat(request, env, origin) {
     });
   }
 
-  // ---- Non-streaming path (DEFAULT — byte-for-byte unchanged) --------------
-  const result = await callUpstream(up, { system, messages, maxTokens: CHAT_MAX_TOKENS });
+  // A hosted turn reserves one provider attempt. BYOK retains its retry policy.
+  const result = await callUpstream(up, {
+    system, messages, maxTokens: CHAT_MAX_TOKENS, hostedSecret: env.ANTHROPIC_API_KEY,
+    providerMaxAttempts: up.skipBudget ? undefined : 1,
+  });
 
   if (!result.ok) {
-    await stub.rollback(session.sid, turnId, personaId); // no turn burned, no spend
+    if (!up.skipBudget && (result.usage || result.ambiguous_attempts)) {
+      await stub.fail(session.sid, result.usage, turnId, personaId, up.model, !!result.ambiguous_attempts, pre.day);
+    } else {
+      await stub.rollback(session.sid, turnId, personaId, pre.day);
+    }
     return upstreamFailureResponse(up, result, "chat_upstream_fail");
   }
 
   const payload = buildPayload(result.text, result.usage);
   // usage=null on BYOK: nothing billed to the hosted pools, replay still stored.
-  await stub.settle(session.sid, up.skipBudget ? null : result.usage, turnId, payload);
+  await stub.settle(session.sid, up.skipBudget ? null : result.usage, turnId, payload, up.model, pre.day);
   logMeta({ ev: "chat_ok", mode: up.mode, provider: up.provider, pool: session.p, turn, cache_read: payload.usage.cache_read_input_tokens });
   return json(payload);
 }
@@ -363,10 +369,9 @@ async function handleDebrief(request, env, origin) {
   if (!persona || persona.matter_id !== matterId)
     return errorEnvelope("validation_error", "Unknown persona for this matter.", 400);
 
-  const { up, error } = upstreamOrError(env, body);
+  const { up, error } = upstreamOrError(env, body, session, "debrief");
   if (error) return error;
 
-  const caps = capsFor(env);
   const stub = budgetStub(env);
 
   // Debrief-oracle guard: the sid must have really conducted this interview.
@@ -380,29 +385,10 @@ async function handleDebrief(request, env, origin) {
     factMap: bundle.fact_map[personaId] || {},
     transcript, interviewerOnOpposingSide: false,
   });
-  const inputTokens = debriefInputTokenUpperBound(prompt);
   const outcome = await generateDebriefScorecard({
-    complete: (maxTokens) => {
-      const complete = () => callUpstream(up, {
-        system: null,
-        messages: [{ role: "user", content: prompt }],
-        maxTokens,
-        jsonMode: true,
-        thinkingBudget: up.provider === "google" ? 0 : undefined,
-        providerMaxAttempts: DEBRIEF_PROVIDER_MAX_ATTEMPTS,
-      });
-      if (up.skipBudget) return complete();
-      return completeBudgetedOneShot({
-        budget: stub,
-        reservationId: `debrief-call-${crypto.randomUUID()}`,
-        pool: session.p,
-        caps,
-        inputTokens,
-        maxTokens,
-        providerMaxAttempts: DEBRIEF_PROVIDER_MAX_ATTEMPTS,
-        complete,
-      });
-    },
+    complete: (maxTokens) => completeEvaluation(
+      env, stub, session, up, prompt, maxTokens, true, DEBRIEF_PROVIDER_MAX_ATTEMPTS,
+    ),
     persona,
     factMap: bundle.fact_map[personaId] || {},
   });
@@ -414,15 +400,6 @@ async function handleDebrief(request, env, origin) {
       : {}),
   };
   if (!outcome.ok && outcome.kind === "upstream") {
-    if (outcome.upstreamResult.kind === "cap") {
-      logMeta({
-        ev: "debrief_cap_exceeded",
-        provider: up.provider,
-        pool: session.p,
-        ...attemptMetadata,
-      });
-      return errorEnvelope("cap_exceeded", "The daily demo budget has been reached.", 429);
-    }
     return upstreamFailureResponse(
       up,
       outcome.upstreamResult,
@@ -450,7 +427,6 @@ async function handleDebrief(request, env, origin) {
       logMeta({
         ev: "debrief_invalid",
         ...metadata,
-        errors: (outcome.errors || [outcome.subtype]).slice(0, 5),
       });
     }
     return errorEnvelope("validation_error", debriefValidationMessage(outcome.subtype), 502);
@@ -463,7 +439,7 @@ async function handleDebrief(request, env, origin) {
     pool: session.p,
     ...attemptMetadata,
   });
-  return json({ scorecard: outcome.scorecard });
+  return modelJson({ scorecard: outcome.scorecard }, env);
 }
 
 // ---- POST /v1/memo-assessment ---------------------------------------------
@@ -473,7 +449,7 @@ async function handleMemoAssessment(request, env, origin) {
   const routing = validateLearnerResultRequest(body);
   if (!routing.ok) return errorEnvelope("validation_error", routing.error, 400);
 
-  // U11 is deliberately formative-only. No request field can promote the
+  // Memo assessment is deliberately formative-only. No request field can promote the
   // assessment_use while calibration and provider-terms prerequisites remain.
   if (body.assessment_use != null && body.assessment_use !== "formative") {
     return errorEnvelope("validation_error", "Memo assessment is available for formative use only.", 400);
@@ -506,7 +482,9 @@ async function handleMemoAssessment(request, env, origin) {
     );
   }
 
-  const panel = resolvePanelUpstreams(env, { byok: body.byok, byokPanel: body.byok_panel });
+  const panel = resolvePanelUpstreams(env, {
+    byok: body.byok, byokPanel: body.byok_panel, tour: session.tour,
+  });
   if (!panel.ok) return errorEnvelope(panel.code, panel.message, panel.status);
 
   const caps = capsFor(env);
@@ -529,58 +507,15 @@ async function handleMemoAssessment(request, env, origin) {
     thresholdConfig: thresholdResolution.config,
     scorecardTemplate: bundle.memo_scorecard_template,
     graders: panel.graders,
-    complete: async ({ grader, prompt, maxTokens, jsonMode }) => {
-      if (grader.skipBudget) {
-        return callUpstream(grader, {
-          system: null,
-          messages: [{ role: "user", content: prompt }],
-          maxTokens,
-          jsonMode,
-          thinkingBudget: grader.provider === "google" ? 0 : undefined,
-        });
-      }
-      const reservationId = `memo-call-${crypto.randomUUID()}`;
-      const inputTokens = estTokens(prompt.length);
-      const reserveCents = Math.max(1, Math.ceil(
-        (inputTokens * 100 + maxTokens * 500) / 1_000_000
-      ));
-      const reserved = await stub.reserveOneShot(reservationId, {
-        pool: session.p,
-        capPublicCents: caps.capPublicCents,
-        capDemoCents: caps.capDemoCents,
-        reserveCents,
-      });
-      if (!reserved.ok) {
-        return { ok: false, kind: reserved.reason === "cap_exceeded" ? "cap" : "upstream" };
-      }
-      let completion;
-      try {
-        completion = await callUpstream(grader, {
-          system: null,
-          messages: [{ role: "user", content: prompt }],
-          maxTokens,
-          jsonMode,
-          thinkingBudget: grader.provider === "google" ? 0 : undefined,
-        });
-      } catch {
-        completion = { ok: false, kind: "upstream" };
-      }
-      try {
-        await stub.settleOneShot(reservationId, completion.ok ? completion.usage : null);
-      } catch {
-        return { ok: false, kind: "upstream" };
-      }
-      return completion;
-    },
+    complete: ({ grader, prompt, maxTokens, jsonMode }) => completeEvaluation(
+      env, stub, session, grader, prompt, maxTokens, jsonMode, grader.skipBudget ? undefined : 1,
+    ),
   });
-  if (!run.ok && run.kind === "upstream" && run.upstreamResult?.kind === "cap") {
-    return errorEnvelope("cap_exceeded", "The daily demo budget has been reached.", 429);
-  }
   if (!run.ok && run.kind === "upstream") {
     return upstreamFailureResponse(run.grader, run.upstreamResult, "memo_assessment_upstream_fail");
   }
   if (!run.ok) {
-    logMeta({ ev: "memo_assessment_invalid", errors: (run.errors || []).slice(0, 5) });
+    logMeta({ ev: "memo_assessment_invalid" });
     return errorEnvelope("validation_error", "The memo assessment could not be generated. Please try again.", 502);
   }
 
@@ -591,8 +526,10 @@ async function handleMemoAssessment(request, env, origin) {
     return errorEnvelope("validation_error", "The memo assessment safety contract failed.", 502);
   }
 
+  if (session.tour === true) return modelJson({ assessment: run.result }, env);
+
   // Persist before returning the result so every reviewable assessment has a
-  // reconstructable U12 record. Live credentials appear only in the explicit
+  // reconstructable audit record. Live credentials appear only in the explicit
   // request-lifetime redaction list consumed (and discarded) by the store.
   const auditId = `memo-assessment-${crypto.randomUUID()}`;
   const audit = await persistAssessmentAudit(env, buildAssessmentAuditInput({
@@ -615,7 +552,7 @@ async function handleMemoAssessment(request, env, origin) {
     assurance: run.result.assurance,
     providers: run.result.providers.map((provider) => provider.provider).join(","),
   });
-  return json({ assessment: run.result, assessment_audit_id: audit.assessment_audit_id });
+  return modelJson({ assessment: run.result, assessment_audit_id: audit.assessment_audit_id }, env);
 }
 
 // ---- POST /v1/critique ------------------------------------------------------
@@ -639,36 +576,27 @@ async function handleCritique(request, env, origin) {
   if (!rubric) return errorEnvelope("validation_error", "No rubric is available for this matter.", 400);
   const rubricId = rubric.id && /^m\d{2}\.rub$/.test(rubric.id) ? rubric.id : matterId + ".rub";
 
-  const { up, error } = upstreamOrError(env, body);
+  const { up, error } = upstreamOrError(env, body, session, "feedback");
   if (error) return error;
-
-  const caps = capsFor(env);
-  const stub = budgetStub(env);
-  if (!up.skipBudget) {
-    const gate = await stub.checkPool(session.p, caps.capPublicCents, caps.capDemoCents);
-    if (!gate.ok) return errorEnvelope("cap_exceeded", "The daily demo budget has been reached.", 429);
-  }
 
   const prompt = buildCritiquePrompt(bundle.critique_template, {
     matterId, rubricId, rubric, deliverable,
   });
-  const result = await callUpstream(up, {
-    system: null, messages: [{ role: "user", content: prompt }],
-    maxTokens: CRITIQUE_MAX_TOKENS, jsonMode: true,
-    thinkingBudget: up.provider === "google" ? 0 : undefined,
-  });
+  const result = await completeEvaluation(
+    env, budgetStub(env), session, up, prompt, CRITIQUE_MAX_TOKENS, true,
+    up.skipBudget ? undefined : 1,
+  );
   if (!result.ok) return upstreamFailureResponse(up, result, "critique_upstream_fail");
 
   const parsed = parseModelJson(result.text);
   const check = parsed && validateCritiqueScorecard(parsed);
   if (!parsed || !check.ok) {
-    logMeta({ ev: "critique_invalid", errors: check ? check.errors.slice(0, 5) : ["unparseable"] });
+    logMeta({ ev: "critique_invalid" });
     return errorEnvelope("validation_error", "The critique could not be generated. Please try again.", 502);
   }
 
-  if (!up.skipBudget) await stub.charge(session.p, result.usage);
   logMeta({ ev: "critique_ok", mode: up.mode, provider: up.provider, pool: session.p });
-  return json({ scorecard: parsed, criteria_labels: rubricCriteriaLabels(rubric) });
+  return modelJson({ scorecard: parsed, criteria_labels: rubricCriteriaLabels(rubric) }, env);
 }
 
 // ---- router -----------------------------------------------------------------
@@ -696,8 +624,8 @@ export default {
     if (url.pathname === "/edit" || url.pathname.startsWith("/edit/")) {
       try {
         return await editorFetch(request, env, ctx);
-      } catch (err) {
-        logMeta({ ev: "edit_unhandled", msg: String(err && err.message) });
+      } catch {
+        logMeta({ ev: "edit_unhandled" });
         return new Response("Not found.", {
           status: 500,
           headers: { "content-type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" },
@@ -729,9 +657,9 @@ export default {
       } else {
         response = errorEnvelope("validation_error", "Not found.", 404);
       }
-    } catch (err) {
+    } catch {
       // Never passThroughOnException; always an in-character-safe JSON error + CORS.
-      logMeta({ ev: "unhandled", msg: String(err && err.message) });
+      logMeta({ ev: "unhandled" });
       response = errorEnvelope("upstream_unavailable", "An unexpected error occurred.", 500);
     }
 

@@ -27,7 +27,7 @@ test("cap_exceeded / turn_limit / upstream_unavailable carry an in_character lin
 
 test("all codes used by the Worker are in the documented set", () => {
   for (const code of [
-    "cap_exceeded", "turn_limit", "rate_limited", "validation_error",
+    "cap_exceeded", "model_refusal", "turn_limit", "rate_limited", "validation_error",
     "upstream_unavailable", "origin_forbidden", "session_invalid", "no_hosted_key",
   ]) {
     assert.ok(ERROR_CODES.has(code), code + " must be a documented code");

@@ -4,8 +4,8 @@
   // Secrets are set out-of-band and NEVER live here: SESSION_SIGNING_KEY,
   // DEMO_BYPASS_TOKEN, and OPTIONALLY ANTHROPIC_API_KEY (wrangler secret put).
   // Provider-agnostic BYOK: users may bring their own anthropic/openai/google
-  // key per request; if ANTHROPIC_API_KEY is unset the hosted demo pool is
-  // dormant and non-BYOK requests get the typed no_hosted_key error.
+  // key per request. A signed tour session can use hosted AI once the Worker
+  // secret is installed. Other keyless requests get the typed no_hosted_key error.
   //
   // ENVIRONMENTS (Editor experience — PROD injector wiring, WP1):
   //   * TOP-LEVEL (this default block) = DEV. A bare `wrangler deploy` (no --env)
@@ -84,8 +84,11 @@
     "MODEL_ALLOW_ANTHROPIC": "claude-haiku-4-5,claude-haiku-4-5-20251001,claude-sonnet-4-5",
     "MODEL_ALLOW_OPENAI": "gpt-6-luna,gpt-4o-mini,gpt-4o",
     "MODEL_ALLOW_GOOGLE": "gemini-2.5-flash",
-    "PUBLIC_BUDGET_USD": "7",
-    "DEMO_RESERVE_USD": "3",
+    "HOSTED_INTERVIEW_MODEL": "claude-haiku-5-5",
+    "HOSTED_DEBRIEF_MODEL": "claude-haiku-5-5",
+    "HOSTED_FEEDBACK_MODEL": "claude-sonnet-5-5",
+    "PUBLIC_BUDGET_CENTS": "500",
+    "DEMO_RESERVE_CENTS": "300",
     "MAX_TURNS": "20",
     "MAX_SESSIONS_PER_DAY": "200",
     "MAX_ASSESSMENTS_PER_SESSION_DAY": "20",
@@ -199,8 +202,11 @@
         "MODEL_ALLOW_ANTHROPIC": "claude-haiku-4-5,claude-haiku-4-5-20251001,claude-sonnet-4-5",
         "MODEL_ALLOW_OPENAI": "gpt-6-luna,gpt-4o-mini,gpt-4o",
         "MODEL_ALLOW_GOOGLE": "gemini-2.5-flash",
-        "PUBLIC_BUDGET_USD": "7",
-        "DEMO_RESERVE_USD": "3",
+        "HOSTED_INTERVIEW_MODEL": "claude-haiku-5-5",
+        "HOSTED_DEBRIEF_MODEL": "claude-haiku-5-5",
+        "HOSTED_FEEDBACK_MODEL": "claude-sonnet-5-5",
+        "PUBLIC_BUDGET_CENTS": "500",
+        "DEMO_RESERVE_CENTS": "300",
         "MAX_TURNS": "20",
         "MAX_SESSIONS_PER_DAY": "200",
         "MAX_ASSESSMENTS_PER_SESSION_DAY": "20",
@@ -265,8 +271,11 @@
         "MODEL_ALLOW_ANTHROPIC": "claude-haiku-4-5,claude-haiku-4-5-20251001,claude-sonnet-4-5",
         "MODEL_ALLOW_OPENAI": "gpt-6-luna,gpt-4o-mini,gpt-4o",
         "MODEL_ALLOW_GOOGLE": "gemini-2.5-flash",
-        "PUBLIC_BUDGET_USD": "7",
-        "DEMO_RESERVE_USD": "3",
+        "HOSTED_INTERVIEW_MODEL": "claude-haiku-5-5",
+        "HOSTED_DEBRIEF_MODEL": "claude-haiku-5-5",
+        "HOSTED_FEEDBACK_MODEL": "claude-sonnet-5-5",
+        "PUBLIC_BUDGET_CENTS": "500",
+        "DEMO_RESERVE_CENTS": "300",
         "MAX_TURNS": "20",
         "MAX_SESSIONS_PER_DAY": "200",
         "MAX_ASSESSMENTS_PER_SESSION_DAY": "20",

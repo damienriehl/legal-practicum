@@ -16,14 +16,11 @@
 //   * turn/replay bookkeeping — successful streams call settle() in flush with
 //       the SAME payload shape as non-streaming; failed streams call fail()
 //       instead, so partial output never becomes a successful replay record.
-//   * redaction — the CHAT path performs NO redaction (only /debrief runs
-//       redactDebriefOracle, and /debrief is a one-shot JSON call that is NEVER
-//       streamed — it needs the full parsed JSON to validate + redact). So there
-//       is nothing to redact here; but we DO buffer the full assistant text
-//       server-side (fullText) so the settle payload's `reply` matches what a
-//       non-streaming turn would store for replay.
-//
+//   * Adaptive-thinking Anthropic models can refuse at the terminal event.
+//     Hold their text until we have that event so refused text never leaves.
 import { getProvider } from "./providers/registry.js";
+import { MODEL_REFUSAL_MESSAGE } from "./errors.js";
+import { modelTextFilter, scrubModelText } from "./model-output.js";
 import { PROVIDER_TIMEOUT_MS } from "./providers/common.js";
 
 // The flag. Default OFF everywhere (wrangler.jsonc vars: "STREAMING":"false").
@@ -81,30 +78,40 @@ export function sseFrame(event, dataObj) {
 // onFailure(usage, fullText) -> async; the router clears the in-flight turn
 //   without storing a replay result. Both terminal callbacks run from flush(),
 //   after the last complete provider frame has been parsed.
-export function makeChatTransform({ provider = "anthropic", buildDonePayload, onSettle, onFailure }) {
+export function makeChatTransform({ provider = "anthropic", buildDonePayload, onSettle, onFailure, holdForRefusal = false, hostedSecret }) {
   const dec = new TextDecoder();
   const enc = new TextEncoder();
 
   let buffer = "";
   let fullText = "";
+  let heldText = "";
+  const filter = modelTextFilter(hostedSecret);
   const usage = {};
+  let refused = false;
   let sawError = false;
   let sawTerminalUsage = false;
   let sawTerminal = false;
   const providerAdapter = getProvider(provider);
 
-  function emitDelta(text, controller) {
+  function sendDelta(text, controller) {
     if (!text) return;
     fullText += text;
     controller.enqueue(enc.encode(sseFrame("delta", { text })));
+  }
+
+  function emitDelta(text, controller) {
+    if (holdForRefusal) heldText += text;
+    else sendDelta(filter.push(text), controller);
   }
 
   function captureError(data, controller) {
     if (!data || !data.error) return false;
     if (sawError) return true;
     sawError = true;
-    const msg = data.error.message || "upstream stream error";
-    controller.enqueue(enc.encode(sseFrame("error", { message: msg })));
+    const message = typeof data.error.message === "string" && data.error.message
+      ? scrubModelText(data.error.message, hostedSecret)
+      : "upstream stream error";
+    controller.enqueue(enc.encode(sseFrame("error", { message })));
     return true;
   }
 
@@ -132,10 +139,13 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
         if (typeof u.cache_creation_input_tokens === "number") usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
       } else if (data.type === "content_block_delta" && data.delta && data.delta.type === "text_delta") {
         emitDelta(data.delta.text || "", controller);
-      } else if (data.type === "message_delta" && data.usage) {
-        if (typeof data.usage.output_tokens === "number") usage.output_tokens = data.usage.output_tokens;
-        if (typeof data.usage.input_tokens === "number") usage.input_tokens = data.usage.input_tokens;
-        sawTerminalUsage = typeof data.usage.output_tokens === "number" || typeof data.usage.input_tokens === "number";
+      } else if (data.type === "message_delta") {
+        refused ||= data.delta?.stop_reason === "refusal";
+        for (const field of ["output_tokens", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
+          if (typeof data.usage?.[field] === "number") usage[field] = data.usage[field];
+        }
+        sawTerminalUsage ||= typeof data.usage?.output_tokens === "number" ||
+          typeof data.usage?.input_tokens === "number";
       } else if (data.type === "message_stop") {
         sawTerminal = sawTerminalUsage;
       }
@@ -193,11 +203,18 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
       // frame; truncated clean closes deliberately emit none, so the browser
       // maps the missing `done` to "stream ended early". Await finalization so a
       // same-turn retry cannot race the Durable Object's in-flight marker.
-      if (sawError || !sawTerminal) {
-        if (onFailure) await onFailure(usage, fullText);
+      if (refused || sawError || !sawTerminal) {
+        if (onFailure) await onFailure(usage, fullText, { refused, sawError, sawTerminal });
+        if (refused) {
+          controller.enqueue(enc.encode(sseFrame("error", {
+            code: "model_refusal", message: MODEL_REFUSAL_MESSAGE,
+          })));
+        }
         return;
       }
 
+      if (holdForRefusal) sendDelta(filter.push(heldText), controller);
+      sendDelta(filter.flush(), controller);
       const payload = buildDonePayload(fullText, usage);
       // Commit the turn EXACTLY as the non-streaming path does.
       if (onSettle) {
@@ -220,11 +237,13 @@ export function makeChatTransform({ provider = "anthropic", buildDonePayload, on
 // the same turn_id safe instead of racing a still-in-flight reservation.
 export function pipeProviderStream({ upstreamBody, transform, onFailure }) {
   const readable = transform.readable;
-  void upstreamBody.pipeTo(transform.writable, { preventAbort: true }).catch(async (error) => {
+  void upstreamBody.pipeTo(transform.writable, { preventAbort: true }).catch(async () => {
     try {
-      if (onFailure) await onFailure(error);
+      if (onFailure) await onFailure();
+    } catch {
+      // The ledger retains its reservation if failure finalization cannot commit.
     } finally {
-      try { await transform.writable.abort(error); } catch { /* already closed */ }
+      try { await transform.writable.abort(new Error("The interview stream was interrupted.")); } catch { /* already closed */ }
     }
   });
   return readable;
@@ -270,7 +289,7 @@ export async function startProviderStream({ up, system, messages, maxTokens }, f
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
   } catch {
-    return { ok: false, kind: "upstream" };
+    return { ok: false, kind: "upstream", ambiguous: true };
   }
   if (!res.ok) {
     if (res.status >= 400 && res.status < 500 && res.status !== 429) {
@@ -278,6 +297,6 @@ export async function startProviderStream({ up, system, messages, maxTokens }, f
     }
     return { ok: false, kind: "upstream", status: res.status };
   }
-  if (!res.body) return { ok: false, kind: "upstream", status: res.status };
+  if (!res.body) return { ok: false, kind: "upstream", status: res.status, ambiguous: true };
   return { ok: true, upstream: res };
 }

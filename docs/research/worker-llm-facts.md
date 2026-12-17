@@ -1,46 +1,63 @@
 # Worker / LLM Implementation Facts
 
-*Produced 2026-07-17 by the deepen-plan pass (claude-api skill applied). Numbers-first build contract for the Phase 4 Worker. Companion to the Cloudflare guidance embedded in the plan.*
+## 1. Hosted models and prices
 
-## 1. Model + pricing (Haiku)
+The signed tour uses `claude-haiku-5-5` for interviews and debriefs and
+`claude-sonnet-5-5` for feedback. The visitor's own key uses the configured BYOK
+allowlist and default. Rates below are cents per million tokens, with five-minute
+cache writes.
 
-- **Model ID:** `claude-haiku-4-5` (alias); full pinned ID `claude-haiku-4-5-20251001`.
-- **Context:** 200K in / **64K max output**.
-- **Per-MTok pricing:** input $1.00 · output $5.00 · cache read $0.10 (0.1×) · cache write 5-min TTL $1.25 (1.25×) · cache write 1-h TTL $2.00 (don't use 1h here).
+| Model | Input | Output | Cache read | Cache write |
+|---|---:|---:|---:|---:|
+| Haiku 4.5 alias and pinned 20251001 | 100 | 500 | 10 | 125 |
+| Haiku 5.5, prompt at most 100,000 tokens | 10 | 50 | 1 | 12.5 |
+| Haiku 5.5, prompt over 100,000 tokens | 50 | 250 | 5 | 62.5 |
+| Sonnet 5.5 | 200 | 1000 | 10 | 250 |
 
-## 2. Prompt caching — the load-bearing correction
+Haiku 5.5 adds uncached input, cache reads, and cache writes to choose a tier
+for the entire request. Thinking counts in `output_tokens` and shares the
+`max_tokens` limit with visible output. An unpriced model fails closed.
 
-- **⚠️ Haiku 4.5's minimum cacheable prefix is 4096 tokens.** A ~3k persona system prompt **silently never caches** (`cache_creation_input_tokens: 0`, no error).
-- **Fix:** structure the system prompt as **shared boilerplate first** (disclosure-tier rules, deflection/knowledge-boundary instructions, anti-sycophancy clause, Rule 4.2 handling, format rules — identical across personas), then persona-specific content; pad the stable prefix to **≥4096 tokens**. The shared block caches once and reuses across every persona/session.
-- **Second cache breakpoint on the conversation:** add `cache_control` on the last content block of the most-recent turn — cuts cumulative history cost ~10× (~$0.063 → ~$0.006/session). 5-min TTL survives interview pacing; refreshed on each read.
-- Cache stays valid as `messages` grows (prefix match). Breakers: editing the system prompt mid-session; any timestamp/UUID/unsorted-JSON in the prompt. Keep persona injection **byte-stable**.
-- **Assert in the red-team harness:** `usage.cache_read_input_tokens > 0` from turn 2 on; if 0, the prefix is under the floor.
+## 2. Prompt caching
 
-## 3. Session cost model (3k→4k+ persona prompt, 20 turns, ~80-tok user msgs, max_tokens 300)
+The interview sends a byte-stable shared system block first and the
+persona-specific material second. A conversation breakpoint rides on the latest
+message. Haiku 4.5 requires 4096 tokens for a cacheable prefix. Haiku 5.5 and
+Sonnet 5.5 require 512. Interview tests check that the breakpoint is sent and
+that a nonzero `usage.cache_read_input_tokens` reaches the caller on a repeat turn.
+A live cache hit requires a provider-backed check.
 
-| Scenario | Per session |
-|---|---|
-| Uncached (prompt under the floor) | ≈ $0.164 |
-| Cached (prefix ≥4096 + history breakpoint) | ≈ $0.055 |
+## 3. Hosted spend
 
-- Sessions per $7: ≈43 uncached / **≈127 cached**.
-- Two-professor 30-min demo (4–10 sessions): $0.22–$0.55 cached — the $3 reserve is ample.
-- `/critique` (4k memo + 2k rubric in, 1.5k out): **≈ $0.014** each (don't bother caching — one-shot, memo varies).
-- `/debrief` (20-turn transcript ~7.6k + tiers ~3k + scoring ~1k in, ~1.75k out): **≈ $0.020** each.
-- **Full session + debrief + one critique: ~$0.09 cached / ~$0.20 uncached.** All draw the same daily counter.
+A single SQLite Durable Object admits calls against each pool's configured cap
+and the 500-cent combined UTC-day cap, counting settled spend and reservations.
+Zero disables a pool. Invalid configuration fails closed. Reservations assume
+all input is cache creation at the most expensive applicable tier and that
+the full output budget is used. The input bound counts serialized UTF-8 bytes
+with a 30% tokenizer margin and 64 tokens for provider framing. Settlement rounds
+reported cost up to cents. Known upstream rejection releases the reservation.
+If a transport interruption may have hidden billable usage, the Worker retains
+the corresponding allowance for that day. BYOK bypasses spending only.
 
-## 4. Streaming — ship NON-streaming tonight
+## 4. Streaming and response handling
 
-- 300-token Haiku replies complete in ~2–4s; no timeout risk at `max_tokens: 300`. Non-streaming keeps the Worker simple and lets the spend counter read `usage` from one JSON response. Client shows a typing indicator.
-- Streaming is a clean fast-follow (TransformStream sniffing the terminal `message_delta` for `usage`), promoted only if the D7 rehearsal feels slow.
+Anthropic uses raw `fetch`. The newer models default to adaptive thinking. The
+Haiku 5.5 interview uses low effort. Requests omit manual thinking, sampling
+overrides, assistant prefill, forced tool choice, and server-side fallbacks.
+Evaluators use prompt-defined JSON and validate the result on the Worker.
+The stream skips non-text blocks, reads usage and refusal at termination, and
+releases text only after a successful newer-model response.
 
-## 5. Direct-browser BYOK header (documented-future, not built tonight)
+## 5. Credential handling
 
-- Header `anthropic-dangerous-direct-browser-access: true` (SDK: `dangerouslyAllowBrowser: true`) permits browser→Anthropic calls. Key + prompts are client-visible; no server caps possible. Documented as a future convenience tier only — the shipped BYOK story is deploy-your-own-Worker.
+All provider requests run through the Worker, which supplies the provider
+authorization header. The tour's credential is a Worker secret. Use the
+production enablement runbook to provision it.
 
-## 6. Error handling (Worker-side; raw fetch does NOT auto-retry)
+## 6. Error handling
 
-1. **429** — read `retry-after`, wait (cap ~1–2s), retry once.
-2. **529/500** — one retry, 500ms–1s backoff + jitter.
-3. Retry fails → in-character "bad phone connection"; **no turn burned, no spend recorded**; metadata-only log.
-4. **400/401/403** — never retry, never in-character; these are config bugs — log and alert.
+A model refusal returns a plain message and settles actual reported usage.
+Hosted interviews and feedback reserve one provider attempt. Debrief reserves
+for its bounded transport retry and independently reserves any truncation retry.
+BYOK retains the provider retry rules. The Worker logs request metadata and
+keeps the hosted credential in the provider authorization header.

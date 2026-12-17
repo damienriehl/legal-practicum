@@ -297,7 +297,7 @@ test("PARITY: streamed text + usage equal the non-streaming parseResponse output
     assert.equal((settle.usage[k] || 0), (nonStream.usage[k] || 0), `usage.${k} parity`);
   }
   // And therefore the SAME cents settle against the budget.
-  assert.equal(centsForUsage(settle.usage), centsForUsage(nonStream.usage));
+  assert.equal(centsForUsage("claude-haiku-4-5", settle.usage), centsForUsage("claude-haiku-4-5", nonStream.usage));
 });
 
 test("PARITY: the cache-read signal (worker-llm-facts §2) survives streaming", async () => {
@@ -316,7 +316,7 @@ for (const [provider, fixture] of Object.entries(PROVIDER_CASES)) {
     const nonStream = getProvider(provider).parseResponse(fixture.nonStream);
     assert.equal(settle.fullText, nonStream.text);
     assert.deepEqual(settle.usage, nonStream.usage);
-    assert.equal(centsForUsage(settle.usage), centsForUsage(nonStream.usage));
+    assert.equal(centsForUsage("claude-haiku-4-5", settle.usage), centsForUsage("claude-haiku-4-5", nonStream.usage));
     assert.equal(settle.payload.reply, nonStream.text);
     assert.deepEqual(settle.payload.usage, {
       input_tokens: nonStream.usage.input_tokens || 0,
@@ -414,7 +414,7 @@ test("transport abort clears the in-flight turn before the client read rejects",
   await failureStarted;
   assert.equal(inFlightTurn, true, "client is still waiting while failure state is in flight");
   releaseFailure();
-  await assert.rejects(terminalRead, /socket reset/);
+  await assert.rejects(terminalRead, /stream was interrupted/);
   assert.equal(failureCalls, 1);
   assert.equal(inFlightTurn, false, "same turn_id is retryable when the client observes failure");
 });
@@ -465,7 +465,7 @@ test("startProviderStream: Anthropic fetch throw -> upstream error", async () =>
     { up: { provider: "anthropic", apiKey: "sk-x", model: "m" }, system: null, messages: [{ role: "user", content: "hi" }], maxTokens: 300 },
     async () => { throw new Error("network down"); }
   );
-  assert.deepEqual(res, { ok: false, kind: "upstream" });
+  assert.deepEqual(res, { ok: false, kind: "upstream", ambiguous: true });
 });
 
 test("startProviderStream: Anthropic 200 but no body -> upstream error", async () => {
@@ -473,7 +473,7 @@ test("startProviderStream: Anthropic 200 but no body -> upstream error", async (
     { up: { provider: "anthropic", apiKey: "sk-x", model: "m" }, system: null, messages: [{ role: "user", content: "hi" }], maxTokens: 300 },
     async () => ({ ok: true, status: 200, body: null })
   );
-  assert.deepEqual(res, { ok: false, kind: "upstream", status: 200 });
+  assert.deepEqual(res, { ok: false, kind: "upstream", status: 200, ambiguous: true });
 });
 
 for (const [provider, expected] of Object.entries({
