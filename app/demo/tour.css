@@ -18,6 +18,31 @@
   display: block;
 }
 
+/* The step title above the frame leads, so the framed page's own title steps down beneath it. */
+:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) h1 {
+  font-size: calc(var(--fs-xl) * .85);
+  line-height: 1.05;
+}
+
+/* The framed headings step down with their title. Zero specificity leaves every styled heading alone. */
+:where(:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target))) h2 {
+  font-size: var(--fs-lg);
+}
+
+:where(:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target))) h3,
+:where(:root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target))) .prose > h3 {
+  font-size: var(--fs-md);
+}
+
+/* The interview review writes its own heading sizes once the sample finishes. */
+.demo-embed .debrief h2 {
+  font-size: var(--fs-lg);
+}
+
+.demo-embed .tier-group h3 {
+  font-size: var(--fs-md);
+}
+
 .demo-embed .sample-banner {
   position: static;
 }
@@ -30,6 +55,17 @@
 
 .demo-embed a[aria-disabled="true"] {
   cursor: default;
+}
+
+/* A locked link goes nowhere, so it reads as plain text. */
+.demo-embed .faculty-page main a[aria-disabled="true"] {
+  color: inherit;
+  text-decoration: none;
+  background-image: none;
+}
+
+.demo-embed .faculty-page main a[aria-disabled="true"]::after {
+  content: none;
 }
 
 .demo-embed .tablewrap .ledger {
@@ -125,6 +161,12 @@
   outline: var(--rule) solid var(--line);
 }
 
+/* Tab stops on the frame itself. Browsers that report no focus on a frame get the class from the tour script. */
+.demo-screen:is(:focus-visible, .is-focused) {
+  outline: var(--rule-bold) solid var(--claret-strong);
+  outline-offset: 2px;
+}
+
 .demo-end {
   display: none;
   margin-top: var(--sp-8);
@@ -133,6 +175,12 @@
 
 .demo-end:target {
   display: block;
+}
+
+/* The end card sits in the narrow story column. */
+.demo-end h2 {
+  font-size: var(--fs-lg);
+  line-height: 1.05;
 }
 
 @media (max-width: 56rem) {
@@ -166,9 +214,11 @@
   border-radius: var(--radius);
 }
 
+/* The smaller size keeps the longest option whole on a phone. */
 .faculty-page main select {
   width: 100%;
   min-width: 0;
+  font-size: var(--fs-sm);
 }
 
 .faculty-page main :is(select, textarea):disabled {
@@ -241,8 +291,47 @@
   margin-top: var(--sp-6);
 }
 
-.faculty-status [hidden], .faculty-columns[hidden] {
+.faculty-status [hidden], .faculty-columns[hidden], .faculty-refusal[hidden] {
   display: none;
+}
+
+/* Score changes already show in the card, so only assistive technology needs them spoken. */
+.faculty-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.faculty-refusal {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--stop);
+  background: var(--paper-3);
+  border-left: var(--sp-2) solid var(--stop);
+  border-radius: var(--radius);
+}
+
+.faculty-refusal__label {
+  font-weight: 700;
+}
+
+.faculty-refusal__label::before {
+  content: "\26A0\FE0E\00A0";
+}
+
+.has-editor-banner .faculty-refusal[hidden] {
+  display: block;
+}
+
+/* The refusal sits under its control, so the control gives up its own gap. */
+.faculty-page main select:has(+ .faculty-refusal:not([hidden])) {
+  margin-bottom: var(--sp-2);
 }
 
 .has-editor-banner .faculty-status [hidden] {
@@ -262,6 +351,19 @@
 @media (max-width: 40rem) {
   .faculty-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The frame already insets the page, so the phone layout gives the width back to the cards. */
+  :root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) .faculty-page main {
+    padding-inline: var(--sp-2);
+  }
+}
+
+/* The memo stays beside the longer feedback column while the reader scrolls. */
+@media (min-width: 60rem) {
+  #faculty-first-pass > .faculty-memo {
+    position: sticky;
+    top: 7rem;
   }
 }
 
@@ -288,6 +390,54 @@
   field-sizing: content;
 }
 
+.faculty-oral {
+  display: grid;
+  gap: var(--sp-6);
+  max-width: 50rem;
+}
+
+.faculty-page main .faculty-oral > .card + .card {
+  margin-top: 0;
+}
+
+.faculty-oral__summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--sp-8);
+}
+
+.faculty-oral__summary > div > :last-child {
+  margin-bottom: 0;
+}
+
+/* Criteria keep a reading measure while each score stays beside the text it grades. */
 [data-faculty-oral] > section {
+  display: grid;
+  grid-template-columns: minmax(0, 60ch) 9rem;
+  justify-content: space-between;
+  column-gap: var(--sp-8);
   margin-block: var(--sp-6);
+}
+
+[data-faculty-oral] > section > h3 {
+  grid-column: 1 / -1;
+}
+
+.faculty-page main [data-faculty-oral] > textarea {
+  max-width: 60ch;
+}
+
+[data-faculty-oral] > #oral-letter-grade {
+  max-width: 9rem;
+}
+
+@media (max-width: 40rem) {
+  .faculty-oral__summary,
+  [data-faculty-oral] > section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-faculty-oral] > #oral-letter-grade {
+    max-width: 100%;
+  }
 }

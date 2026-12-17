@@ -325,7 +325,7 @@ def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_t
                 assert query["sample"] == query["watch"] == ["1"]
     css = (site / "demo/tour.css").read_text(encoding="utf-8")
     guards = [line for line in css.splitlines() if ":not(.demo-context-checked):has(" in line]
-    assert len(guards) == 3
+    assert len(guards) == 8
     assert all("#demo-watch:target" in line and "#demo-rewrite:target" in line for line in guards)
 
 
