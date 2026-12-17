@@ -3,17 +3,28 @@
   'use strict';
 
   window.SonstengSessionCheck = function ({skip = false, siteName, notice, mount, tokenAvailable = () => {}}) {
-    var widgetId = null, token = '', settled = false, waiters = [], timer = null, interactive = false;
+    var widgetId = null, token = '', settled = false, waiters = [], timer = null, interactive = false, timedOut = false;
     function armTimer() {
+      if (settled || interactive) return;
       clearTimeout(timer);
-      if (!settled && !interactive) timer = setTimeout(function () { settle(''); }, 8000);
+      timer = setTimeout(function () { settle(''); }, 8000);
     }
     function settle(t) {
       clearTimeout(timer);
+      interactive = false;
       token = t || ''; settled = true;
       var w = waiters; waiters = [];
       if (w.length) token = '';
-      w.forEach(function (fn) { try { fn(t || ''); } catch (e) {} });
+      w.forEach(function ({resolve}) { resolve(t || ''); });
+    }
+    function timeout() {
+      if (timedOut) return;
+      clearTimeout(timer);
+      timedOut = true; settled = true; interactive = false; token = '';
+      var pending = waiters; waiters = [];
+      pending.forEach(function ({reject}) {
+        reject(Object.assign(new Error(), {code: 'check_timeout'}));
+      });
     }
     function container() {
       var c = document.getElementById('cf-turnstile');
@@ -46,18 +57,25 @@
           sitekey: sk,
           action: 'session-mint',
           'data-action': 'turnstile-spin-v1',
+          'refresh-timeout': 'manual',
           callback: function (t) {
-            interactive = false;
+            if (timedOut) return;
             settle(t);
             if (token) tokenAvailable();
           },
           'before-interactive-callback': function () {
+            if (timedOut || interactive) return;
             interactive = true; settled = false; token = ''; clearTimeout(timer);
+            timer = setTimeout(timeout, 120000);
             notice();
           },
-          'after-interactive-callback': function () { interactive = false; armTimer(); },
-          'error-callback': function () { settle(''); return true; },
-          'expired-callback': function () { settled = false; token = ''; armTimer(); try { window.turnstile.reset(widgetId); } catch (e) {} }
+          'timeout-callback': timeout,
+          'error-callback': function () { if (!timedOut) settle(''); return true; },
+          'expired-callback': function () {
+            if (timedOut) return;
+            settled = false; token = ''; armTimer();
+            try { window.turnstile.reset(widgetId); } catch (e) {}
+          }
         });
       } catch (e) { settle(''); }
     }
@@ -75,19 +93,19 @@
         armTimer();
       },
       hasToken: function () { return Boolean(token); },
-      // Promise for the current token (or '' when unavailable / carved out).
+      // An interactive timeout rejects so the caller can stop and retain its draft.
       get: function () {
-        return new Promise(function (resolve) {
+        return new Promise(function (resolve, reject) {
           if (skip) return resolve('');
           if (settled && !token && widgetId !== null) {
-            settled = false;
-            waiters.push(resolve);
+            settled = false; timedOut = false;
+            waiters.push({resolve, reject});
             armTimer();
             try { window.turnstile.reset(widgetId); } catch (e) { settle(''); }
             return;
           }
           if (settled) { var t = token; token = ''; return resolve(t); }
-          waiters.push(resolve);
+          waiters.push({resolve, reject});
         });
       }
     };

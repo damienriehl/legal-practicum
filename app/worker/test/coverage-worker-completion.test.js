@@ -47,8 +47,8 @@ async function seedTurns(budget, n) {
 }
 async function error(response, status, code) { assert.equal(response.status, status); assert.equal((await response.json()).error.code, code); }
 
-for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} completes through provider parser, SQLite settlement and replay`, async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture-key' });
+for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} completes through provider parser, SQLite settlement and its duplicate contract`, async t => {
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture-key' }, { tour: hosted });
   const transport = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.match(url, hosted ? /api.anthropic.com/ : /api.openai.com/);
     const request = JSON.parse(options.body);
@@ -73,7 +73,9 @@ for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} com
   assert.deepEqual(payload, { reply: 'I need some advice.', turn: 1, remaining: 19, state: 'active', usage });
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 1);
   assert.equal(spent(f.budget), hosted ? 1 : 0);
-  assert.deepEqual(await (await f.call('/v1/chat', extra)).json(), payload);
+  const duplicate = await f.call('/v1/chat', extra);
+  if (hosted) await error(duplicate, 409, 'tour_reply_unavailable');
+  else assert.deepEqual(await duplicate.json(), payload);
   assert.equal(transport.mock.callCount(), 1);
 });
 
@@ -98,8 +100,8 @@ function sse({ hosted = false, complete = true, fail = false } = {}) {
   if (hosted) return frame({ type: 'message_start', message: { usage } }, 'message_start') + frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hello client' } }, 'content_block_delta') + frame({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 25 } }, 'message_delta') + (fail ? frame({ type: 'error', error: { type: 'overloaded_error' } }, 'error') : '') + (complete ? frame({ type: 'message_stop' }, 'message_stop') : '');
   return frame({ choices: [{ delta: { content: 'Hello client' } }] }) + frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + frame({ choices: [], usage: { prompt_tokens: 10_050, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 50 } } }) + (fail ? frame({ error: { message: 'overloaded' } }) : '') + (complete ? 'data: [DONE]\n\n' : '');
 }
-for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} settles normalized deltas and replays as JSON`, async t => {
-  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
+for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} settles normalized deltas and answers duplicates as JSON`, async t => {
+  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' }, { tour: hosted });
   const sentModels = [];
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     sentModels.push(JSON.parse(options.body).model);
@@ -113,7 +115,12 @@ for (const hosted of [false, true]) test(`stream ${hosted ? 'hosted' : 'BYOK'} s
   assert.equal(spent(f.budget), hosted ? 1 : 0);
   const replay = await f.call('/v1/chat', extra);
   assert.equal(replay.headers.get('x-sonsteng-stream'), null);
-  assert.equal((await replay.json()).reply, 'Hello client'); assert.equal(fetch.mock.callCount(), 1);
+  if (hosted) {
+    await error(replay, 409, 'tour_reply_unavailable');
+    const row = f.budget.sql.exec('SELECT last_result FROM sessions WHERE sid=?', SID).toArray()[0];
+    assert.deepEqual(JSON.parse(row.last_result), { completed: true, usage });
+  } else assert.equal((await replay.json()).reply, 'Hello client');
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(sentModels, [hosted ? 'claude-haiku-5-5' : 'gpt-6-luna']);
 });
 test('stream explicit provider error clears committed turn', async t => {
@@ -490,7 +497,7 @@ test('an old own-key completion cannot settle a hosted turn reusing its client I
   hosted.resolve(upstream('Hosted answer', true));
   assert.equal(spent(f.budget), reserved);
   assert.equal((await (await paid).json()).reply, 'Hosted answer');
-  assert.equal((await (await f.call('/v1/chat', { byok: null })).json()).reply, 'Hosted answer');
+  await error(await f.call('/v1/chat', { byok: null }), 409, 'tour_reply_unavailable');
   assert.equal(spent(f.budget), 1);
 });
 
@@ -855,7 +862,7 @@ for (const known of [true, false]) test(`a canceled hosted stream settles ${know
   await Promise.all(f.background);
   assert.equal(spent(f.budget), known ? 1 : held);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), known ? 1 : 0);
-  if (known) assert.equal((await (await f.call('/v1/chat', extra)).json()).reply, 'Hello client');
+  if (known) await error(await f.call('/v1/chat', extra), 409, 'tour_reply_unavailable');
 });
 
 for (const known of [true, false]) test(`a disconnected hosted stream ${known ? 'settles terminal usage without EOF' : 'books the hold at its drain deadline'}`, async t => {

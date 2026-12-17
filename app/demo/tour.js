@@ -52,7 +52,15 @@
       });
       view.addEventListener('blur', () => frame.classList.remove('is-focused'));
       doc.addEventListener('focusin', () => frame.classList.remove('is-focused'));
-      if (frameQuery.get('try') === '1') {
+      const localTry = frameQuery.get('try') === '1';
+      for (const link of doc.querySelectorAll('#interview a[href*="/chat/index.html"]')) {
+        const url = new URL(link.href);
+        if (url.searchParams.get('sample') === '1' || (localTry && isLiveClient(link))) continue;
+        link.removeAttribute('href');
+        link.setAttribute('role', 'link');
+        link.setAttribute('aria-disabled', 'true');
+      }
+      if (localTry) {
         doc.documentElement.classList.add('demo-local-try');
         doc.addEventListener('click', (event) => followSampleLink(event, view));
       }
@@ -82,6 +90,11 @@
       !event.altKey && !event.shiftKey;
   }
 
+  function isLiveClient(link) {
+    return link.hasAttribute('data-try-client') &&
+      new URL('index.html', location.href).pathname.endsWith('/demo/student/case-file/index.html');
+  }
+
   function followSampleLink(event, view) {
     if (!ordinaryClick(event)) return;
     const link = event.target.closest('a[href]');
@@ -92,11 +105,21 @@
       link.rel = 'noopener noreferrer';
       return;
     }
-    const interview = url.pathname.endsWith('/chat/index.html');
-    if (interview || url.pathname.endsWith('/chat/critique.html')) {
-      event.preventDefault();
-      const step = interview ? 'interview' : 'feedback';
-      location.assign(new URL('../../student/' + step + '/index.html', location.href));
+    if (url.pathname.endsWith('/chat/index.html')) {
+      if (url.searchParams.get('sample') === '1') {
+        event.preventDefault();
+        view.location.replace(url.href);
+      } else if (isLiveClient(link)) {
+        event.preventDefault();
+        location.assign(new URL('../../student/interview/index.html?try=1', location.href));
+      }
+      return;
+    }
+    if (url.pathname.endsWith('/chat/critique.html')) {
+      if (url.searchParams.get('matter') === 'm05') {
+        event.preventDefault();
+        location.assign(new URL('../../student/feedback/index.html', location.href));
+      }
       return;
     }
     event.preventDefault();
@@ -120,9 +143,10 @@
   let statusRequest;
   let status = null;
   let framesLive = false;
+  let requested = false;
 
   function show() {
-    const requested = new URLSearchParams(location.search).get('try') === '1';
+    requested = new URLSearchParams(location.search).get('try') === '1';
     const mode = modeFor(Boolean(api), requested, status);
     open.hidden = mode !== 'offered';
     back.hidden = mode !== 'live' && !(mode === 'limit' && requested);
@@ -135,8 +159,8 @@
       const resetAt = nextReset();
       notice.textContent = limitText(controls.querySelector('[data-try-limit-copy]').textContent, resetAt);
       resetTimer = setTimeout(() => {
-        if (requested) history.replaceState(null, '', back.href);
-        checkStatus();
+        if (requested) returnToWatch();
+        else checkStatus();
       }, Math.max(0, Date.parse(resetAt) - Date.now()));
     }
     const live = mode === 'live';
@@ -186,6 +210,10 @@
   }
 
   function returnToWatch() {
+    if (history.state?.tourTry) {
+      history.back();
+      return;
+    }
     history.replaceState(null, '', back.href);
     if (api) checkStatus();
     else show();
@@ -195,7 +223,7 @@
   open.addEventListener('click', (event) => {
     if (!ordinaryClick(event)) return;
     event.preventDefault();
-    history.pushState(null, '', open.href);
+    history.pushState({tourTry: true}, '', open.href);
     show();
     focusHeading();
   });
@@ -207,7 +235,7 @@
     });
   }
   window.addEventListener('popstate', () => {
-    if (api && framesLive && !new URLSearchParams(location.search).has('try')) checkStatus();
+    if (api && requested && !new URLSearchParams(location.search).has('try')) checkStatus();
     else show();
     focusHeading();
   });

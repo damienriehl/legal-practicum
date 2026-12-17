@@ -462,5 +462,22 @@ def test_try_controls_are_server_rendered_only_on_interactive_steps(built_tour):
                     quick = "quick_check_feedback" if step == "feedback" else "quick_check"
                     other_quick = "quick_check" if step == "feedback" else "quick_check_feedback"
                     assert f"data/copy/demo.json#try_mode.{other_quick}" not in refs
-                    for name in ("limit", "recorded", quick):
+                    expected = {"check_timeout"}
+                    if step == "interview":
+                        expected |= {"reply_unavailable", "reconnect", "debrief_expired", "fresh_interview"}
+                    recovery = [node for node in page.tags["p"] if "data-try-copy" in node]
+                    assert {node["data-try-copy"] for node in recovery} == expected
+                    assert all("hidden" in node and "data-page-copy" in node for node in recovery)
+                    for name in ("limit", "recorded", quick, *expected):
                         assert refs.count(f"data/copy/demo.json#try_mode.{name}") == 1
+
+
+def test_each_frame_step_declares_its_try_mode():
+    import build_site
+
+    modes = {name: mode for steps in build_site.DEMO_STEPS.values() for name, mode, _ in steps}
+    assert set(modes) == set(STUDENT) | set(FACULTY)
+    assert {name for name, mode in modes.items() if mode == "watch"} == {"rewrite", "class-standing"}
+    assert {name: mode for name, mode in modes.items() if mode not in {"watch", "local"}} == {
+        "interview": "interview", "feedback": "feedback",
+    }

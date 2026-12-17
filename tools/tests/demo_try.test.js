@@ -42,3 +42,106 @@ test('a failed remint surfaces the new failure and a refusal never remints', asy
   assert.equal(await withTourRemint(async () => refusal, 'original',
     () => assert.fail('refusal reminted')), refusal);
 });
+
+const fs = require('node:fs');
+const vm = require('node:vm');
+const tourScript = fs.readFileSync(require.resolve('../../app/demo/tour.js'), 'utf8');
+
+function navigation(search = '') {
+  const url = new URL('https://site.example.test/platform/demo/student/case-file/index.html' + search);
+  const handlers = {};
+  const controls = new Map(['open', 'back', 'recorded'].map(id => ['[data-try-' + id + ']', {
+    href: id === 'open' ? '?try=1' : 'index.html',
+    addEventListener(_, fn) { handlers[id] = fn; },
+  }]));
+  const location = {href: url.href, search, hash: '', origin: url.origin};
+  const stack = ['/previous', url.href];
+  let position = 1;
+  const setURL = href => Object.assign(location, {href, search: new URL(href, url).search});
+  const history = {
+    state: null,
+    replaceState(state, _, href) { this.state = state; stack[position] = new URL(href, url).href; setURL(stack[position]); },
+    pushState(state, _, href) { this.state = state; stack[++position] = new URL(href, url).href; setURL(stack[position]); },
+    back() { position--; this.state = null; setURL(stack[position]); handlers.popstate(); },
+  };
+  const document = {
+    getElementById: () => ({focus() {}}),
+    querySelectorAll: () => [],
+    querySelector: selector => selector === '[data-try-controls]'
+      ? {dataset: {}, querySelector: name => controls.get(name)}
+      : {},
+    addEventListener() {},
+  };
+  const window = {scrollTo() {}, addEventListener(name, fn) { handlers[name] = fn; },
+    SonstengTry: require('../../app/demo/try.js')};
+  vm.runInNewContext(tourScript, {document, window, history, location, URL, URLSearchParams});
+  const click = id => handlers[id]({button: 0, preventDefault() {}});
+  return {click, history, location, url};
+}
+
+test('Back to the tour traverses a Try entry and replaces a direct Try URL', () => {
+  const opened = navigation();
+  opened.click('open');
+  assert.equal(opened.location.search, '?try=1');
+  opened.click('back');
+  assert.equal(opened.location.search, '');
+  opened.history.back();
+  assert.equal(opened.location.href, '/previous');
+
+  const direct = navigation('?try=1');
+  direct.click('back');
+  assert.equal(direct.location.search, '');
+  direct.history.back();
+  assert.equal(direct.location.href, '/previous');
+});
+
+test('the case-file routes only its marked client action to the live interview', () => {
+  const start = tourScript.indexOf('  function ordinaryClick(');
+  const end = tourScript.indexOf('  const controls =', start);
+  function route({parent = 'case-file', query, marked}) {
+    const location = new URL('https://site.example.test/platform/demo/student/' + parent + '/index.html?try=1');
+    const results = [];
+    location.assign = url => results.push(new URL(url).pathname + new URL(url).search);
+    const link = {href: location.origin + '/platform/chat/index.html?' + query,
+      hasAttribute: name => name === 'data-try-client' && marked};
+    const event = {button: 0, target: {closest: () => link}, preventDefault() { results.push('intercepted'); }};
+    const view = {location: {replace(href) { results.push(new URL(href).pathname + new URL(href).search); }}};
+    const context = {location, URL};
+    vm.runInNewContext(tourScript.slice(start, end), context);
+    context.followSampleLink(event, view);
+    return results;
+  }
+  assert.deepEqual(route({query: 'matter=m05&persona=m05.per.halvard', marked: true}),
+    ['intercepted', '/platform/demo/student/interview/index.html?try=1']);
+  assert.deepEqual(route({query: 'matter=m05&persona=m05.per.halvard&sample=1'}),
+    ['intercepted', '/platform/chat/index.html?matter=m05&persona=m05.per.halvard&sample=1']);
+  assert.deepEqual(route({query: 'matter=m05&persona=m05.per.broshears'}), []);
+  assert.deepEqual(route({query: 'matter=m15&persona=m15.per.client'}), []);
+  assert.deepEqual(route({parent: 'pick-matter', query: 'matter=m05&persona=m05.per.halvard', marked: true}), []);
+});
+
+test('browser tour fixture rejects wrong methods, origins, missing and reused verification tokens', async () => {
+  const browserScript = fs.readFileSync(require.resolve('../verify_demo_tour.js'), 'utf8');
+  const start = browserScript.indexOf('function serveTry(');
+  const end = browserScript.indexOf('async function tryStatus(', start);
+  const context = {require};
+  vm.runInNewContext(browserScript.slice(start, end), context);
+  const base = 'https://site.example.test';
+  const stub = {status: 'available', statusCalls: 0, mints: [], issued: new Set(['fixture-issued']), sessions: new Set()};
+  const request = (path, method, origin) => context.serveTry({
+    method: () => method, headers: () => origin ? {origin} : {}, respond: response => response,
+  }, new URL(path, base), base, stub);
+  assert.equal((await request('/v1/demo-status', 'POST', base)).status, 404);
+  assert.equal((await request('/v1/demo-status', 'GET', 'https://other.example.test')).status, 403);
+  assert.equal((await request('/v1/demo-status', 'GET', null)).status, 403);
+  assert.equal((await request('/v1/demo-status', 'GET', base)).status, 200);
+  assert.equal(stub.statusCalls, 1);
+  assert.equal((await request('/v1/session?tour=1', 'GET', base)).status, 403);
+  assert.equal((await request('/v1/session?tour=1&cf_ts=unknown', 'GET', base)).status, 403);
+  const mint = '/v1/session?tour=1&cf_ts=fixture-issued';
+  assert.equal((await request(mint, 'POST', base)).status, 404);
+  assert.equal((await request(mint, 'GET', 'https://other.example.test')).status, 403);
+  assert.equal((await request(mint, 'GET', base)).status, 200);
+  assert.equal((await request(mint, 'GET', base)).status, 403);
+  assert.equal(stub.mints.length, 1);
+});

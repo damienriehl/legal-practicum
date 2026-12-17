@@ -21,7 +21,7 @@ function room(options = {}) {
       head: {appendChild() {}},
       body: {appendChild(el) { elements.set(el.id, el); }}
     },
-    window: {turnstile: {render(el, opts) { callbacks = opts; return 'widget'; }, reset() { callbacks['before-interactive-callback'](); }}},
+    window: {turnstile: {render(el, opts) { callbacks = opts; if (options.interactiveAtRender) opts['before-interactive-callback'](); return 'widget'; }, reset() { callbacks['before-interactive-callback'](); }}},
     connectionNotice(text) { notices.splice(0, notices.length, text); },
     api(path, opts) {
       requests.push(path);
@@ -81,7 +81,7 @@ test('managed interactive check suspends timeout; queued double SEND mints and s
   assert.deepEqual(r.notices, ['Complete the verification check (bottom right) to connect.']);
   assert.equal(r.elements.get('cf-turnstile').attrs['aria-hidden'], undefined);
   assert.equal(r.elements.get('cf-turnstile').attrs['aria-label'], 'Connection verification');
-  r.callbacks()['after-interactive-callback']();
+  r.callbacks()['after-interactive-callback']?.();
   r.callbacks().callback('mock-token'); await flush();
   assert.equal(r.requests.length, 1);
   assert.equal(r.sends(), 1);
@@ -105,11 +105,12 @@ test('browser late-token fixture fails tokenless first, then mints once and enab
   assert.equal(r.requests[0], '/v1/session');
   assert.equal(r.context.session, null);
   assert.match(r.notices[0], /^Verification could not be completed\./);
-  r.callbacks()['after-interactive-callback']();
-  r.callbacks().callback('mock-verification-token'); await flush();
+  assert.equal(typeof r.context.window.completeMockVerification, 'function');
+  const verification = r.context.window.completeMockVerification();
+  await flush();
   r.tick(); await flush();
   assert.equal(r.requests.length, 2);
-  assert.match(r.requests[1], /cf_ts=mock-verification-token/);
+  assert.equal(new URLSearchParams(r.requests[1].split('?')[1]).get('cf_ts'), verification);
   assert.ok(r.context.session);
   r.context.submit(); await flush();
   assert.equal(r.sends(), 1);
@@ -250,4 +251,147 @@ test('the framed live debrief does not offer persistent practice-record storage'
     context.renderDebrief({});
     assert.equal(attached, embed ? 0 : 1);
   }
+});
+
+for (const expiry of ['watchdog', 'widget', 'render']) {
+  test(`interactive ${expiry} timeout releases Send and keeps the question for deliberate retry`, async () => {
+    const r = room({interactiveAtRender: expiry === 'render'});
+    r.context.mintSession();
+    if (expiry !== 'render') r.callbacks()['before-interactive-callback']();
+    r.context.submit();
+    r.tick(119999); await flush();
+    assert.ok(r.context.minting);
+    if (expiry === 'widget') r.callbacks()['timeout-callback']?.();
+    else r.tick(120000);
+    await flush();
+    assert.equal(r.context.minting, null);
+    assert.equal(r.context.refs.input.value, 'draft');
+    assert.equal(r.notices[0], 'The check timed out. Try again.');
+    r.callbacks().callback('late-verification'); await flush();
+    assert.equal(r.requests.length, 0);
+    r.context.submit();
+    r.callbacks().callback('fresh-verification'); await flush();
+    assert.equal(r.requests.length, 1);
+    assert.equal(r.sends(), 1);
+  });
+}
+
+function recoveryRoom() {
+  const notices = [], removed = [], requests = [];
+  const refs = {
+    input: {value: '', focus() { this.focused = true; }},
+    sendBtn: {}, form: {}, exportCard: {hidden: true}, stream: {},
+    debriefBtn: {parentElement: {}},
+  };
+  const context = {
+    cfg: {tour: true, title: 'Test interview'}, embed: true, refs,
+    state: 'SENDING', S: {SENDING: 'SENDING', IDLE: 'IDLE', CAPPED: 'CAPPED', ENDED: 'ENDED'},
+    session: {session_token: 'interview-session'},
+    dropTurn(id) { removed.push(id); },
+    markUnresolved() {},
+    stageDirection(line) { notices.push(line); },
+    connectionNotice(line) { notices.push(line); },
+    saveSession() {},
+    plainNotice(line) { notices.push(line); return {appendChild(control) { context.fresh = control; }}; },
+    el: (_, _style, text) => ({
+      text, addEventListener(_, fn) { this.click = fn; }, focus() { this.focused = true; },
+    }),
+    location: {reload() { this.reloaded = true; }},
+    setState(state) { context.state = state; },
+    enableInput() { refs.input.disabled = false; },
+    appendMessage() {},
+    debriefUnavailable: false,
+    disableInput() { refs.input.disabled = true; },
+    refreshDebriefBtn() { refs.debriefBtn.disabled = context.debriefUnavailable; }, scrollToEnd() {},
+    committed: () => [], cappedQuestion: '',
+    window: {SonstengTry: {
+      renderLimit() {}, copyText: name => ({
+        reply_unavailable: 'That answer was already sent. Ask your next question.',
+        debrief_expired: 'This interview’s debrief has expired. Copy or download your transcript.',
+        fresh_interview: 'Start a fresh interview',
+      })[name],
+      withTourRemint: require('../../app/demo/try.js').withTourRemint,
+    }},
+    api(path) {
+      requests.push(path);
+      return Promise.resolve({ok: false, status: 401, data: {error: {code: 'tour_session_expired'}}});
+    },
+    renewTourSession() {
+      requests.push('mint');
+      return Promise.resolve({session_token: 'new-session'});
+    }
+  };
+  vm.createContext(context);
+  function load(start, end) {
+    vm.runInContext(source.slice(source.indexOf(start), source.indexOf(end)), context);
+  }
+  load('  function handleError(', '  function plainNotice(');
+  load('  function showTourLimit(', '  function copyTranscript(');
+  load('  function doDebrief(', '  var TRIGGER_LABELS');
+  return {context, refs, removed, notices, requests};
+}
+
+test('validation and invalid sessions restore the question and keep the interview open', () => {
+  for (const code of ['validation_error', 'session_invalid']) {
+    const r = recoveryRoom();
+    const draft = 'a'.repeat(4001);
+    r.context.cfg.tour = false;
+    r.context.handleError({data: {error: {code}}}, 'turn', draft, null);
+    assert.equal(r.refs.input.value, draft);
+    assert.equal(r.refs.input.disabled, false);
+    assert.equal(r.refs.input.focused, true);
+    assert.deepEqual(r.removed, ['turn']);
+    if (code === 'session_invalid') {
+      assert.equal(r.context.session, null);
+      assert.match(r.notices[0], /Send to reconnect/);
+      assert.doesNotMatch(r.notices[0], /reload/i);
+    }
+  }
+});
+
+test('a limit during initial verification exposes the unsent question in transcript export', () => {
+  const r = recoveryRoom();
+  r.refs.input.value = 'An unsent question';
+  r.context.showTourLimit();
+  assert.equal(r.refs.exportCard.hidden, false);
+  assert.match(r.context.transcriptMarkdown(), /An unsent question/);
+});
+
+test('a completed turn whose reply cannot be replayed prompts for the next question', () => {
+  const r = recoveryRoom();
+  r.context.handleError({data: {error: {code: 'tour_reply_unavailable'}}}, 'turn', 'question', null);
+  assert.deepEqual(r.notices, ['That answer was already sent. Ask your next question.']);
+  assert.equal(r.refs.input.value, '');
+  assert.equal(r.refs.input.disabled, false);
+  assert.deepEqual(r.removed, ['turn']);
+});
+
+test('a debrief from an expired interview stays on the transcript with a fresh interview action', async () => {
+  const r = recoveryRoom();
+  r.context.committed = () => Array.from({length: 6}, () => ({user: 'Question', assistant: 'Answer'}));
+  r.context.doDebrief(); await flush();
+  assert.deepEqual(r.requests, ['/v1/debrief']);
+  assert.equal(r.refs.debriefBtn.disabled, true);
+  assert.equal(r.refs.exportCard.hidden, false);
+  assert.match(r.notices[0], /Copy or download your transcript/);
+  assert.match(r.context.transcriptMarkdown(), /Question/);
+  assert.equal(r.context.fresh.text, 'Start a fresh interview');
+  assert.equal(r.context.fresh.focused, true);
+  r.context.fresh.click();
+  assert.equal(r.context.location.reloaded, true);
+});
+
+test('the in-page verification fixture requires an issued, unused token and GET', async () => {
+  const r = room({browserMock: true});
+  const mock = r.context.window.__SONSTENG_MOCK__;
+  async function mint(method, token) {
+    const result = mock({path: '/v1/session?cf_ts=' + token, method});
+    r.tick();
+    return result;
+  }
+  assert.equal((await mint('GET', 'unknown-fixture')).status, 403);
+  const issued = r.context.window.completeMockVerification(false);
+  assert.equal((await mint('POST', issued)).status, 404);
+  assert.equal((await mint('GET', issued)).status, 200);
+  assert.equal((await mint('GET', issued)).status, 403);
 });

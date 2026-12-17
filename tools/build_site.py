@@ -2061,22 +2061,22 @@ DEMO_FRAGMENT_FRAMES = DEMO_SHELL_FRAMES | {*DEMO_LOG_FRAMES, "chat/index.html",
 
 DEMO_STEPS = {
     "student": (
-        ("start-week", ("index.html?watch=1",)),
-        ("pick-matter", ("matters/index.html?watch=1",)),
-        ("case-file", ("matters/m05-dwi-meridian/index.html?watch=1",)),
-        ("interview", (sample_href("index.html"),)),
-        ("draft-memo", ("templates/index.html?watch=1",)),
-        ("feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
-        ("rewrite", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#demo-rewrite",)),
-        ("hours-record", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
+        ("start-week", "local", ("index.html?watch=1",)),
+        ("pick-matter", "local", ("matters/index.html?watch=1",)),
+        ("case-file", "local", ("matters/m05-dwi-meridian/index.html?watch=1",)),
+        ("interview", "interview", (sample_href("index.html"),)),
+        ("draft-memo", "local", ("templates/index.html?watch=1",)),
+        ("feedback", "feedback", (DEMO_ASSESSMENT_PAGE + "?sample=1",)),
+        ("rewrite", "watch", (DEMO_ASSESSMENT_PAGE + "?sample=1&rewrite=1#demo-rewrite",)),
+        ("hours-record", "local", tuple(f"{screen}?sample=1&watch=1" for screen in DEMO_LOG_FRAMES)),
     ),
     "faculty": (
-        ("plan-course", ("faculty/planner/index.html?watch=1",)),
-        ("class-setup", ("faculty/class-setup/index.html?watch=1",)),
-        ("grade-submission", ("faculty/grading/index.html?watch=1",)),
-        ("rewrite-cycle", ("faculty/grading/index.html?watch=1&rewrite=1#demo-rewrite",)),
-        ("class-standing", ("faculty/standing/index.html",)),
-        ("oral-exercise", ("faculty/oral/index.html?watch=1",)),
+        ("plan-course", "local", ("faculty/planner/index.html?watch=1",)),
+        ("class-setup", "local", ("faculty/class-setup/index.html?watch=1",)),
+        ("grade-submission", "local", ("faculty/grading/index.html?watch=1",)),
+        ("rewrite-cycle", "local", ("faculty/grading/index.html?watch=1&rewrite=1#demo-rewrite",)),
+        ("class-standing", "watch", ("faculty/standing/index.html",)),
+        ("oral-exercise", "local", ("faculty/oral/index.html?watch=1",)),
     ),
 }
 
@@ -2180,15 +2180,15 @@ def build_demo(corpus, front):
     for persona, steps in DEMO_STEPS.items():
         other = next(path for path in starts if path != persona)
         switch = "../../" + starts[other]
-        for i, (step, screens) in enumerate(steps):
+        for i, (step, mode, screens) in enumerate(steps):
             rel = "demo/" + step_href(persona, step)
             path = f"{persona}.steps.{step}"
             title = copy[persona]["steps"][step]["heading"]
             up = up_prefix(rel)
             home = up + "../index.html"
             final = i + 1 == len(steps)
-            can_try = step not in {"rewrite", "class-standing"}
-            live_ai = step in {"interview", "feedback"}
+            can_try = mode != "watch"
+            live_ai = mode in {"interview", "feedback"}
             story_attrs = ' class="lede"' + (" data-watch-story" if can_try else "")
             body = ('<div class="demo-step"><div class="demo-story">'
                     + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
@@ -2197,8 +2197,7 @@ def build_demo(corpus, front):
                     + leaf("p", path + ".story", story_attrs,
                            fields=rewrite_rules if (persona, step) == ("faculty", "rewrite-cycle") else None))
             if can_try:
-                story = step if live_ai else "local"
-                body += leaf("p", f"try_mode.story.{story}", ' class="lede" data-try-story hidden')
+                body += leaf("p", f"try_mode.story.{mode}", ' class="lede" data-try-story hidden')
             if persona == "student" and i < 3:
                 body += leaf("p", "watch.sample", ' class="eyebrow demo-sample"')
             nav_label = esc(copy["controls"]["label"])
@@ -2225,8 +2224,13 @@ def build_demo(corpus, front):
                     body += leaf("a", "try_mode.recorded",
                                  ' class="btn btn--ghost eb-candidate" href="index.html" data-try-recorded hidden')
                     body += leaf("p", "try_mode.limit", " data-try-limit-copy hidden", fields={})
-                    quick_check = "quick_check_feedback" if step == "feedback" else "quick_check"
+                    quick_check = "quick_check_feedback" if mode == "feedback" else "quick_check"
                     body += leaf("p", f"try_mode.{quick_check}", " data-try-quick-copy hidden")
+                    live_copy = ["check_timeout"]
+                    if mode == "interview":
+                        live_copy += ["reply_unavailable", "reconnect", "debrief_expired", "fresh_interview"]
+                    for name in live_copy:
+                        body += leaf("p", f"try_mode.{name}", f' data-try-copy="{name}" hidden')
                 body += '</div>'
             if final:
                 end = persona + ".end"
@@ -3335,8 +3339,9 @@ def build_one_packet(corpus, m, man):
         if is_rep:
             chips.append('<span class="chip chip--tier-rapport">REPRESENTED · RULE 4.2</span>')
         if is_client:
-            cta = '<a class="btn" href="{h}">Interview the client</a>'.format(
-                h=esc(chat_href(rel, m, p, False)))
+            try_client = ' data-try-client' if p["id"] == SAMPLE_PERSONA_ID else ""
+            cta = '<a class="btn" href="{h}"{try_client}>Interview the client</a>'.format(
+                h=esc(chat_href(rel, m, p, False)), try_client=try_client)
         elif is_rep and represented is not None and p["id"] == represented["id"]:
             cta = '<a class="btn btn--claret" href="{h}">Attempt interview (Rule 4.2)</a>'.format(
                 h=esc(chat_href(rel, m, p, True)))
@@ -4853,7 +4858,7 @@ def build_editor_map(spine_build_id, scope_index=None):
                           "normalize spec is frozen in tools/text_norm.py."),
         "counts": {},
         "scopes": scope_index or {},
-        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _ in steps],
+        "demo_steps": [step for steps in DEMO_STEPS.values() for step, _, _ in steps],
         "facts": dict(FACTS_INDEX),
         "overrides": [dict(record) for record in PAGE_OVERRIDES.values()],
         # Include read-only render sites as well as editable candidates. A

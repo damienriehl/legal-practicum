@@ -45,11 +45,23 @@
       },
     });
 
-    async function request(path, options) {
-      const response = await fetch(api + path, {
-        cache: 'no-store', credentials: 'omit', ...options,
+    async function request(path, options, timeoutMs) {
+      const controller = new AbortController();
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error());
+        }, timeoutMs);
       });
-      return {ok: response.ok, status: response.status, data: await response.json()};
+      const response = fetch(api + path, {
+        cache: 'no-store', credentials: 'omit', ...options, signal: controller.signal,
+      }).then(async res => ({ok: res.ok, status: res.status, data: await res.json()}));
+      try {
+        return await Promise.race([response, deadline]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     function mintSession() {
@@ -62,7 +74,7 @@
         const token = await check.get();
         const params = new URLSearchParams({tour: '1'});
         if (token) params.set('cf_ts', token);
-        const out = await request('/v1/session?' + params, {signal: AbortSignal.timeout(15000)});
+        const out = await request('/v1/session?' + params, {method: 'GET'}, 15000);
         if (!out.ok || !out.data?.session_token) throw out;
         session = out.data;
         return session;
@@ -83,6 +95,8 @@
         submit.disabled = true;
         status.textContent = '';
         tour.renderLimit(panel, error.reset_at);
+      } else if (out?.code === 'check_timeout') {
+        status.textContent = tour.copyText('check_timeout');
       } else {
         status.textContent = error?.code === 'model_refusal' ? error.message : failureText;
       }
@@ -115,7 +129,9 @@
       });
       cards.replaceChildren(...rendered);
       result.hidden = false;
-      result.querySelector('h2').focus({preventScroll: true});
+      const headline = result.querySelector('h2');
+      headline.focus({preventScroll: true});
+      headline.scrollIntoView({block: 'nearest'});
     }
 
     form.addEventListener('submit', async event => {
@@ -130,7 +146,7 @@
           return request('/v1/memo-assessment', {
             method: 'POST', headers: {'content-type': 'application/json'},
             body: JSON.stringify({session_token: token, deliverable_text: text}),
-          });
+          }, 90000);
         };
         const response = await tour.withTourRemint(send, active.session_token, renewSession);
         if (!response.ok) throw response;
@@ -138,9 +154,13 @@
         status.textContent = '';
       } catch (out) {
         showFailure(out);
-      } finally {
-        submit.disabled = capped;
+        if (!capped) {
+          submit.disabled = false;
+          submit.focus();
+        }
+        return;
       }
+      submit.disabled = false;
     });
 
     root.classList.add('assessment-live');

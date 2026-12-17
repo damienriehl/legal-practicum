@@ -235,15 +235,16 @@ or unmatched origins receive 403 without CORS headers.
 
 The 200 JSON body has exactly two boolean fields.
 
-- `hosted` is true when hosted credentials and both valid caps are configured,
-  and Turnstile is enabled with verification configured.
-- `limit_reached` is true when hosted mode is available and the public pool or
-  combined allowance has no room for even a minimum reservation. Active
-  reservations count toward availability. When hosted mode is unavailable,
-  this field is false.
+- `hosted` is true when hosted credentials, a priced feedback model, both valid
+  caps, and Turnstile verification are configured.
+- `limit_reached` is true when the public pool or combined allowance cannot
+  cover the largest single tour reservation, a feedback call with a memo at
+  the input limit. The calculation includes outstanding holds and charges
+  that may apply today. When hosted mode is unavailable, this field is false.
 
-The response uses `Cache-Control: no-store`. A status read makes no reservation.
-Each live request still has to fit its own reservation when it is made.
+Every status response uses `Cache-Control: no-store`. Status reads leave the
+ledger unchanged. Each live request still has to fit its own reservation
+when it is made.
 
 ## GET /v1/session
 
@@ -298,8 +299,10 @@ One interview turn (user message + client reply).
 ```
 - `messages`: `role` ∈ `user|assistant`, `content` a string. Server caps: per
   message ≤4000 chars, ≤60 messages, ≤24000 total chars (else `validation_error`).
-- `turn_id`: replaying the **same** `turn_id` returns the stored result **without
-  re-billing** (DO dedupe; retries never double-count).
+- `turn_id` deduplicates retries of the most recent turn. Ordinary sessions
+  return the stored result after that turn settles. Tour sessions record
+  completion and usage only and return `409 tour_reply_unavailable` on a
+  settled duplicate. Neither response bills again.
 
 **200:**
 ```json
@@ -529,10 +532,10 @@ and keyless requests get `no_hosted_key`).
 
 ## Privacy / logging
 
-Transcripts are never stored server-side (browser-only). The Worker logs
-**metadata only** — HMAC-of-IP (server-salted), token counts, timestamps, event
-names — never message content and never query strings (the bypass token).
-Conversations transit Anthropic's API (disclosed to users).
+Tour transcripts live in the browser frame. The tour replay slot carries only
+a completion marker and token usage. Ordinary sessions keep the latest reply
+in the replay slot. The Worker logs metadata such as salted IP hashes, token
+counts, timestamps and event names. Conversations transit the model provider.
 
 ---
 

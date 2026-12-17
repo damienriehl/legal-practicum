@@ -25,18 +25,18 @@ import { gateSessionMint, turnstileEnabled } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
 import { usesAdaptiveThinking } from "./providers/anthropic.js";
 import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents } from "./cost.js";
-import { hostedCaps, hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
+import { hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
 import { modelJson, scrubModelText, scrubModelValue } from "./model-output.js";
-import { callUpstream, completeEvaluation } from "./llm-completion.js";
+import { buildHostedEvaluationRequest, callUpstream, completeEvaluation } from "./llm-completion.js";
 import { DEBRIEF_PROVIDER_MAX_ATTEMPTS, PROVIDER_TIMEOUT_MS } from "./providers/common.js";
 import { resolveUpstream, resolvePanelUpstreams } from "./byok.js";
-import { renderPersona, buildDebriefPrompt, buildCritiquePrompt, rubricCriteriaLabels } from "./prompts.js";
+import { renderPersona, buildDebriefPrompt, buildCritiquePrompt, buildMemoScorecardPrompt, rubricCriteriaLabels } from "./prompts.js";
 import { validateCritiqueScorecard, validateLearnerResultRequest, parseModelJson } from "./validate.js";
 import {
   debriefValidationMessage,
   generateDebriefScorecard,
 } from "./debrief.js";
-import { runFormativeMemoPanel, SUMMATIVE_BLOCKERS } from "./panel.js";
+import { MEMO_GRADER_MAX_TOKENS, runFormativeMemoPanel, SUMMATIVE_BLOCKERS } from "./panel.js";
 import { buildAssessmentAuditInput, persistAssessmentAudit } from "./assessment-audit.js";
 import { resolveAssessmentThresholdConfig } from "./assessment-config.js";
 import { json, errorEnvelope, MODEL_REFUSAL_MESSAGE } from "./errors.js";
@@ -117,13 +117,30 @@ function upstreamFailureResponse(up, result, ev, metadata = {}) {
   return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
 }
 
+const memoReservationByModel = new Map();
+
+function tourAvailability(budget, pool, feedback) {
+  let reserveCents = memoReservationByModel.get(feedback.model);
+  if (reserveCents === undefined) {
+    const prompt = buildMemoScorecardPrompt(bundle.memo_scorecard_template, {
+      instrument: bundle.assessment_instrument,
+      // One UTF-16 code unit can expand to six bytes when JSON-escaped.
+      submission: "\0".repeat(MEMO_ASSESSMENT_MAX_CHARS),
+    });
+    const request = buildHostedEvaluationRequest(feedback, prompt, MEMO_GRADER_MAX_TOKENS);
+    reserveCents = Math.max(1, worstCaseReserveCents(
+      feedback.model, hostedInputTokenUpperBound(request.body), MEMO_GRADER_MAX_TOKENS,
+    ));
+    memoReservationByModel.set(feedback.model, reserveCents);
+  }
+  return budget.hostedAvailability({ ...feedback.caps, pool, reserveCents });
+}
+
 async function handleDemoStatus(env) {
-  const caps = hostedCaps(env);
-  const hosted = Boolean(env.ANTHROPIC_API_KEY && caps && turnstileEnabled(env) && env.TURNSTILE_SECRET);
-  const availability = hosted ? await budgetStub(env).hostedAvailability("public", caps) : null;
-  const response = json({ hosted, limit_reached: availability?.reason === "cap_exceeded" });
-  response.headers.set("Cache-Control", "no-store");
-  return response;
+  const feedback = resolveUpstream(env, null, { tour: true, day: utcDay(), task: "feedback" });
+  const hosted = Boolean(feedback.ok && turnstileEnabled(env) && env.TURNSTILE_SECRET);
+  const availability = hosted ? await tourAvailability(budgetStub(env), "public", feedback) : null;
+  return json({ hosted, limit_reached: availability?.reason === "cap_exceeded" });
 }
 
 // ---- GET /v1/session --------------------------------------------------------
@@ -148,9 +165,10 @@ async function handleSession(request, env, origin) {
   const ipHash = await hmacHex(env.SESSION_SIGNING_KEY, clientIp(request));
   const stub = budgetStub(env);
   const pool = isDemo ? "demo" : "public";
-  const spendCaps = tour && env.ANTHROPIC_API_KEY ? hostedCaps(env) : null;
-  if (spendCaps) {
-    const availability = await stub.hostedAvailability(pool, spendCaps);
+  if (tour) {
+    const feedback = resolveUpstream(env, null, { tour, day: utcDay(), task: "feedback" });
+    if (!feedback.ok) return errorEnvelope(feedback.code, feedback.message, feedback.status);
+    const availability = await tourAvailability(stub, pool, feedback);
     if (availability.reason === "cap_exceeded") return hostedLimitResponse(availability.resetAt);
   }
   const mint = await stub.mint(ipHash, {
@@ -263,7 +281,12 @@ async function handleChat(request, env, ctx) {
     return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
   }
 
-  if (pre.ok && pre.replay === true) return json(pre.result); // idempotent: never re-bill
+  if (pre.ok && pre.replay === true) {
+    if (session.tour === true) {
+      return errorEnvelope("tour_reply_unavailable", "That answer was already sent. Ask your next question.", 409);
+    }
+    return json(pre.result);
+  }
   if (!pre.ok) {
     if (pre.reason === "turn_limit")
       return errorEnvelope("turn_limit", "This interview has reached its turn limit.", 429);
@@ -279,8 +302,8 @@ async function handleChat(request, env, ctx) {
   const turn = pre.turn;
   const state = turn >= caps.maxTurns ? "ended" : turn >= WARNING_TURN ? "warning" : "active";
   // Assemble the client-facing turn payload from the settled `usage`. Shared by
-  // BOTH the non-streaming and streaming paths so the DO stores a byte-identical
-  // replay record and the client sees the same numbers either way.
+  // both the non-streaming and streaming paths so the client sees the same
+  // numbers either way.
   const buildPayload = (reply, usage = {}) => ({
     reply,
     turn,
@@ -294,8 +317,9 @@ async function handleChat(request, env, ctx) {
   });
 
   const settle = async (payload, usage, retainReserve, completedDay) => {
+    const receipt = session.tour === true ? { completed: true, usage: payload.usage } : payload;
     const settled = await reconcileBudgetTransition(() => stub.settle(
-      session.sid, up.skipBudget ? null : usage, admissionId, payload, up.model, retainReserve, completedDay,
+      session.sid, up.skipBudget ? null : usage, admissionId, receipt, up.model, retainReserve, completedDay,
       unknownBillingUntil,
     ));
     if (!settled?.ok) throw new Error("Chat settlement could not be confirmed.");
@@ -644,6 +668,11 @@ async function handleCritique(request, env, origin) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const statusPath = url.pathname === "/v1/demo-status";
+    function cachePolicy(response) {
+      if (statusPath) response.headers.set("Cache-Control", "no-store");
+      return response;
+    }
 
     // The /edit surface is a self-contained router with its OWN auth, CORS
     // allowlist (the worker's edit origin only), CSRF guard, and strict security
@@ -654,10 +683,10 @@ export default {
     // decision itself lives in editor.js so it is testable — this module imports
     // cloudflare:workers and cannot be loaded by the test runner.
     const publicRedirect = publicHostRedirect(env, url);
-    if (publicRedirect) return publicRedirect;
+    if (publicRedirect) return cachePolicy(publicRedirect);
 
     const legacyRedirect = legacyEditorHostRedirect(env, url);
-    if (legacyRedirect) return legacyRedirect;
+    if (legacyRedirect) return cachePolicy(legacyRedirect);
 
     const doorway = accessDoorwayRedirect(env, url);
     if (doorway) return doorway;
@@ -675,19 +704,19 @@ export default {
     }
 
     const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-    if (request.method === "OPTIONS") return handlePreflight(request, allowed);
+    if (request.method === "OPTIONS") return cachePolicy(handlePreflight(request, allowed));
 
     const origin = matchOrigin(request, allowed);
     // Origin present but not allowlisted -> 403 with NO CORS (browser blocks it).
-    if ((request.headers.get("Origin") || url.pathname === "/v1/demo-status") && !origin) {
-      return errorEnvelope("origin_forbidden", "Origin not allowed.", 403);
+    if ((request.headers.get("Origin") || statusPath) && !origin) {
+      return cachePolicy(errorEnvelope("origin_forbidden", "Origin not allowed.", 403));
     }
 
     let response;
     try {
       if (request.method === "GET" && url.pathname === "/v1/session") {
         response = await handleSession(request, env, origin);
-      } else if (request.method === "GET" && url.pathname === "/v1/demo-status") {
+      } else if (request.method === "GET" && statusPath) {
         response = await handleDemoStatus(env);
       } else if (request.method === "POST" && url.pathname === "/v1/reviewer-comments") {
         response = await reviewerCommentEndpoint(request, env, origin);
@@ -708,6 +737,6 @@ export default {
       response = errorEnvelope("upstream_unavailable", "An unexpected error occurred.", 500);
     }
 
-    return withCors(response, origin);
+    return withCors(cachePolicy(response), origin);
   },
 };

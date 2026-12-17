@@ -31,6 +31,11 @@
     "recorded": "Watch the recorded example",
     "quick_check": "A quick check comes first, then you can ask your question.",
     "quick_check_feedback": "A quick check comes first, then you can get feedback.",
+    "check_timeout": "The check timed out. Try again.",
+    "reply_unavailable": "That answer was already sent. Ask your next question.",
+    "reconnect": "Your interview session is no longer valid. Press Send to reconnect.",
+    "debrief_expired": "This interview’s debrief has expired. Copy or download your transcript before starting a fresh interview.",
+    "fresh_interview": "Start a fresh interview",
     "story": {
       "interview": "Ask Halvard your own questions. A live AI model plays the client.",
       "feedback": "Edit the memo or paste your own, then get live feedback.",

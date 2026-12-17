@@ -17,8 +17,9 @@ export class BudgetCounter extends DurableObject {
     super(ctx, env);
     this.core = new BudgetCore(ctx.storage.sql);
     ctx.blockConcurrencyWhile(async () => {
-      ctx.storage.transactionSync(() => this.core.initSchema());
-      await this._scheduleHoldExpiry();
+      // Admission schedules alarms durably. Existing holds need a new alarm
+      // here only when a schema upgrade supplies their expiry timestamps.
+      if (ctx.storage.transactionSync(() => this.core.initSchema())) await this._scheduleHoldExpiry();
     });
   }
 
@@ -51,8 +52,8 @@ export class BudgetCounter extends DurableObject {
     return this._sweepThen(() => this.core.mint(ipHash, opts));
   }
 
-  hostedAvailability(pool, caps) {
-    return this._sweepThen(() => this.core.hostedAvailability(pool, caps));
+  hostedAvailability(options) {
+    return this.core.hostedAvailability(options);
   }
 
   async preflight(sid, opts) {

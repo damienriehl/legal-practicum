@@ -140,13 +140,15 @@ export class BudgetCore {
     const now = this.now();
     // Legacy holds lack a timestamp. Give them at most one window after upgrade
     // and cap that window at 15 minutes after their reservation day ended.
-    if (addColumn("sessions", "last_expires_at", "INTEGER")) {
+    const migratedChats = addColumn("sessions", "last_expires_at", "INTEGER");
+    if (migratedChats) {
       this.sql.exec(`UPDATE sessions SET last_expires_at =
         CASE WHEN last_admission_id IS NULL THEN MIN(?, strftime('%s', day, '+1 day') * 1000 + ?)
         ELSE MIN(?, strftime('%s', day, '+1 day') * 1000 + ?) END
         WHERE last_reserve > 0`, now.valueOf(), HOLD_TTL_MS, now.valueOf() + HOLD_TTL_MS, HOLD_TTL_MS);
     }
-    if (addColumn("one_shot_reservations", "expires_at", "INTEGER")) {
+    const migratedEvaluations = addColumn("one_shot_reservations", "expires_at", "INTEGER");
+    if (migratedEvaluations) {
       this.sql.exec(`UPDATE one_shot_reservations SET expires_at =
         MIN(?, strftime('%s', day, '+1 day') * 1000 + ?)`, now.valueOf() + HOLD_TTL_MS, HOLD_TTL_MS);
     }
@@ -176,7 +178,9 @@ export class BudgetCore {
       CREATE INDEX IF NOT EXISTS chat_hold_expiry ON sessions(last_expires_at) WHERE last_expires_at IS NOT NULL;
       CREATE INDEX IF NOT EXISTS one_shot_hold_expiry ON one_shot_reservations(expires_at);
     `);
-    this.sweepExpired(now);
+    const migratedHolds = migratedChats || migratedEvaluations;
+    if (migratedHolds) this.sweepExpired(now);
+    return migratedHolds;
   }
 
   nextHoldExpiry() {
@@ -286,12 +290,12 @@ export class BudgetCore {
     return pool === "demo" ? "demo_cents" : "public_cents";
   }
 
-  _reservationGate(today, { pool, capPublicCents, capDemoCents, reserveCents }) {
+  _reservationGate(today, { pool, capPublicCents, capDemoCents, reserveCents }, budget) {
     if (!Number.isSafeInteger(reserveCents) || reserveCents < 1 ||
         ![capPublicCents, capDemoCents].every((cap) => Number.isSafeInteger(cap) && cap >= 0)) {
       return { ok: false, reason: "validation_error" };
     }
-    const budget = this._one("SELECT public_cents,demo_cents FROM budget WHERE id=1");
+    budget ??= this._one("SELECT public_cents,demo_cents FROM budget WHERE id=1");
     const spent = budget[this._poolCol(pool)];
     const cap = pool === "demo" ? capDemoCents : capPublicCents;
     if (spent + reserveCents > cap ||
@@ -303,10 +307,25 @@ export class BudgetCore {
     return { ok: true };
   }
 
-  hostedAvailability(pool, caps) {
+  hostedAvailability(options) {
     const today = this._today();
-    this._rollover(today);
-    return this._reservationGate(today, { ...caps, pool, reserveCents: 1 });
+    const active = this._one("SELECT day,public_cents,demo_cents FROM budget WHERE id=1");
+    if (active?.day === today) return this._reservationGate(today, options, active);
+
+    // Any hold whose expiry falls today or later still counts today: either
+    // as a carry across midnight or as a possible charge on its expiry day.
+    const midnight = Date.parse(today);
+    const projected = this._one(`
+      WITH charges AS (
+        SELECT last_pool AS pool, last_reserve AS cents FROM sessions WHERE last_expires_at >= ?
+        UNION ALL SELECT pool, reserve_cents FROM one_shot_reservations WHERE expires_at >= ?
+        UNION ALL SELECT 'public', public_cents FROM closed_budget WHERE day=?
+        UNION ALL SELECT 'demo', demo_cents FROM closed_budget WHERE day=?
+      )
+      SELECT COALESCE(SUM(cents) FILTER (WHERE pool='public'), 0) AS public_cents,
+        COALESCE(SUM(cents) FILTER (WHERE pool='demo'), 0) AS demo_cents
+      FROM charges`, midnight, midnight, today, today);
+    return this._reservationGate(today, options, projected);
   }
 
   // ---- Session-mint throttling (the real DoS vector) -----------------------

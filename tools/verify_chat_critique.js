@@ -311,7 +311,7 @@ async function exerciseRegressions(browser, base) {
       if (url.origin === base && !/(?:^|\/)v1\//.test(url.pathname)) return request.continue();
       // The step asks once whether live Try is available: a bodiless read that starts no session.
       if (url.pathname === '/v1/demo-status' && !url.search && request.method() === 'GET' &&
-          !request.hasPostData() && request.frame() === page.mainFrame()) {
+          request.headers().origin === base && !request.hasPostData() && request.frame() === page.mainFrame()) {
         statusReads.push(Object.keys(request.headers()).filter((name) => /^(cookie|authorization)$/.test(name)));
         return request.respond({status: 200, contentType: 'application/json',
           headers: {'Access-Control-Allow-Origin': base},

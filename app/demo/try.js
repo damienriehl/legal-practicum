@@ -41,6 +41,10 @@
     return window.frameElement?.ownerDocument.querySelector(selector);
   }
 
+  function copyText(name) {
+    return tourCopy('[data-try-copy="' + name + '"]').textContent;
+  }
+
   function quickCheckText() {
     return tourCopy('[data-try-quick-copy]').textContent;
   }
@@ -51,6 +55,7 @@
     box.className = 'tour-live-limit';
     box.dataset.tryLimit = '';
     const notice = document.createElement('p');
+    notice.className = 'stage-direction';
     notice.setAttribute('role', 'status');
     notice.tabIndex = -1;
     const actions = document.createElement('div');
@@ -72,7 +77,7 @@
     notice.focus({preventScroll: true});
   }
 
-  const api = {modeFor, nextReset, formatResetTime, withTourRemint, limitText, quickCheckText, renderLimit};
+  const api = {modeFor, nextReset, formatResetTime, withTourRemint, limitText, copyText, quickCheckText, renderLimit};
   if (typeof module !== 'undefined') module.exports = api;
   else window.SonstengTry = api;
 }());

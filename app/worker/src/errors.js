@@ -17,6 +17,7 @@ export const ERROR_CODES = new Set([
   "origin_forbidden",
   "session_invalid",
   "tour_session_expired",
+  "tour_reply_unavailable",
   "no_hosted_key",
 ]);
 

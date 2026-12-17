@@ -24,6 +24,14 @@ export async function callUpstream(up, {
   return result;
 }
 
+export function buildHostedEvaluationRequest(providerCfg, prompt, maxTokens) {
+  const request = buildAnthropicRequest({
+    system: null, messages: [{ role: "user", content: prompt }], maxTokens, providerCfg,
+  });
+  request.body = JSON.stringify(request.body);
+  return request;
+}
+
 export async function completeEvaluation(stub, session, up, prompt, maxTokens, jsonMode, providerMaxAttempts) {
   const messages = [{ role: "user", content: prompt }];
   const opts = {
@@ -32,8 +40,7 @@ export async function completeEvaluation(stub, session, up, prompt, maxTokens, j
   };
   if (up.skipBudget) return callUpstream(up, opts);
 
-  const request = buildAnthropicRequest({ ...opts, providerCfg: up });
-  request.body = JSON.stringify(request.body);
+  const request = buildHostedEvaluationRequest(up, prompt, maxTokens);
   const inputTokens = hostedInputTokenUpperBound(request.body);
   for (let attempt = 1; ; attempt++) {
     const result = await completeBudgetedOneShot({

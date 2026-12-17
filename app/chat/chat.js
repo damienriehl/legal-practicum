@@ -202,6 +202,7 @@
   var maxTurns = 20;
   var draftTurnId = null;        // reuse the same turn_id on resend (idempotency)
   var cappedQuestion = '';
+  var debriefUnavailable = false;
   var rule42Shown = false;
 
   function loadSession() { try { return JSON.parse(SS.get(K_SESS) || 'null'); } catch (e) { return null; } }
@@ -563,7 +564,7 @@
 
   function refreshDebriefBtn() {
     var n = committed().length;
-    refs.debriefBtn.disabled = !(n >= 6) || state === S.SENDING || state === S.RETRYING ||
+    refs.debriefBtn.disabled = debriefUnavailable || !(n >= 6) || state === S.SENDING || state === S.RETRYING ||
       (cfg.tour && state === S.CAPPED);
     refs.debriefBtn.textContent = 'Prepare debrief' + (n < 6 ? ' (' + n + '/6 turns)' : '');
   }
@@ -736,16 +737,25 @@
       markUnresolved(turn_id);
       refs.input.value = text;                                   // restore draft
       draftTurnId = turn_id;                                     // resend reuses turn_id (idempotent)
-      stageDirection(msg);
+      if (msg) stageDirection(msg);
       setState(S.IDLE);
       enableInput();
       refs.input.focus();
+    }
+
+    function discardTurn() {
+      if (userNode && userNode.parentNode) userNode.remove();
+      dropTurn(turn_id);
     }
 
     // provider-side auth failures can surface as validation_error/upstream_unavailable
     var authish = /\b401\b|unauthoriz|authentication|invalid[_\s-]*(api[_\s-]*)?key|api[_\s-]*key[^.]*invalid|credential/i
       .test(e.message || '');
 
+    if (cfg.tour && code === 'check_timeout') {
+      recoverable();
+      return;
+    }
     if (cfg.tour && (code === 'no_hosted_key' || code === 'tour_session_expired')) {
       recoverable('The live interview is temporarily unavailable. Try again shortly.');
       return;
@@ -791,27 +801,39 @@
       return;
     }
     if (code === 'turn_limit') {
-      if (userNode && userNode.parentNode) userNode.remove();
-      dropTurn(turn_id);
+      discardTurn();
       stageDirection(e.in_character || '[' + cfg.client + ' has to go. “We’re out of time — thank you, counselor.”]');
       setState(S.ENDED);
       disableInput();
       return;
     }
-    if (code === 'validation_error') {
-      if (userNode && userNode.parentNode) userNode.remove();
-      dropTurn(turn_id);
-      stageDirection('That message couldn’t be sent as written. Please shorten or rephrase it and try again.');
+    if (code === 'tour_reply_unavailable') {
+      discardTurn();
+      stageDirection(window.SonstengTry.copyText('reply_unavailable'));
       setState(S.IDLE);
       enableInput();
+      refs.input.focus();
       return;
     }
-    if (code === 'origin_forbidden' || code === 'session_invalid') {
-      if (userNode && userNode.parentNode) userNode.remove();
-      dropTurn(turn_id);
-      plainNotice(code === 'session_invalid'
-        ? 'Your interview session has expired or isn’t valid anymore. Reload this page to start a fresh session — your existing transcript stays in this tab until then.'
-        : 'This interview can’t be reached from this address. If you’re running your own Worker, check its allowed-origins list.');
+    if (code === 'validation_error' || code === 'session_invalid') {
+      discardTurn();
+      refs.input.value = text;
+      if (code === 'session_invalid') {
+        session = null;
+        saveSession();
+        var reconnect = 'Your interview session is no longer valid. Press Send to reconnect.';
+        connectionNotice(cfg.tour ? window.SonstengTry.copyText('reconnect') : reconnect);
+      } else {
+        stageDirection('That message couldn’t be sent as written. Please shorten or rephrase it and try again.');
+      }
+      setState(S.IDLE);
+      enableInput();
+      refs.input.focus();
+      return;
+    }
+    if (code === 'origin_forbidden') {
+      discardTurn();
+      plainNotice('This interview can’t be reached from this address. If you’re running your own Worker, check its allowed-origins list.');
       setState(S.ENDED);
       disableInput();
       return;
@@ -828,6 +850,7 @@
     d.querySelector('p').style.margin = 'var(--sp-2) 0 0';
     refs.stream.appendChild(d);
     scrollToEnd();
+    return d;
   }
 
   function showBudgetBanner() {
@@ -849,7 +872,11 @@
     if (refs.chambers) { refs.chambers.remove(); refs.chambers = null; }
     refs.form.hidden = true;
     refs.debriefBtn.parentElement.hidden = true;
-    refs.exportCard.hidden = committed().length === 0;
+    if (!cappedQuestion && refs.input.value.trim()) {
+      cappedQuestion = refs.input.value;
+      appendMessage('user', cappedQuestion);
+    }
+    refs.exportCard.hidden = committed().length === 0 && !cappedQuestion;
     window.SonstengTry.renderLimit(refs.stream, resetAt);
     scrollToEnd();
   }
@@ -915,7 +942,7 @@
      Debrief view (graded return)
      ============================================================================ */
   function doDebrief() {
-    if (committed().length < 6 || (cfg.tour && state === S.CAPPED)) return;
+    if (debriefUnavailable || committed().length < 6 || (cfg.tour && state === S.CAPPED)) return;
     refs.debriefBtn.disabled = true;
     refs.debriefBtn.textContent = 'Preparing debrief…';
     var body = {
@@ -926,13 +953,8 @@
     };
     var byok = window.SonstengBYOK && window.SonstengBYOK.get();
     if (byok) body.byok = byok;
-    function requestDebrief(token) {
-      return api('/v1/debrief', {body: Object.assign({}, body, {session_token: token})});
-    }
-    var request = cfg.tour
-      ? window.SonstengTry.withTourRemint(requestDebrief, body.session_token, renewTourSession)
-        .catch(function () { return {ok: false}; })
-      : requestDebrief(body.session_token);
+    var request = api('/v1/debrief', {body: body});
+    if (cfg.tour) request = request.catch(function () { return {ok: false}; });
     request.then(function (out) {
       refs.debriefBtn.textContent = 'Prepare debrief';
       refs.debriefBtn.disabled = false;
@@ -942,6 +964,8 @@
         var e = (out.data && out.data.error) || {};
         if (cfg.tour && e.code === 'cap_exceeded') {
           showTourLimit(e.reset_at);
+        } else if (cfg.tour && (e.code === 'tour_session_expired' || e.code === 'session_invalid')) {
+          showExpiredDebrief();
         } else if (cfg.tour && e.code !== 'model_refusal') {
           plainNotice('The debrief couldn’t be prepared just now. Please try again in a moment.');
         } else if (e.code === 'no_hosted_key' && window.SonstengBYOK) {
@@ -952,6 +976,19 @@
         }
       }
     });
+  }
+
+  function showExpiredDebrief() {
+    debriefUnavailable = true;
+    refreshDebriefBtn();
+    refs.exportCard.hidden = false;
+    var copy = window.SonstengTry.copyText;
+    var notice = plainNotice(copy('debrief_expired'));
+    var fresh = el('button', 'btn btn--ghost', copy('fresh_interview'));
+    fresh.type = 'button';
+    fresh.addEventListener('click', function () { location.reload(); });
+    notice.appendChild(fresh);
+    fresh.focus();
   }
 
   function buildTranscript() {
@@ -1208,7 +1245,12 @@
         }
         return out;
       });
-    }).catch(function () {
+    }).catch(function (error) {
+      if (error.code === 'check_timeout') {
+        queuedSubmission = null;
+        connectionNotice(cfg.tour ? window.SonstengTry.copyText('check_timeout') : 'The check timed out. Try again.');
+        return {ok: false, data: {error: {code: 'check_timeout'}}};
+      }
       connectionNotice('The interview server didn’t answer. Check your connection or the API address, then press SEND to retry.');
     }).finally(function () { minting = null; });
     return minting;

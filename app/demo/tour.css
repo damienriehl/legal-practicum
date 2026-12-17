@@ -58,6 +58,14 @@
   cursor: default;
 }
 
+/* An unavailable action keeps readable ink. The unfilled, dashed outline marks it as off. */
+.demo-embed #interview a[aria-disabled="true"] {
+  color: var(--ink-soft);
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+
 /* A locked link goes nowhere, so it reads as plain text. */
 .demo-embed .faculty-page main a[aria-disabled="true"] {
   color: inherit;
@@ -569,7 +577,8 @@
 .demo-try-controls .btn,
 .tour-live-limit .btn,
 [data-try-feedback] :is(button, textarea),
-.demo-embed :is(.composer button, #composer-input) {
+.demo-embed :is(.composer button, #composer-input, .chambers button, .tools button,
+  .budget-banner button) {
   min-height: 44px;
   max-width: 100%;
 }
@@ -590,6 +599,17 @@
   align-items: center;
   justify-content: center;
   text-decoration: none;
+}
+
+.tour-live-limit .stage-direction {
+  margin-block: 0;
+}
+
+/* Two links of unequal length wrap raggedly on a phone, so each takes the full row. */
+@media (max-width: 40rem) {
+  .tour-live-limit .demo-controls {
+    flex-direction: column;
+  }
 }
 
 [data-try-feedback] label {

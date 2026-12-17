@@ -12,6 +12,7 @@ export const SUMMATIVE_BLOCKERS = Object.freeze([
   "human_human_calibration",
   "provider_terms_review",
 ]);
+export const MEMO_GRADER_MAX_TOKENS = 2200;
 const DEFAULT_SCORECARD_TEMPLATE = "{{ASSESSMENT_INSTRUMENT_JSON}}\n\n{{SUBMISSION}}";
 
 function safeProvenance(grader) {
@@ -174,7 +175,7 @@ export async function runFormativeMemoPanel({
       grader,
       kind: "grader",
       prompt: scorecardPrompt,
-      maxTokens: 2200,
+      maxTokens: MEMO_GRADER_MAX_TOKENS,
       jsonMode: true,
     });
     if (!completion || !completion.ok) {
