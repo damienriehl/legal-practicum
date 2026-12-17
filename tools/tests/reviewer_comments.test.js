@@ -12,7 +12,7 @@ const read = path => readFileSync(join(root, path), 'utf8');
 const source = read('app/demo/reviewer-comments.js');
 
 function formFixture() {
-  const document = { activeElement: null, querySelector: () => null };
+  const document = { documentElement: { lang: 'de' }, activeElement: null, querySelector: () => null };
   function control(props = {}) {
     const listeners = {};
     return {
@@ -26,13 +26,14 @@ function formFixture() {
   const text = control({ value: 'Keep this draft', maxLength: 1000 });
   const name = control({ value: '', maxLength: 80 });
   const fields = control();
+  const remaining = control();
   const status = control();
   const send = control();
   const retry = control({ hidden: true });
   const challenge = control();
   const container = control({ contains: node => node === container || node === challenge });
   const controls = new Map([
-    ['fieldset', fields], ['[data-comment-remaining]', control()], ['[role="status"]', status],
+    ['fieldset', fields], ['[data-comment-remaining]', remaining], ['[role="status"]', status],
     ['button[type="submit"]', send], ['[data-comment-retry]', retry],
     ['[data-comment-another]', control()], ['[data-comment-widget]', container],
   ]);
@@ -82,7 +83,7 @@ function formFixture() {
     },
   });
   return {
-    document, form, text, fields, status, retry, container, challenge, posts,
+    document, form, text, fields, remaining, status, retry, container, challenge, posts,
     get widget() { return widget; },
     tick(ms) {
       const entry = [...timers].find(([, timer]) => timer.ms === ms);
@@ -116,6 +117,7 @@ test('a stalled send retains the draft and retries with the same submission iden
   f.posts[1].resolve({ ok: true });
   await retry;
   assert.equal(f.text.value, '');
+  assert.equal(f.remaining.textContent, '1.000');
   assert.equal(f.status.textContent, 'Thank you. Your comment was sent.');
 });
 
@@ -126,16 +128,19 @@ test('an expired check preserves draft focus and Retry leads to the interactive 
   f.widget.callback('token');
   f.widget['expired-callback']();
   assert.equal(f.document.activeElement, f.text);
+  assert.equal(f.container.hidden, true);
   assert.equal(f.retry.hidden, false);
   f.retry.focus();
   await f.retry.emit('click');
   assert.equal(f.widget.action, 'reviewer_comment');
+  assert.equal(f.container.hidden, false);
   f.widget['before-interactive-callback']();
   assert.equal(f.status.textContent, 'Complete the check above to send.');
   assert.equal(f.document.activeElement, f.container);
   f.challenge.focus();
   f.widget['error-callback']();
   assert.equal(f.document.activeElement, f.retry);
+  assert.equal(f.container.hidden, true);
 });
 
 test('the reviewer comments link uses its own light, focus-visible banner style', () => {

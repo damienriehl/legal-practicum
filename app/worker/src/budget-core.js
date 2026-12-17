@@ -303,6 +303,12 @@ export class BudgetCore {
     return { ok: true };
   }
 
+  hostedAvailability(pool, caps) {
+    const today = this._today();
+    this._rollover(today);
+    return this._reservationGate(today, { ...caps, pool, reserveCents: 1 });
+  }
+
   // ---- Session-mint throttling (the real DoS vector) -----------------------
   mint(ipHash, opts) {
     const today = this._today();

@@ -51,6 +51,10 @@ export class BudgetCounter extends DurableObject {
     return this._sweepThen(() => this.core.mint(ipHash, opts));
   }
 
+  hostedAvailability(pool, caps) {
+    return this._sweepThen(() => this.core.hostedAvailability(pool, caps));
+  }
+
   async preflight(sid, opts) {
     const result = this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
     if (result.ok && !result.replay && !opts.skipBudget) await this._scheduleHoldExpiry();

@@ -24,6 +24,19 @@
     "standing": "Class standing",
     "oral": "Oral scoring"
   },
+  "try_mode": {
+    "open": "Try this step",
+    "back": "Back to the tour",
+    "limit": "Today's live demo limit has been reached. It resets at {time}.",
+    "recorded": "Watch the recorded example",
+    "quick_check": "A quick check comes first, then you can ask your question.",
+    "quick_check_feedback": "A quick check comes first, then you can get feedback.",
+    "story": {
+      "interview": "Ask Halvard your own questions. A live AI model plays the client.",
+      "feedback": "Edit the memo or paste your own, then get live feedback.",
+      "local": "The controls now work on this sample. Nothing is saved."
+    }
+  },
   "comments": {
     "heading": "Leave a comment",
     "text_label": "Comment",
@@ -136,6 +149,11 @@
     }
   },
   "assessment": {
+    "try_memo_label": "Your memo",
+    "try_submit": "Get feedback",
+    "try_progress": "Reading your memo. This takes about a minute.",
+    "try_failure": "Your memo couldn’t be read. Your text is still here. Try again.",
+    "try_result": "Feedback on your memo",
     "page_title": "Seven-point feedback — Legal Practicum",
     "brand": "Legal Practicum",
     "first_pass": "First-pass feedback",

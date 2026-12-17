@@ -41,7 +41,8 @@ function room(options = {}) {
     const start = html.indexOf('/* ===== in-page mock:');
     vm.runInContext(html.slice(start, html.indexOf('/* ===== load the right app', start)), context);
   }
-  vm.runInContext(source.slice(source.indexOf('  var turnstile = (function'), source.indexOf('  /* ============================================================================\n     Scripted-sample')), context);
+  vm.runInContext(fs.readFileSync(require.resolve('../../app/chat/session-check.js'), 'utf8'), context);
+  vm.runInContext(source.slice(source.indexOf('  var turnstile = window.SonstengSessionCheck'), source.indexOf('  /* ============================================================================\n     Scripted-sample')), context);
   vm.runInContext(source.slice(source.indexOf('  function submit()'), source.indexOf('  function send(text)')), context);
   context.turnstile.init();
   return {context, requests, notices, elements, callbacks: () => options.browserMock ? context.window.__TURNSTILE__ : callbacks, sends: () => sends,
@@ -212,7 +213,7 @@ test('a paid stream refusal shows the server rephrase message and is never retri
   let posts = 0;
   const notices = [];
   const context = {
-    TextDecoder, refs: {input: {value: '', focus() {}}},
+    TextDecoder, cfg: {tour: false}, refs: {input: {value: '', focus() {}}},
     S: {RETRYING: 'RETRYING', IDLE: 'IDLE'},
     setState() {}, markUnresolved() {}, enableInput() {}, stageDirection(text) { notices.push(text); },
     postChat() {
@@ -231,4 +232,22 @@ test('a paid stream refusal shows the server rephrase message and is never retri
   context.handleError(result, 'turn', 'original draft', null);
   assert.deepEqual(notices, [message]);
   assert.equal(context.refs.input.value, 'original draft');
+});
+
+test('the framed live debrief does not offer persistent practice-record storage', () => {
+  const start = source.indexOf('  function renderDebrief(sc)');
+  const render = source.slice(start, source.indexOf('\n  }', start) + 4);
+  for (const embed of [true, false]) {
+    let attached = 0;
+    const element = () => ({appendChild() {}, setAttribute() {}, scrollIntoView() {}});
+    const context = {
+      embed, cfg: {sample: false, matter_id: 'm05'},
+      el: element, refs: {debriefMount: element()}, AXIS_B_LABELS: {},
+      window: {PracticeRecordStorage: {attach() { attached++; }}},
+    };
+    vm.createContext(context);
+    vm.runInContext(render, context);
+    context.renderDebrief({});
+    assert.equal(attached, embed ? 0 : 1);
+  }
 });

@@ -228,6 +228,23 @@ supervised `damienadmin` acts documented in Packet A2.
 
 ---
 
+## GET /v1/demo-status
+
+Send a request with an `Origin` in the public `ALLOWED_ORIGINS` list. Missing
+or unmatched origins receive 403 without CORS headers.
+
+The 200 JSON body has exactly two boolean fields.
+
+- `hosted` is true when hosted credentials and both valid caps are configured,
+  and Turnstile is enabled with verification configured.
+- `limit_reached` is true when hosted mode is available and the public pool or
+  combined allowance has no room for even a minimum reservation. Active
+  reservations count toward availability. When hosted mode is unavailable,
+  this field is false.
+
+The response uses `Cache-Control: no-store`. A status read makes no reservation.
+Each live request still has to fit its own reservation when it is made.
+
 ## GET /v1/session
 
 Mint a signed, stateless session token.
@@ -238,6 +255,8 @@ Mint a signed, stateless session token.
 **Query:** `?tour=1` (optional). A tour mint always requires successful Turnstile
 verification and counts toward both the per-IP and global mint ceilings. The
 tour claim authorizes hosted calls through the end of its signed UTC mint day.
+If the verified tour cannot start because the hosted limit is reached, minting
+returns `429 cap_exceeded` with the next midnight UTC in `error.reset_at`.
 
 **Query:** `?cf_ts=<turnstile-token>`. The Worker verifies the challenge with
 Turnstile before minting. A missing or failed challenge returns

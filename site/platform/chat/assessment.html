@@ -12,6 +12,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <script src="type-preference.js"></script>
+<script src="../demo/try.js" defer></script>
+<script src="session-check.js" defer></script>
 <script src="assessment.js"></script>
 <link rel="stylesheet" href="../assets/fonts.css">
 <link rel="stylesheet" href="../assets/theme.css">
@@ -38,6 +40,7 @@
   /* The tour frames this page with #demo-rewrite: a hidden target cannot scroll the page that frames it. */
   .assessment-rewrite #rewrite, #rewrite:target, #demo-rewrite:target ~ #rewrite { display: block; }
   .assessment-rewrite #first-pass, #rewrite:target ~ #first-pass, #demo-rewrite:target ~ #first-pass { display: none; }
+  .assessment-live :is(.assessment-sample, #first-pass, #rewrite) { display: none; }
   @media (max-width: 40rem) {
     .assessment-comparison { grid-template-columns: 1fr; }
   }
@@ -50,10 +53,37 @@
   </header>
   <main class="wrap assessment" data-competence-score="4" data-redo-eligible-below="6">
     <h1>Seven-point feedback</h1>
-    <p class="assessment-notice">The student work, scores, and class results are fictional.</p>
-    <p>This memo excerpt covers two of the seven assessment headings.</p>
-    <p>Assessment headings not shown in this excerpt</p>
-    <ul class="assessment-omitted"><li>Governing law</li><li>Suggested solutions</li><li>Theory and themes</li><li>Elements to prevail</li><li>Liabilities and remedies</li></ul>
+    <template data-try-template>
+    <section data-try-feedback>
+      <p role="status" aria-live="polite" data-feedback-check></p>
+      <div data-feedback-widget></div>
+      <form autocomplete="off">
+        <label for="try-memo">Your memo</label>
+        <textarea id="try-memo" rows="8" required maxlength="18000">Issues
+The traffic stop is at issue. The roadside tests and station breath test are also at issue. There is a license revocation issue.
+
+Strengths and weaknesses of both sides
+State: The incident report describes the officer&#x27;s observations during the stop (m05.exh.001). The station record lists two breath samples (m05.exh.002).
+
+Defense: The worksheet records snow on the shoulder (m05.exh.003). The photos show the shoulder sloping toward a drain (m05.exh.009).</textarea>
+        <button type="submit" class="btn btn--claret">Get feedback</button>
+      </form>
+      <p role="status" aria-live="polite" data-feedback-status></p>
+      <p hidden data-feedback-progress>Reading your memo. This takes about a minute.</p>
+      <p hidden data-feedback-failure>Your memo couldn’t be read. Your text is still here. Try again.</p>
+      <section hidden data-live-result>
+        <h2 tabindex="-1">Feedback on your memo</h2>
+        <div data-live-feedback class="assessment-results"
+             data-headings="{&quot;governing_law&quot;: &quot;Governing law&quot;, &quot;strengths_and_weaknesses_both_sides&quot;: &quot;Strengths and weaknesses of both sides&quot;, &quot;issues&quot;: &quot;Issues&quot;, &quot;suggested_solutions&quot;: &quot;Suggested solutions&quot;, &quot;theory_and_themes&quot;: &quot;Theory and themes&quot;, &quot;elements_to_prevail&quot;: &quot;Elements to prevail&quot;, &quot;liabilities_and_remedies&quot;: &quot;Liabilities and remedies&quot;}" data-maximum="7"></div>
+      </section>
+    </section>
+    </template>
+    <div class="assessment-sample">
+      <p class="assessment-notice">The student work, scores, and class results are fictional.</p>
+      <p>This memo excerpt covers two of the seven assessment headings.</p>
+      <p>Assessment headings not shown in this excerpt</p>
+      <ul class="assessment-omitted"><li>Governing law</li><li>Suggested solutions</li><li>Theory and themes</li><li>Elements to prevail</li><li>Liabilities and remedies</li></ul>
+    </div>
     <span id="demo-rewrite" hidden></span>
     <section id="rewrite">
       <h2>Compare the memo excerpts</h2>

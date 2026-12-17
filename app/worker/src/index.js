@@ -21,11 +21,11 @@ import bundle from "../personas/personas.generated.json" with { type: "json" };
 import { parseAllowedOrigins, matchOrigin, handlePreflight, withCors } from "./cors.js";
 import { mintSession, verifySession, timingSafeEqualStr, TOUR_SESSION_EXPIRED, utcDay, clientIp, hmacHex } from "./session.js";
 import { reviewerCommentEndpoint } from "./reviewer-comments.js";
-import { gateSessionMint } from "./turnstile.js";
+import { gateSessionMint, turnstileEnabled } from "./turnstile.js";
 import { getProvider } from "./providers/registry.js";
 import { usesAdaptiveThinking } from "./providers/anthropic.js";
 import { hostedInputTokenUpperBound, normalizeTokenCount, worstCaseReserveCents } from "./cost.js";
-import { hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
+import { hostedCaps, hostedLatestPostStart, hostedLimitResponse, reconcileBudgetTransition } from "./hosted-budget.js";
 import { modelJson, scrubModelText, scrubModelValue } from "./model-output.js";
 import { callUpstream, completeEvaluation } from "./llm-completion.js";
 import { DEBRIEF_PROVIDER_MAX_ATTEMPTS, PROVIDER_TIMEOUT_MS } from "./providers/common.js";
@@ -117,6 +117,15 @@ function upstreamFailureResponse(up, result, ev, metadata = {}) {
   return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
 }
 
+async function handleDemoStatus(env) {
+  const caps = hostedCaps(env);
+  const hosted = Boolean(env.ANTHROPIC_API_KEY && caps && turnstileEnabled(env) && env.TURNSTILE_SECRET);
+  const availability = hosted ? await budgetStub(env).hostedAvailability("public", caps) : null;
+  const response = json({ hosted, limit_reached: availability?.reason === "cap_exceeded" });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
 // ---- GET /v1/session --------------------------------------------------------
 async function handleSession(request, env, origin) {
   const url = new URL(request.url);
@@ -138,6 +147,12 @@ async function handleSession(request, env, origin) {
 
   const ipHash = await hmacHex(env.SESSION_SIGNING_KEY, clientIp(request));
   const stub = budgetStub(env);
+  const pool = isDemo ? "demo" : "public";
+  const spendCaps = tour && env.ANTHROPIC_API_KEY ? hostedCaps(env) : null;
+  if (spendCaps) {
+    const availability = await stub.hostedAvailability(pool, spendCaps);
+    if (availability.reason === "cap_exceeded") return hostedLimitResponse(availability.resetAt);
+  }
   const mint = await stub.mint(ipHash, {
     maxSessionsPerDay: caps.maxSessionsPerDay,
     perIpCeiling: PER_IP_MINT_CEILING,
@@ -148,7 +163,6 @@ async function handleSession(request, env, origin) {
     return errorEnvelope("rate_limited", "Too many sessions have been started today. Please try again later.", 429);
   }
 
-  const pool = isDemo ? "demo" : "public";
   const { token, sid } = await mintSession(env.SESSION_SIGNING_KEY, {
     pool, tour, day: mint.day,
   });
@@ -665,7 +679,7 @@ export default {
 
     const origin = matchOrigin(request, allowed);
     // Origin present but not allowlisted -> 403 with NO CORS (browser blocks it).
-    if (request.headers.get("Origin") && !origin) {
+    if ((request.headers.get("Origin") || url.pathname === "/v1/demo-status") && !origin) {
       return errorEnvelope("origin_forbidden", "Origin not allowed.", 403);
     }
 
@@ -673,6 +687,8 @@ export default {
     try {
       if (request.method === "GET" && url.pathname === "/v1/session") {
         response = await handleSession(request, env, origin);
+      } else if (request.method === "GET" && url.pathname === "/v1/demo-status") {
+        response = await handleDemoStatus(env);
       } else if (request.method === "POST" && url.pathname === "/v1/reviewer-comments") {
         response = await reviewerCommentEndpoint(request, env, origin);
       } else if (request.method === "POST" && url.pathname === "/v1/chat") {

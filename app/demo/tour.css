@@ -5,7 +5,8 @@
 
 :root:is(.demo-embed, :not(.demo-context-checked):has(> body > #demo-watch:target, > body > main > #demo-rewrite:target)) :is(
   .masthead, .breadcrumb, .chat-topbar, body > footer,
-  .demo-app #disclosure, .faculty-page .skip-link, [data-demo-omit], .composer[hidden]
+  .demo-app #disclosure, .faculty-page .skip-link,
+  [data-demo-omit]:not(.demo-local-try [data-try-reveal]), :is(.composer, .tools__row)[hidden]
 ) {
   display: none;
 }
@@ -548,4 +549,95 @@
 
 .has-editor-banner .demo-comments .demo-comment-copy[hidden] {
   display: block;
+}
+
+.demo-try-controls {
+  margin-block: var(--sp-3);
+}
+
+/* Try swaps the framed screen with a script, so the control would do nothing without one. */
+@media (scripting: none) {
+  .demo-try-controls {
+    display: none;
+  }
+}
+
+.demo-try-controls [role="status"]:empty {
+  margin: 0;
+}
+
+.demo-try-controls .btn,
+.tour-live-limit .btn,
+[data-try-feedback] :is(button, textarea),
+.demo-embed :is(.composer button, #composer-input) {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.demo-try-controls [hidden],
+[data-try-feedback] [hidden] {
+  display: none;
+}
+
+.tour-live-limit {
+  margin-block: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+
+/* The interview frame sizes these links as buttons without centering their labels. */
+.tour-live-limit .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+[data-try-feedback] label {
+  display: block;
+  margin-top: var(--sp-3);
+  font-weight: 700;
+}
+
+[data-try-feedback] textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-block: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--rule) solid var(--ink-soft);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+
+/* The feedback page carries no shared button styles, so its one action matches the interview's Send. */
+[data-try-feedback] form .btn {
+  padding: 0 var(--sp-8);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--ink-invert);
+  background: var(--claret);
+  border: var(--rule) solid var(--claret);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+[data-try-feedback] form .btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+[data-live-feedback] {
+  overflow-wrap: anywhere;
+}
+
+.demo-try-controls .btn:focus-visible,
+.tour-live-limit .btn:focus-visible,
+[data-try-feedback] :is(button, textarea):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
 }

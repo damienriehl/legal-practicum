@@ -218,6 +218,14 @@ async function exerciseRegressions(browser, base) {
       });
       assert(await page.$eval('.oversize', el => el.textContent.includes('Nothing to review yet')), 'F14 visible empty notice');
     }
+    await open('?view=chat&matter=m05&persona=m05.per.halvard&scenario=no_hosted_key');
+    await page.waitForFunction(() => !!sessionStorage.getItem('sonsteng_sess'));
+    assert(await page.$('.byok-drawer.is-open') === null, 'own-key drawer initially closed outside the tour');
+    await page.type('#composer-input', 'What do you remember?');
+    await page.click('.composer button[type=submit]');
+    await page.waitForSelector('.byok-drawer.is-open', {visible: true});
+    assert(await page.$eval('#composer-input', el => el.value === 'What do you remember?'),
+      'ordinary interview restores the draft when opening the own-key drawer');
     await open('?view=chat&scenario=turnstile_interactive');
     assert(await page.$eval('#cf-turnstile', el => !el.hasAttribute('aria-hidden') && !!el.getAttribute('aria-label')), 'F8 accessible check');
     await page.evaluate(() => { window.SonstengChat.send('Tell me what happened.'); window.SonstengChat.submit(); });
@@ -261,6 +269,20 @@ async function exerciseRegressions(browser, base) {
       assert(await page.$('#cf-turnstile') === null, 'F8 carve-out has no widget');
       assert(await page.evaluate(() => window.__MINT_COUNT__()) === (carveout.startsWith('sample') ? 0 : 1), 'F8 carve-out mint contract');
     }
+    await open('?view=chat&matter=m05&persona=m05.per.halvard&scenario=cap3&capAt=1');
+    await page.waitForFunction(() => !!sessionStorage.getItem('sonsteng_sess'));
+    await page.evaluate(() => window.SonstengChat.send('What happened that evening?'));
+    await page.waitForFunction(() => window.SonstengChat.getTurns() === 1);
+    await page.evaluate(() => window.SonstengChat.send('What happened next?'));
+    await page.waitForFunction(() => window.SonstengChat.getState() === 'CAPPED');
+    for (const control of ['#composer-input', '.composer button[type=submit]', '.tools__row button']) {
+      assert(await page.$eval(control, el => el.disabled && el.getClientRects().length > 0),
+        'standalone cap keeps disabled control visible: ' + control);
+    }
+    assert(await page.$eval('.export', el => el.getClientRects().length > 0),
+      'standalone cap keeps transcript export');
+    assert(await page.$eval('#stream', el => !el.textContent.includes('What happened next?')),
+      'standalone cap removes the unanswered question as before');
     const recording = JSON.parse(fs.readFileSync(path.join(REPO, 'app/chat/sample-m05.json'), 'utf8'));
     await page.evaluateOnNewDocument((recording) => {
       if (window !== window.top) return;
@@ -282,10 +304,19 @@ async function exerciseRegressions(browser, base) {
       'a standalone interview keeps its page controls');
 
     const unexpected = [];
+    const statusReads = [];
     await page.setRequestInterception(true);
     page.on('request', (request) => {
       const url = new URL(request.url());
       if (url.origin === base && !/(?:^|\/)v1\//.test(url.pathname)) return request.continue();
+      // The step asks once whether live Try is available: a bodiless read that starts no session.
+      if (url.pathname === '/v1/demo-status' && !url.search && request.method() === 'GET' &&
+          !request.hasPostData() && request.frame() === page.mainFrame()) {
+        statusReads.push(Object.keys(request.headers()).filter((name) => /^(cookie|authorization)$/.test(name)));
+        return request.respond({status: 200, contentType: 'application/json',
+          headers: {'Access-Control-Allow-Origin': base},
+          body: JSON.stringify({hosted: false, limit_reached: false})});
+      }
       if (['blob:', 'data:'].includes(url.protocol)) return request.continue();
       unexpected.push(url.pathname);
       return request.abort();
@@ -299,12 +330,17 @@ async function exerciseRegressions(browser, base) {
     assert(await interview.$eval('.export.card', (node) => !node.getClientRects().length),
       'embedded replay hides export until playback completes');
     assert(unexpected.length === 0, 'pre-play tour does not mint a session or request remote assets');
+    assert(statusReads.length === 1 && statusReads[0].length === 0,
+      'the tour step reads Try availability once and sends no credentials');
+    assert(await page.$eval('[data-try-open]', (link) => link.hidden),
+      'an unhosted interview step offers no Try control');
     await interview.click(play);
     const skip = '.sample-banner__controls button:nth-child(2):not(:disabled)';
     await interview.waitForSelector(skip, {visible: true});
     await interview.click(skip);
     await interview.waitForFunction(() => /complete/i.test(document.querySelector('.sample-banner__status').textContent));
     assert(unexpected.length === 0, 'tour playback does not mint a session or request remote assets');
+    assert(statusReads.length === 1, 'tour playback does not read Try availability again');
     console.log('PASS interview, critique, and replay regressions');
     return true;
   } catch (error) {

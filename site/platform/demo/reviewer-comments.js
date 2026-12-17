@@ -10,6 +10,7 @@
   const text = form.elements.text;
   const name = form.elements.name;
   const remaining = form.querySelector('[data-comment-remaining]');
+  const countFormat = new Intl.NumberFormat(document.documentElement.lang || undefined);
   const status = form.querySelector('[role="status"]');
   const send = form.querySelector('button[type="submit"]');
   const retry = form.querySelector('[data-comment-retry]');
@@ -64,6 +65,7 @@
     clearTimeout(timer);
     attempt++;
     token = '';
+    container.hidden = true;
     if (widget !== null) {
       window.turnstile.remove(widget);
       widget = null;
@@ -100,6 +102,7 @@
         if (attempt === current && phase === 'checking') timer = setTimeout(onFailure, 8000);
       }
       armTimer();
+      container.hidden = false;
       widget = window.turnstile.render(container, {
         sitekey: form.dataset.commentSitekey,
         action: 'reviewer_comment',
@@ -139,7 +142,7 @@
   }
 
   function updateCount() {
-    remaining.textContent = String(text.maxLength - text.value.length);
+    remaining.textContent = countFormat.format(text.maxLength - text.value.length);
   }
 
   details.dataset.commentReady = '';

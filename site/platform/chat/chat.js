@@ -23,6 +23,7 @@
   /* ---------- config (query params + <meta>) ------------------------------- */
   var Q = new URLSearchParams(location.search);
   var embed = document.documentElement.classList.contains('demo-embed');
+  var tour = embed && Q.get('tour') === '1';
   function meta(name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.content : ''; }
   var cfg = {
     matter_id: Q.get('matter') || '',
@@ -32,14 +33,16 @@
     role: Q.get('role') || 'Client',
     packet: Q.get('packet') || '',
     represented: Q.get('represented') === '1',
-    bypass: Q.get('bypass') || '',           // forwarded on /session ONLY; never logged/rendered
+    bypass: embed ? '' : Q.get('bypass') || '', // forwarded on /session ONLY
     apiParam: Q.get('api') || '',
-    sample: embed || (Q.get('embed') !== '1' && Q.get('sample') === '1')
+    tour: tour,
+    sample: embed ? !tour : (Q.get('embed') !== '1' && Q.get('sample') === '1')
   };
 
   /* ---------- API base resolution chain ------------------------------------
      ?api= -> localStorage sonsteng_api -> <meta sonsteng-api> -> same-origin '/api' */
   function apiBase() {
+    if (embed) return meta('sonsteng-api').replace(/\/+$/, '') || '/api';
     if (cfg.apiParam) return cfg.apiParam.replace(/\/+$/, '');
     var ls = null; try { ls = localStorage.getItem('sonsteng_api'); } catch (e) {}
     if (ls) return ls.replace(/\/+$/, '');
@@ -198,6 +201,7 @@
   var turns = [];                // [{turn_id, status:'pending'|'committed'|'unresolved', user, assistant, turn, remaining, state}]
   var maxTurns = 20;
   var draftTurnId = null;        // reuse the same turn_id on resend (idempotency)
+  var cappedQuestion = '';
   var rule42Shown = false;
 
   function loadSession() { try { return JSON.parse(SS.get(K_SESS) || 'null'); } catch (e) { return null; } }
@@ -400,6 +404,7 @@
 
     /* composer */
     var form = el('form', 'composer'); form.setAttribute('novalidate', '');
+    if (embed) form.setAttribute('autocomplete', 'off');
     var lab = el('label', 'sr-only', 'Your question to the client'); lab.setAttribute('for', 'composer-input');
     form.appendChild(lab);
     var ta = el('textarea'); ta.id = 'composer-input';
@@ -506,7 +511,12 @@
 
   function connectionNotice(text) {
     if (!refs.connection) {
-      refs.connection = stageDirection('');
+      if (cfg.tour) {
+        refs.connection = el('div', 'stage-direction');
+        refs.stream.appendChild(refs.connection);
+      } else {
+        refs.connection = stageDirection('');
+      }
       refs.connection.setAttribute('role', 'status');
     }
     refs.connection.textContent = text;
@@ -553,7 +563,8 @@
 
   function refreshDebriefBtn() {
     var n = committed().length;
-    refs.debriefBtn.disabled = !(n >= 6) || state === S.SENDING || state === S.RETRYING;
+    refs.debriefBtn.disabled = !(n >= 6) || state === S.SENDING || state === S.RETRYING ||
+      (cfg.tour && state === S.CAPPED);
     refs.debriefBtn.textContent = 'Prepare debrief' + (n < 6 ? ' (' + n + '/6 turns)' : '');
   }
 
@@ -694,19 +705,25 @@
   // onToken is threaded to the streaming transport; once a stream has emitted
   // tokens (out.emitted) we never retry — that would re-render over the partial.
   function runWithRetry(body, onToken) {
-    function attempt(n) {
-      return postChat(body, onToken).then(function (out) {
+    function attempt(n, token) {
+      return postChat(Object.assign({}, body, {session_token: token}), onToken).then(function (out) {
         if (out.ok) return out;
         if (out.emitted) return out; // partial already rendered — terminal
         var code = out.data && out.data.error && out.data.error.code;
-        if (code === 'upstream_unavailable' && n === 0) { setState(S.RETRYING); return attempt(1); }
+        if (code === 'upstream_unavailable' && n === 0) { setState(S.RETRYING); return attempt(1, token); }
         return out; // terminal, non-ok
       }, function (err) {
-        if (n === 0) { setState(S.RETRYING); return attempt(1); }
+        if (n === 0) { setState(S.RETRYING); return attempt(1, token); }
         return { ok: false, status: 0, data: { error: { code: 'network', message: (err && err.message) || 'network error' } }, network: true };
       });
     }
-    return attempt(0);
+    if (cfg.tour) {
+      var original = body.session_token;
+      return window.SonstengTry.withTourRemint(function (token) {
+        return attempt(token === original ? 0 : 1, token);
+      }, original, renewTourSession);
+    }
+    return attempt(0, body.session_token);
   }
 
   function handleError(out, turn_id, text, userNode) {
@@ -729,6 +746,10 @@
     var authish = /\b401\b|unauthoriz|authentication|invalid[_\s-]*(api[_\s-]*)?key|api[_\s-]*key[^.]*invalid|credential/i
       .test(e.message || '');
 
+    if (cfg.tour && (code === 'no_hosted_key' || code === 'tour_session_expired')) {
+      recoverable('The live interview is temporarily unavailable. Try again shortly.');
+      return;
+    }
     if (code === 'no_hosted_key') {
       recoverable(e.in_character || '[The receptionist looks up apologetically. “This office doesn’t keep a house key — you’ll need to bring your own.”]');
       if (window.SonstengBYOK) {
@@ -736,7 +757,7 @@
       }
       return;
     }
-    if (authish && (code === 'validation_error' || code === 'upstream_unavailable')) {
+    if (!cfg.tour && authish && (code === 'validation_error' || code === 'upstream_unavailable')) {
       recoverable('Your key was declined by the provider — check it in ADD YOUR KEY, then send again.');
       if (window.SonstengBYOK) {
         window.SonstengBYOK.open('Your key was declined — double-check the provider, the key itself, and any model override.');
@@ -756,8 +777,13 @@
       return;
     }
     if (code === 'cap_exceeded') {
-      if (userNode && userNode.parentNode) userNode.remove();
       dropTurn(turn_id);
+      if (cfg.tour) {
+        cappedQuestion = text;
+        showTourLimit(e.reset_at);
+        return;
+      }
+      if (userNode && userNode.parentNode) userNode.remove();
       if (e.in_character) stageDirection(e.in_character);
       showBudgetBanner();
       setState(S.CAPPED);
@@ -815,6 +841,19 @@
     scrollToEnd();
   }
 
+  function showTourLimit(resetAt) {
+    if (refs.connection) { refs.connection.remove(); refs.connection = null; }
+    setState(S.CAPPED);
+    disableInput();
+    refreshDebriefBtn();
+    if (refs.chambers) { refs.chambers.remove(); refs.chambers = null; }
+    refs.form.hidden = true;
+    refs.debriefBtn.parentElement.hidden = true;
+    refs.exportCard.hidden = committed().length === 0;
+    window.SonstengTry.renderLimit(refs.stream, resetAt);
+    scrollToEnd();
+  }
+
   /* ============================================================================
      Transcript export (Copy w/ execCommand fallback + Download .md)
      ============================================================================ */
@@ -829,6 +868,7 @@
       lines.push('**' + cfg.client + ':** ' + t.assistant);
       lines.push('');
     });
+    if (cappedQuestion) lines.push('**Counsel:** ' + cappedQuestion, '');
     if (refs.reflect && refs.reflect.value.trim()) {
       lines.push('---');
       lines.push('## Self-reflection');
@@ -875,7 +915,7 @@
      Debrief view (graded return)
      ============================================================================ */
   function doDebrief() {
-    if (committed().length < 6) return;
+    if (committed().length < 6 || (cfg.tour && state === S.CAPPED)) return;
     refs.debriefBtn.disabled = true;
     refs.debriefBtn.textContent = 'Preparing debrief…';
     var body = {
@@ -886,14 +926,25 @@
     };
     var byok = window.SonstengBYOK && window.SonstengBYOK.get();
     if (byok) body.byok = byok;
-    api('/v1/debrief', { body: body }).then(function (out) {
+    function requestDebrief(token) {
+      return api('/v1/debrief', {body: Object.assign({}, body, {session_token: token})});
+    }
+    var request = cfg.tour
+      ? window.SonstengTry.withTourRemint(requestDebrief, body.session_token, renewTourSession)
+        .catch(function () { return {ok: false}; })
+      : requestDebrief(body.session_token);
+    request.then(function (out) {
       refs.debriefBtn.textContent = 'Prepare debrief';
       refs.debriefBtn.disabled = false;
       if (out.ok && out.data && out.data.scorecard) {
         renderDebrief(out.data.scorecard);
       } else {
         var e = (out.data && out.data.error) || {};
-        if (e.code === 'no_hosted_key' && window.SonstengBYOK) {
+        if (cfg.tour && e.code === 'cap_exceeded') {
+          showTourLimit(e.reset_at);
+        } else if (cfg.tour && e.code !== 'model_refusal') {
+          plainNotice('The debrief couldn’t be prepared just now. Please try again in a moment.');
+        } else if (e.code === 'no_hosted_key' && window.SonstengBYOK) {
           window.SonstengBYOK.open('This deployment has no house key — bring your own to prepare the debrief.');
           plainNotice('Add your own API key (ADD YOUR KEY, top of the page), then request the debrief again.');
         } else {
@@ -1055,7 +1106,9 @@
       d.appendChild(rf);
     }
 
-    if (!cfg.sample && window.PracticeRecordStorage) window.PracticeRecordStorage.attach(d, cfg.matter_id, cfg.title, 'interview', sc);
+    if (!embed && !cfg.sample && window.PracticeRecordStorage) {
+      window.PracticeRecordStorage.attach(d, cfg.matter_id, cfg.title, 'interview', sc);
+    }
     mount.appendChild(d);
     try { d.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
   }
@@ -1084,110 +1137,40 @@
     refreshDebriefBtn();
   }
 
-  /* ---------- Turnstile bot-gate (WP6) --------------------------------------
-     The free /v1/session mint is bot-gated. We render a managed Turnstile widget
-     (invisible unless Cloudflare decides to challenge), capture its token, and
-     pass it to mintSession as ?cf_ts=. Carve-outs that need NO token: ?sample=1
-     (never mints) and ?bypass (the server skips the gate for a valid demo
-     token). If the widget can't load (blocked/slow/no sitekey), we mint with an
-     EMPTY token — the server answers a retryable `turnstile_failed`, which
-     mintSession renders as a retry prompt. Interactive checks suspend that timer. */
-  var turnstile = (function () {
-    var widgetId = null, token = '', settled = false, waiters = [], timer = null, interactive = false;
-    function armTimer() {
-      clearTimeout(timer);
-      if (!settled && !interactive) timer = setTimeout(function () { settle(''); }, 8000);
+  /* Use the same managed session check in the interview and the feedback screen. */
+  var turnstile = window.SonstengSessionCheck({
+    skip: cfg.sample || Boolean(cfg.bypass),
+    siteName: meta('turnstile-sitekey'),
+    mount: cfg.tour ? function () { return refs.form; } : null,
+    notice: function () {
+      connectionNotice(cfg.tour ? window.SonstengTry.quickCheckText()
+        : 'Complete the verification check (bottom right) to connect.');
+    },
+    tokenAvailable: function () {
+      // A token can arrive while an earlier tokenless mint is in flight.
+      Promise.resolve(minting).then(function () {
+        if (!session && turnstile.hasToken()) mintSession();
+      });
     }
-    function sitekey() { return meta('turnstile-sitekey'); }
-    function settle(t) {
-      clearTimeout(timer);
-      token = t || ''; settled = true;
-      var w = waiters; waiters = [];
-      if (w.length) token = '';
-      w.forEach(function (fn) { try { fn(t || ''); } catch (e) {} });
-    }
-    function container() {
-      var c = document.getElementById('cf-turnstile');
-      if (c) return c;
-      c = document.createElement('div');
-      c.id = 'cf-turnstile'; c.className = 'cf-turnstile';
-      c.setAttribute('role', 'region');
-      c.setAttribute('aria-label', 'Connection verification');
-      // Parked off in a corner; a managed challenge (rare) surfaces here.
-      c.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:2147483647';
-      document.body.appendChild(c);
-      return c;
-    }
-    function render() {
-      // Keyless carve-outs never mint a session, so they must never surface the
-      // widget. Guard render() itself (not just init): Cloudflare's api.js calls
-      // window.onloadTurnstileCallback -> render() directly on load, which would
-      // otherwise park a stray "Verify you are human" box on the ?sample=1 demo
-      // and on ?bypass sessions.
-      if (cfg.sample || cfg.bypass) return;
-      if (widgetId !== null || !window.turnstile) return;
-      var sk = sitekey();
-      if (!sk) { settle(''); return; }   // no sitekey configured -> mint tokenless
-      try {
-        widgetId = window.turnstile.render(container(), {
-          sitekey: sk,
-          action: 'session-mint',
-          'data-action': 'turnstile-spin-v1',
-          callback: function (t) {
-            interactive = false;
-            settle(t);
-            if (!session) {
-              // A token can arrive while an earlier tokenless mint is in flight.
-              Promise.resolve(minting).then(function () { if (!session && token) mintSession(); });
-            }
-          },
-          'before-interactive-callback': function () {
-            interactive = true; settled = false; token = ''; clearTimeout(timer);
-            connectionNotice('Complete the verification check (bottom right) to connect.');
-          },
-          'after-interactive-callback': function () { interactive = false; armTimer(); },
-          'error-callback': function () { settle(''); return true; },
-          'expired-callback': function () { settled = false; token = ''; armTimer(); try { window.turnstile.reset(widgetId); } catch (e) {} }
-        });
-      } catch (e) { settle(''); }
-    }
-    // Turnstile api.js (loaded with ?onload=onloadTurnstileCallback) calls this
-    // when it's ready. Defined on window so the external loader can reach it.
-    window.onloadTurnstileCallback = render;
-    return {
-      init: function () {
-        if (cfg.sample || cfg.bypass) return;   // no token needed
-        container();
-        if (window.turnstile) render();          // script already parsed
-        // Fail-open-to-retryable: if no token within the grace window, release
-        // waiters so mint proceeds tokenless (server -> retryable 403), rather
-        // than hanging the consultation room on a blocked widget.
-        armTimer();
-      },
-      // Promise for the current token (or '' when unavailable / carved out).
-      get: function () {
-        return new Promise(function (resolve) {
-          if (cfg.sample || cfg.bypass) return resolve('');
-          if (settled && !token && widgetId !== null) {
-            settled = false;
-            waiters.push(resolve);
-            armTimer();
-            try { window.turnstile.reset(widgetId); } catch (e) { settle(''); }
-            return;
-          }
-          if (settled) { var t = token; token = ''; return resolve(t); }
-          waiters.push(resolve);
-        });
-      }
-    };
-  })();
+  });
 
   var minting = null, queuedSubmission = null;
+  function renewTourSession(expiredToken) {
+    if (session && session.session_token !== expiredToken) return Promise.resolve(session);
+    session = null;
+    return mintSession().then(function (result) {
+      if (result?.data?.error) throw result;
+      return session;
+    });
+  }
+
   function mintSession() {
     if (cfg.sample || session) return Promise.resolve();
     if (minting) return minting;
+    if (cfg.tour) connectionNotice(window.SonstengTry.quickCheckText());
     minting = turnstile.get().then(function (ts) {
       var params = [];
+      if (cfg.tour) params.push('tour=1');
       // bypass token forwarded here ONLY, and only via query — never stored, logged, or rendered
       if (cfg.bypass) params.push('bypass=' + encodeURIComponent(cfg.bypass));
       // Turnstile token (single-use, ~300s TTL) — query only, never stored/logged.
@@ -1215,10 +1198,15 @@
           if (text && state === S.IDLE && refs.input.value.trim() === text) send(text);
         } else {
           var e = (out.data && out.data.error) || {};
-          connectionNotice(e.code === 'turnstile_failed'
-            ? 'Verification could not be completed. Complete the verification check, or press SEND to retry.'
-            : 'Couldn’t open a session with the interview server. Press SEND to retry.');
+          if (cfg.tour && e.code === 'cap_exceeded') {
+            if (state === S.IDLE) showTourLimit(e.reset_at);
+          } else {
+            connectionNotice(e.code === 'turnstile_failed'
+              ? 'Verification could not be completed. Complete the verification check, or press SEND to retry.'
+              : 'Couldn’t open a session with the interview server. Press SEND to retry.');
+          }
         }
+        return out;
       });
     }).catch(function () {
       connectionNotice('The interview server didn’t answer. Check your connection or the API address, then press SEND to retry.');
@@ -1391,8 +1379,9 @@
   function boot() {
     injectStyle();
     build();
+    if (cfg.tour) connectionNotice(window.SonstengTry.quickCheckText());
     var challenge = meta('sonsteng-turnstile-loader');
-    if (!embed && challenge) {
+    if ((!embed || cfg.tour) && challenge) {
       var loader = document.createElement('script');
       loader.src = challenge;
       loader.async = true;
