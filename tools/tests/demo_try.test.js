@@ -126,7 +126,9 @@ test('the case-file routes only its marked client action to the live interview',
   assert.deepEqual(route({query: 'matter=m05&persona=m05.per.halvard', marked: true}),
     ['intercepted', '/platform/demo/student/interview/index.html?try=1']);
   assert.deepEqual(route({query: 'matter=m05&persona=m05.per.halvard&sample=1'}),
-    ['intercepted', '/platform/chat/index.html?matter=m05&persona=m05.per.halvard&sample=1']);
+    ['intercepted', '/platform/demo/student/interview/index.html']);
+  assert.deepEqual(route({parent: 'pick-matter', query: 'matter=m05&persona=m05.per.halvard&sample=1'}),
+    ['intercepted', '/platform/demo/student/interview/index.html']);
   assert.deepEqual(route({query: 'matter=m05&persona=m05.per.broshears'}), []);
   assert.deepEqual(route({query: 'matter=m15&persona=m15.per.client'}), []);
   assert.deepEqual(route({parent: 'pick-matter', query: 'matter=m05&persona=m05.per.halvard', marked: true}), []);
