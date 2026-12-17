@@ -276,28 +276,50 @@ export function makeChatTransform({ provider = "anthropic", hosted = false, buil
 // only after onFailure has cleared budget/turn state do we abort the transform,
 // which makes the browser's next read reject. That ordering makes a retry with
 // the same turn_id safe instead of racing a still-in-flight reservation.
-export function pipeProviderStream({ upstreamBody, transform, onFailure }) {
+export function pipeProviderStream({ upstreamBody, transform, onFailure, stopSignal }) {
   const readable = transform.readable;
-  void upstreamBody.pipeTo(transform.writable, { preventAbort: true }).catch(async () => {
+  void upstreamBody.pipeTo(transform.writable, {
+    preventAbort: true, preventCancel: !!stopSignal, signal: stopSignal,
+  }).catch(async () => {
     try {
+      if (stopSignal?.aborted) {
+        // Closing flushes the terminal result, or finalizes the full reserve
+        // when the disconnect deadline arrived before accounting.
+        void upstreamBody.cancel().catch(() => {});
+        await transform.writable.close();
+        return;
+      }
       if (onFailure) await onFailure();
     } catch {
       // The ledger retains its reservation if failure finalization cannot commit.
-    } finally {
-      try { await transform.writable.abort(new Error(INTERRUPTED)); } catch { /* already closed */ }
     }
+    try { await transform.writable.abort(new Error(INTERRUPTED)); } catch { /* already closed */ }
   });
   return readable;
 }
 
-// The hosted POST already has a fetch deadline. Keep draining normalized
-// output after the browser disconnects so backpressure or cancellation from
-// that client cannot interrupt provider accounting. Hosted output is capped.
-export function drainHostedStream(readable, ctx) {
+// Leave time for settlement inside the runtime's post-disconnect window.
+const DISCONNECTED_DRAIN_MS = 25_000;
+
+export function drainHostedStream(readable, ctx, stopUpstream, terminalSignal) {
   let client;
+  let disconnectTimer;
+  let finished = false;
+  const stop = () => {
+    clearTimeout(disconnectTimer);
+    stopUpstream.abort();
+  };
   const responseBody = new ReadableStream({
     start(controller) { client = controller; },
-    cancel() { client = undefined; },
+    cancel() {
+      client = undefined;
+      if (finished) return;
+      if (terminalSignal.aborted) stop();
+      else {
+        terminalSignal.addEventListener("abort", stop, { once: true });
+        disconnectTimer = setTimeout(stop, DISCONNECTED_DRAIN_MS);
+      }
+    },
   });
   const drain = readable.pipeTo(new WritableStream({
     write(chunk) { client?.enqueue(chunk); },
@@ -305,6 +327,10 @@ export function drainHostedStream(readable, ctx) {
     abort(error) { client?.error(error); },
   })).catch(() => {
     // pipeProviderStream finalizes first, then forwards transport errors.
+  }).finally(() => {
+    finished = true;
+    clearTimeout(disconnectTimer);
+    terminalSignal.removeEventListener("abort", stop);
   });
   ctx?.waitUntil?.(drain);
   return responseBody;

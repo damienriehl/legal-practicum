@@ -37,10 +37,10 @@ async function setup(t, overrides = {}, { tour = !!overrides.ANTHROPIC_API_KEY }
   } };
 }
 function spent(budget) { return budget.sql.exec('SELECT public_cents FROM budget WHERE id=1').toArray()[0]?.public_cents || 0; }
-function seedTurns(budget, n) {
+async function seedTurns(budget, n) {
   for (let i = 0; i < n; i++) {
     const id = `seed-${i}`;
-    const pre = budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 30, reserveCents: 0, skipBudget: true, turnId: id });
+    const pre = await budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 30, reserveCents: 0, skipBudget: true, turnId: id });
     assert.equal(pre.ok, true);
     budget.object.settle(SID, null, pre.admissionId, { reply: 'Earlier interview turn' });
   }
@@ -78,7 +78,7 @@ for (const hosted of [false, true]) test(`chat ${hosted ? 'hosted' : 'BYOK'} com
 });
 
 for (const [n, max, state] of [[14, 20, 'warning'], [19, 20, 'ended'], [0, 1, 'ended']]) test(`chat turn ${n + 1} returns ${state} and accurate remaining turns`, async t => {
-  const f = await setup(t, { MAX_TURNS: String(max) }); seedTurns(f.budget, n);
+  const f = await setup(t, { MAX_TURNS: String(max) }); await seedTurns(f.budget, n);
   t.mock.method(globalThis, 'fetch', async () => upstream('Next answer'));
   const payload = await (await f.call()).json();
   assert.equal(payload.turn, n + 1); assert.equal(payload.state, state); assert.equal(payload.remaining, max - n - 1);
@@ -90,7 +90,7 @@ for (const hosted of [false, true]) for (const streaming of [false, true]) test(
   await error(await f.call('/v1/chat', { byok: hosted ? null : byok }), hosted ? 503 : 400, hosted ? 'upstream_unavailable' : 'validation_error');
   assert.equal(spent(f.budget), 0);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
-  assert.equal(f.budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 20, skipBudget: true, reserveCents: 0, turnId: f.input.turn_id }).ok, true);
+  assert.equal((await f.budget.object.preflight(SID, { personaId, pool: 'public', maxTurns: 20, skipBudget: true, reserveCents: 0, turnId: f.input.turn_id })).ok, true);
 });
 
 function sse({ hosted = false, complete = true, fail = false } = {}) {
@@ -124,13 +124,13 @@ test('stream explicit provider error clears committed turn', async t => {
 });
 
 test('router replay is a full SQLite integration with no substituted transport', async t => {
-  const f = await setup(t); seedTurns(f.budget, 1);
+  const f = await setup(t); await seedTurns(f.budget, 1);
   assert.deepEqual(await (await f.call('/v1/chat', { turn_id: 'seed-0' })).json(), { reply: 'Earlier interview turn' });
 });
 
 function debriefCard() { return { schema_version: '1.0.0', matter_id: persona.matter_id, persona_id: personaId, axis_a: { facts_elicited: [], revealed_if_asked_missed: [], rapport_gated_unearned: [], rule_4_2_flags: [] }, axis_b: Object.fromEntries(['rapport_opening', 'listening_t_funnel', 'understanding_goals', 'explanation_next_steps', 'overall_confidence'].map(k => [k, { score: 5, comment: 'A clear discussion.' }])), ethics_score: 0, narrative: 'A clear discussion.', self_reflection_prompt: 'What would you ask next?' }; }
 for (const hosted of [false, true]) test(`debrief ${hosted ? 'hosted' : 'BYOK'} validates real scorecard after committed interview`, async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   let model;
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     model = JSON.parse(options.body).model;
@@ -143,12 +143,12 @@ for (const hosted of [false, true]) test(`debrief ${hosted ? 'hosted' : 'BYOK'} 
   assert.equal(f.budget.sql.exec('SELECT * FROM one_shot_reservations').toArray().length, 0);
 });
 for (const text of ['not JSON', '{}']) test(`debrief invalid provider payload ${text} is rejected after actual generation`, async t => {
-  const f = await setup(t); seedTurns(f.budget, 6);
+  const f = await setup(t); await seedTurns(f.budget, 6);
   t.mock.method(globalThis, 'fetch', async () => upstream(text));
   await error(await f.call('/v1/debrief', { transcript: f.input.messages }), 502, 'validation_error');
 });
 test('debrief truncation invokes larger second generation and settles both hosted calls', async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   const limits = [];
   t.mock.method(globalThis, 'fetch', async (_url, opts) => { limits.push(JSON.parse(opts.body).max_tokens); return limits.length === 1 ? upstream('{', true, 'max_tokens') : upstream(JSON.stringify(debriefCard()), true); });
   assert.equal((await f.call('/v1/debrief', { byok: null, transcript: f.input.messages })).status, 200);
@@ -239,7 +239,7 @@ test('memo malformed scorecard is rejected before audit persistence', async t =>
   await error(await f.call('/v1/memo-assessment', { deliverable_text: submission }), 502, 'validation_error');
 });
 for (const path of ['/v1/chat', '/v1/debrief', '/v1/critique', '/v1/memo-assessment']) test(`${path} hosted spending cap blocks transport through real SQLite ledger`, async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   f.budget.sql.exec('INSERT OR REPLACE INTO budget VALUES (1,?,500,0)', f.budget.object.core._today());
   const transport = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 401 }));
   const response = await f.call(path, { byok: null, matter_id: path === '/v1/critique' ? critiqueMatter : persona.matter_id, transcript: f.input.messages, deliverable_text: submission });
@@ -251,7 +251,7 @@ for (const path of ['/v1/chat', '/v1/debrief', '/v1/critique', '/v1/memo-assessm
   assert.equal(transport.mock.callCount(), 0);
 });
 for (const path of ['/v1/debrief', '/v1/critique']) test(`${path} BYOK rejection is actionable after real request construction`, async t => {
-  const f = await setup(t); seedTurns(f.budget, 6);
+  const f = await setup(t); await seedTurns(f.budget, 6);
   t.mock.method(globalThis, 'fetch', async () => new Response('Unauthorized', { status: 401 }));
   await error(await f.call(path, { matter_id: path === '/v1/critique' ? critiqueMatter : persona.matter_id, transcript: f.input.messages, deliverable_text: submission }), 400, 'validation_error');
 });
@@ -496,7 +496,7 @@ test('an old own-key completion cannot settle a hosted turn reusing its client I
 
 test('a hosted debrief retry cannot POST after the signed UTC day ends', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-08-20T23:59:59Z') });
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   const transport = t.mock.method(globalThis, 'fetch', async () => {
     t.mock.timers.setTime(new Date('2026-08-21T00:00:01Z').valueOf());
     return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
@@ -604,7 +604,7 @@ test('tour mint checks the bot challenge and both ceilings even with a valid byp
 });
 
 test('expired signed tours must remint for hosted calls while own-key requests still work', async t => {
-  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   const { token } = await mintSession(SECRET, { sid: SID, day: '2026-08-20', tour: true });
   const transport = t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
   for (const path of ['/v1/chat', '/v1/debrief', '/v1/critique', '/v1/memo-assessment']) {
@@ -654,16 +654,16 @@ for (const [path, streaming] of [
   ['/v1/chat', false], ['/v1/chat', true], ['/v1/debrief', false],
   ['/v1/critique', false], ['/v1/memo-assessment', false],
 ]) test(`every POST for ${path}${streaming ? ' SSE' : ''} holds the exact live reservation`, async t => {
-  const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' }); seedTurns(f.budget, 6);
+  const f = await setup(t, { STREAMING: String(streaming), ANTHROPIC_API_KEY: 'hosted-fixture' }); await seedTurns(f.budget, 6);
   const requests = [];
   const transport = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { model, max_tokens } = JSON.parse(options.body);
-    const bound = Buffer.byteLength(options.body) + 64;
+    const bound = Buffer.byteLength(options.body) + 1_024;
     const cents = worstCaseReserveCents(model, bound, max_tokens);
     const active = path === '/v1/chat'
-      ? f.budget.sql.exec('SELECT last_admission_id AS id, last_reserve AS cents, day FROM sessions WHERE sid=?', SID).toArray()
-      : f.budget.sql.exec('SELECT id, reserve_cents AS cents, day FROM one_shot_reservations').toArray();
-    requests.push({ active, cents, day: f.budget.object.core._today(), redirect: options.redirect });
+      ? f.budget.sql.exec('SELECT last_admission_id AS id, last_reserve AS cents, last_input_bound AS bound, day FROM sessions WHERE sid=?', SID).toArray()
+      : f.budget.sql.exec('SELECT id, reserve_cents AS cents, input_bound AS bound, day FROM one_shot_reservations').toArray();
+    requests.push({ active, bound, cents, day: f.budget.object.core._today(), redirect: options.redirect });
     if (path === '/v1/debrief') {
       if (requests.length % 2 === 1) return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
       if (requests.length === 2) return upstream('{', true, 'max_tokens');
@@ -676,8 +676,9 @@ for (const [path, streaming] of [
   assert.equal(response.status, path === '/v1/debrief' ? 200 : 503);
   assert.equal(transport.mock.callCount(), path === '/v1/debrief' ? 4 : 1);
   const ids = new Set();
-  for (const { active, cents, day, redirect } of requests) {
+  for (const { active, bound, cents, day, redirect } of requests) {
     assert.equal(active.length, 1);
+    assert.equal(active[0].bound, bound);
     assert.equal(active[0].cents, cents);
     assert.equal(active[0].day, day);
     assert.ok(active[0].id);
@@ -710,33 +711,83 @@ for (const streaming of [false, true]) test(`HTTP 500 with unknown usage retains
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
 });
 
-test('a lost chat admission expires via the store alarm and frees the replay slot', async t => {
-  const reservedAt = new Date('2026-08-20T12:00:00Z').valueOf();
-  t.mock.timers.enable({ apis: ['Date'], now: reservedAt });
+for (const hosted of [false, true]) test(`a lost admission acknowledgment releases the exact admission before the next ${hosted ? 'hosted' : 'own-key'} turn`, async t => {
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
   const preflight = f.budget.object.preflight.bind(f.budget.object);
-  t.mock.method(f.budget.object, 'preflight', (...args) => {
-    assert.equal(preflight(...args).ok, true);
+  let requestedId;
+  let savedId;
+  t.mock.method(f.budget.object, 'preflight', async (sid, opts) => {
+    requestedId = opts.admissionId;
+    const admitted = await preflight(sid, opts);
+    assert.equal(admitted.ok, true);
+    savedId = admitted.admissionId;
     throw new Error('lost admission acknowledgment');
   }, { times: 1 });
-  const provider = t.mock.method(globalThis, 'fetch', async () => upstream('Own-key answer'));
+  const originalFail = f.budget.object.fail.bind(f.budget.object);
+  let releaseCalls = 0;
+  t.mock.method(f.budget.object, 'fail', async (...args) => {
+    releaseCalls++;
+    const result = await originalFail(...args);
+    assert.equal(args[1], null);
+    assert.equal(args[2], requestedId);
+    if (releaseCalls === 1) throw new Error('lost release acknowledgment');
+    return result;
+  });
+  const provider = t.mock.method(globalThis, 'fetch', async () => upstream('Next answer', hosted));
 
-  assert.equal((await f.call('/v1/chat', { byok: null })).status, 500);
-  const held = spent(f.budget);
-  assert.ok(held > 0);
+  assert.equal((await f.call('/v1/chat', { byok: hosted ? null : byok })).status, 503);
   assert.equal(provider.mock.callCount(), 0);
-  assert.equal(f.budget.alarms.at(-1), reservedAt + 15 * 60_000);
-
-  t.mock.timers.setTime(reservedAt + 15 * 60_000 - 1);
-  assert.equal((await f.call()).status, 409);
-  t.mock.timers.setTime(reservedAt + 15 * 60_000);
-  await f.budget.object.alarm();
-  assert.equal(spent(f.budget), held);
-  assert.equal((await f.call()).status, 200);
+  assert.ok(requestedId);
+  assert.equal(savedId, requestedId);
+  assert.equal(releaseCalls, 2);
+  assert.equal(spent(f.budget), 0);
+  assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), 0);
+  const next = await f.call('/v1/chat', { byok: hosted ? null : byok, turn_id: 'next-turn' });
+  assert.equal(next.status, 200);
+  assert.equal((await next.json()).turn, 1);
   assert.equal(provider.mock.callCount(), 1);
 });
 
-test('an evaluator with exhausted settlement retries releases its midnight carry at expiry', async t => {
+for (const kind of ['chat', 'evaluator']) test(`a failed expiry alarm write is retried before confirming a ${kind} reservation`, async t => {
+  const f = await setup(t);
+  const storage = f.budget.object.ctx.storage;
+  const setAlarm = storage.setAlarm.bind(storage);
+  let attempts = 0;
+  t.mock.method(storage, 'setAlarm', async at => {
+    if (++attempts === 1) throw new Error('alarm write failed');
+    await setAlarm(at);
+  });
+  const opts = {
+    personaId, pool: 'public', maxTurns: 20, turnId: 'alarm-turn',
+    admissionId: 'alarm-admission', capPublicCents: 500, capDemoCents: 300, reserveCents: 5,
+  };
+  const result = await (kind === 'chat' ? f.budget.object.preflight(SID, opts)
+    : f.budget.object.reserveOneShot('alarm-evaluation', opts));
+  assert.equal(result.ok, true);
+  assert.equal(attempts, 2);
+  assert.equal(f.budget.alarms.at(-1), f.budget.object.core.nextHoldExpiry());
+});
+
+test('the next budget request sweeps an orphan when both alarm writes fail', async t => {
+  const reservedAt = new Date('2026-08-20T12:00:00Z').valueOf();
+  t.mock.timers.enable({ apis: ['Date'], now: reservedAt });
+  const f = await setup(t);
+  const alarms = t.mock.method(f.budget.object.ctx.storage, 'setAlarm', async () => {
+    throw new Error('alarm write failed');
+  });
+  const opts = { pool: 'public', capPublicCents: 500, capDemoCents: 300, reserveCents: 5 };
+  await assert.rejects(f.budget.object.reserveOneShot('unconfirmed', opts), /alarm write failed/);
+  assert.equal(alarms.mock.callCount(), 2);
+  assert.ok(f.budget.object.core.nextHoldExpiry());
+
+  t.mock.timers.setTime(reservedAt + 15 * 60_000);
+  assert.equal(f.budget.object.claimAssessmentRequest(SID, 1).ok, true);
+  assert.equal(f.budget.object.core.nextHoldExpiry(), null);
+  assert.equal(spent(f.budget), 5);
+  assert.equal((await f.budget.object.reserveOneShot('unconfirmed', opts)).reason, 'duplicate');
+});
+
+test('an evaluator with exhausted settlement retries keeps its midnight charge at expiry', async t => {
   const reservedAt = new Date('2026-08-20T23:57:00Z').valueOf();
   t.mock.timers.enable({ apis: ['Date'], now: reservedAt });
   const f = await setup(t, { ANTHROPIC_API_KEY: 'hosted-fixture' });
@@ -754,15 +805,15 @@ test('an evaluator with exhausted settlement retries releases its midnight carry
 
   const opts = { pool: 'public', capPublicCents: 500, capDemoCents: 300, reserveCents: 500 };
   t.mock.timers.setTime(reservedAt + 15 * 60_000 - 1);
-  assert.equal(f.budget.object.reserveOneShot('next', opts).reason, 'cap_exceeded');
+  assert.equal((await f.budget.object.reserveOneShot('next', opts)).reason, 'cap_exceeded');
   assert.equal(spent(f.budget), held);
   t.mock.timers.setTime(reservedAt + 15 * 60_000);
-  assert.equal(f.budget.object.reserveOneShot('next', opts).ok, true);
-  assert.equal(spent(f.budget), 500);
+  assert.equal((await f.budget.object.reserveOneShot('next', opts)).reason, 'cap_exceeded');
+  assert.equal(spent(f.budget), held);
   const yesterday = f.budget.sql.exec("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").toArray()[0];
   assert.equal(yesterday.public_cents, held);
   t.mock.timers.setTime(new Date('2026-08-22T00:00:00Z').valueOf());
-  assert.equal(f.budget.object.reserveOneShot('third', opts).ok, true);
+  assert.equal((await f.budget.object.reserveOneShot('third', opts)).ok, true);
   assert.equal(spent(f.budget), 500);
 });
 
@@ -792,6 +843,35 @@ for (const known of [true, false]) test(`a canceled hosted stream settles ${know
   assert.equal(spent(f.budget), known ? 1 : held);
   assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), known ? 1 : 0);
   if (known) assert.equal((await (await f.call('/v1/chat', extra)).json()).reply, 'Hello client');
+});
+
+for (const known of [true, false]) test(`a disconnected hosted stream ${known ? 'settles terminal usage without EOF' : 'books the hold at its drain deadline'}`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await setup(t, { STREAMING: 'true', ANTHROPIC_API_KEY: 'hosted-fixture' });
+  let source;
+  let canceled = false;
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { source = controller; },
+    cancel() { canceled = true; },
+  })));
+  const messages = Array.from({ length: 6 }, () => ({ role: 'user', content: '\u0800'.repeat(4000) }));
+  const response = await f.call('/v1/chat', { byok: null, messages });
+  const held = spent(f.budget);
+  assert.ok(held > 1);
+  await response.body.cancel();
+  let drained = false;
+  void Promise.all(f.background).then(() => { drained = true; });
+  t.mock.timers.tick(24_999);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drained, false);
+  assert.equal(canceled, false);
+  if (known) source.enqueue(new TextEncoder().encode(sse({ hosted: true })));
+  else t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drained, true);
+  assert.equal(canceled, true);
+  assert.equal(spent(f.budget), known ? 1 : held);
+  assert.equal(f.budget.object.committedTurnsForPersona(SID, personaId), known ? 1 : 0);
 });
 
 for (const terminal of [
@@ -846,7 +926,7 @@ for (const mode of ['chat', 'evaluator']) test(`hosted ${mode} warns when report
   const warn = t.mock.method(console, 'warn', () => {});
   t.mock.method(globalThis, 'fetch', async (_url, options) => Response.json({
     content: [{ type: 'text', text: mode === 'chat' ? 'Hello client' : JSON.stringify(critiqueCard()) }],
-    usage: { input_tokens: 1, output_tokens: 25, cache_creation_input_tokens: Buffer.byteLength(options.body) + 64 },
+    usage: { input_tokens: 1, output_tokens: 25, cache_creation_input_tokens: Buffer.byteLength(options.body) + 1_024 },
     stop_reason: 'end_turn',
   }));
   const response = await f.call(mode === 'chat' ? '/v1/chat' : '/v1/critique', {

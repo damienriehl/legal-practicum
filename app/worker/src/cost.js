@@ -41,7 +41,7 @@ export function centsForUsage(model, usage) {
 }
 
 export function worstCaseReserveCents(model, inputTokens, maxTokens) {
-  const rates = model === "claude-haiku-5-5" && inputTokens > 90_000
+  const rates = model === "claude-haiku-5-5"
     ? HAIKU_55_LONG : ratesFor(model, inputTokens);
   // All input could create a new cache entry, and max_tokens also bounds thinking.
   return Math.ceil((inputTokens * rates.cacheWrite + maxTokens * rates.output) / 1_000_000);
@@ -49,7 +49,7 @@ export function worstCaseReserveCents(model, inputTokens, maxTokens) {
 
 export function hostedInputTokenUpperBound(serializedRequest) {
   // Count every serialized UTF-8 byte as a token, plus provider framing.
-  return new TextEncoder().encode(serializedRequest).length + 64;
+  return new TextEncoder().encode(serializedRequest).length + 1_024;
 }
 
 export function hasCompleteHostedUsage(usage) {

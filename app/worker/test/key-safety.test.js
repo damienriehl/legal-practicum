@@ -130,7 +130,7 @@ test("Worker endpoints, refusals, upstream failures, streaming and logs keep cre
   };
   for (let turn = 0; turn < 6; turn++) {
     const turnId = `completed-${turn}`;
-    const pre = budget.object.preflight(sid, { pool: "public", personaId, turnId, maxTurns: 20, skipBudget: true });
+    const pre = await budget.object.preflight(sid, { pool: "public", personaId, turnId, maxTurns: 20, skipBudget: true });
     budget.object.settle(sid, null, pre.admissionId, { reply: "Earlier answer" });
   }
   for (const path of ["/v1/chat", "/v1/debrief", "/v1/critique", "/v1/memo-assessment"]) {

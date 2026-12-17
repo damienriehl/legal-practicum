@@ -111,7 +111,7 @@ test('chat uses SQLite replay and duplicate fences without invoking a provider',
     const input = await body();
     const opts = { personaId, pool: 'public', maxTurns: 20, capPublicCents: 700, capDemoCents: 300,
       reserveCents: 0, skipBudget: true, turnId: input.turn_id };
-    const pre = fixture.object.preflight('router-session', opts);
+    const pre = await fixture.object.preflight('router-session', opts);
     assert.equal(pre.ok, true);
     await assertError(await worker.fetch(request('/v1/chat', input), env), 409, 'validation_error');
     fixture.object.settle('router-session', null, pre.admissionId, { reply: 'Already completed', turn: 1 });
@@ -124,7 +124,7 @@ test('chat uses SQLite replay and duplicate fences without invoking a provider',
 
 test('chat rejects exhausted turn and spending caps through the real budget wrapper', async () => {
   await withBudget(async (env, fixture) => {
-    const pre = fixture.object.preflight('router-session', { personaId, pool: 'public', turnId: 'previous',
+    const pre = await fixture.object.preflight('router-session', { personaId, pool: 'public', turnId: 'previous',
       maxTurns: 1, capPublicCents: 700, capDemoCents: 300, skipBudget: true, reserveCents: 0 });
     fixture.object.settle('router-session', null, pre.admissionId, { reply: 'done' });
     await assertError(await worker.fetch(request('/v1/chat', await body()), env), 429, 'turn_limit');

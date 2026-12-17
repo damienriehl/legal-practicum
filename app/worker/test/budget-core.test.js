@@ -609,6 +609,48 @@ test("upgrading a ledger at midnight preserves the existing charge and opens a f
   const admission = core.preflight("old", { ...BASE, turnId: "fresh-turn" });
   assert.ok(admission.admissionId);
   assert.equal(admission.turn, 1);
-  assert.equal(spent(core), 5);
+  assert.equal(spent(core), 10); // the legacy hold could have completed on either side of midnight
   assert.equal(core._one("SELECT public_cents FROM closed_budget WHERE day='2026-08-20'").public_cents, 5);
 });
+
+for (const kind of ["chat", "evaluator"]) for (const rolled of [false, true]) {
+  test(`expired ${kind} keeps both possible billing days when rollover is ${rolled ? "before" : "after"} expiry`, () => {
+    const firstDay = "2026-08-20";
+    const secondDay = "2026-08-21";
+    let now = new Date(`${firstDay}T23:59:59Z`);
+    const core = makeCore(() => now);
+    const opts = { ...BASE, turnId: "boundary-turn", reserveCents: 5 };
+    const admission = kind === "chat" ? core.preflight("interview", opts) : core.reserveOneShot("evaluation", opts);
+    assert.equal(admission.ok, true);
+    const usage = { input_tokens: 20_000, output_tokens: 300 };
+    const model = "claude-haiku-4-5";
+    const finish = (usage, day) => kind === "chat"
+      ? core.settle("interview", usage, admission.admissionId, { reply: "Answer" }, model, false, day)
+      : core.settleOneShot("evaluation", usage, false, model, day);
+    const full = { ...opts, reserveCents: 500 };
+    const probe = () => core.reserveOneShot("new-reservation", full);
+    const firstDaySpend = () => core._one("SELECT public_cents FROM closed_budget WHERE day=?", firstDay).public_cents;
+
+    if (rolled) {
+      now = new Date(`${secondDay}T00:00:00Z`);
+      assert.equal(probe().reason, "cap_exceeded");
+    }
+    now = new Date(`${secondDay}T00:15:00Z`);
+    core.sweepExpired();
+    assert.equal(probe().reason, "cap_exceeded");
+    assert.equal(spent(core), 5);
+    assert.equal(firstDaySpend(), 5);
+    finish(usage, undefined);
+    assert.equal(spent(core), 5);
+    assert.equal(firstDaySpend(), 5);
+
+    // Exercise corrections in both directions, including after a new chat
+    // admission has reused the expired admission's replay slot.
+    if (kind === "chat") assert.equal(core.preflight("interview", { ...opts, skipBudget: true }).ok, true);
+    const completedDay = rolled ? firstDay : secondDay;
+    assert.equal(finish(usage, completedDay).actualCents, 3);
+    assert.equal(finish(usage, completedDay).replay, true);
+    assert.equal(spent(core), rolled ? 0 : 3);
+    assert.equal(firstDaySpend(), rolled ? 3 : 0);
+  });
+}

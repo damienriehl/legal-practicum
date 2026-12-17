@@ -121,7 +121,7 @@ test('oracle leak in truncation retry fails closed after real JSON validation', 
 test('token upper bound counts serialized control characters and surrogate escapes', () => {
   const prompt = '\u0000\n"\\\ud800';
   const wire = JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 1200, messages: [{ role: 'user', content: prompt }] });
-  assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire) + 64);
+  assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire) + 1_024);
   assert.equal(debriefValidationMessage('unknown'), debriefValidationMessage(undefined));
   assert.match(debriefValidationMessage('truncated'), /output limit/);
 });

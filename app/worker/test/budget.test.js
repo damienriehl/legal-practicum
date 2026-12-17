@@ -41,8 +41,11 @@ test("worst-case reserve assumes cache creation + full output", () => {
   assert.equal(worstCaseReserveCents("claude-haiku-4-5", 50_000, 1500), 7);
 });
 
-test("Haiku reserves the long-context rate above a 90,000-token prompt bound", () => {
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 89_999, 300), 2);
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 90_000, 300), 2);
-  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 90_001, 300), 6);
+test("Haiku always reserves the higher tier while billing follows reported usage", () => {
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 40_000, 300), 3);
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 100_000, 300), 7);
+  assert.equal(worstCaseReserveCents("claude-haiku-5-5", 100_001, 300), 7);
+  assert.equal(centsForUsage("claude-haiku-5-5", {
+    input_tokens: 0, cache_creation_input_tokens: 40_000, output_tokens: 300,
+  }), 1);
 });

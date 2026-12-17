@@ -234,13 +234,28 @@ async function handleChat(request, env, ctx) {
   // BYOK: skipBudget — no spend gate, no reserve (their key, their money). Turn
   // cap, turn_id dedupe, and persona-turn counting still enforced in the DO.
   const latestPostStart = hostedLatestPostStart();
-  const pre = await stub.preflight(session.sid, {
-    personaId, pool: session.p,
-    ...up.caps, hostedDay: up.skipBudget ? undefined : session.d,
-    maxTurns: caps.maxTurns, reserveCents, inputBound, turnId, skipBudget: up.skipBudget,
-  });
+  const admissionId = crypto.randomUUID();
+  const fail = (usage, retainReserve, completedDay) => reconcileBudgetTransition(() => stub.fail(
+    session.sid, up.skipBudget ? null : usage, admissionId, personaId, up.model, retainReserve, completedDay,
+  ));
+  let pre;
+  try {
+    pre = await stub.preflight(session.sid, {
+      personaId, pool: session.p,
+      ...up.caps, hostedDay: up.skipBudget ? undefined : session.d,
+      maxTurns: caps.maxTurns, reserveCents, inputBound, turnId, admissionId, skipBudget: up.skipBudget,
+    });
+  } catch {
+    // The reservation may have committed before the admission RPC failed.
+  }
+  const admissionConfirmed = pre?.ok === true && (pre.replay === true || pre.admissionId === admissionId);
+  const admissionRefused = pre?.ok === false && typeof pre.reason === "string";
+  if (!admissionConfirmed && !admissionRefused) {
+    await fail(null, false);
+    return errorEnvelope("upstream_unavailable", "The interview service is temporarily unavailable.", 503);
+  }
 
-  if (pre.replay) return json(pre.result); // idempotent: never re-bill
+  if (pre.ok && pre.replay === true) return json(pre.result); // idempotent: never re-bill
   if (!pre.ok) {
     if (pre.reason === "turn_limit")
       return errorEnvelope("turn_limit", "This interview has reached its turn limit.", 429);
@@ -270,12 +285,9 @@ async function handleChat(request, env, ctx) {
     },
   });
 
-  const fail = (usage, retainReserve, completedDay) => reconcileBudgetTransition(() => stub.fail(
-    session.sid, up.skipBudget ? null : usage, pre.admissionId, personaId, up.model, retainReserve, completedDay,
-  ));
   const settle = async (payload, usage, retainReserve, completedDay) => {
     const settled = await reconcileBudgetTransition(() => stub.settle(
-      session.sid, up.skipBudget ? null : usage, pre.admissionId, payload, up.model, retainReserve, completedDay,
+      session.sid, up.skipBudget ? null : usage, admissionId, payload, up.model, retainReserve, completedDay,
     ));
     if (!settled?.ok) throw new Error("Chat settlement could not be confirmed.");
   };
@@ -300,6 +312,8 @@ async function handleChat(request, env, ctx) {
     }
     let terminalUsage;
     let terminalDay;
+    const stopUpstream = up.skipBudget ? null : new AbortController();
+    const terminal = up.skipBudget ? null : new AbortController();
     const transform = makeChatTransform({
       hosted: !up.skipBudget,
       provider: up.provider,
@@ -309,6 +323,7 @@ async function handleChat(request, env, ctx) {
       onAccounting: (usage, completedDay) => {
         terminalUsage = usage;
         terminalDay = completedDay;
+        terminal?.abort();
       },
       onSettle: async (payload, usage, _text, { usageComplete, completedDay }) => {
         await settle(payload, usage, !usageComplete, completedDay);
@@ -324,9 +339,11 @@ async function handleChat(request, env, ctx) {
       upstreamBody: started.upstream.body,
       transform,
       onFailure: () => fail(terminalUsage ?? null, !terminalUsage, terminalDay),
+      stopSignal: stopUpstream?.signal,
     });
     // withCors() (applied by the router) preserves this streaming body + headers.
-    return new Response(up.skipBudget ? normalized : drainHostedStream(normalized, ctx), {
+    const body = stopUpstream ? drainHostedStream(normalized, ctx, stopUpstream, terminal.signal) : normalized;
+    return new Response(body, {
       status: 200,
       headers: {
         "content-type": "text/event-stream; charset=utf-8",

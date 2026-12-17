@@ -36,14 +36,5 @@ test("input bound covers the exact serialized request in UTF-8 plus framing", ()
     system: [{ type: "text", text: "Server prompt", cache_control: { type: "ephemeral" } }],
   };
   const wire = JSON.stringify(body);
-  assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire, "utf8") + 64);
-
-  const emptySystem = JSON.stringify({ ...body, system: "" });
-  const baseBound = Buffer.byteLength(emptySystem, "utf8") + 64;
-  for (const [expectedBound, expectedCents] of [[89_999, 2], [90_000, 2], [90_001, 6]]) {
-    const request = JSON.stringify({ ...body, system: "x".repeat(expectedBound - baseBound) });
-    const bound = hostedInputTokenUpperBound(request);
-    assert.equal(bound, expectedBound);
-    assert.equal(worstCaseReserveCents(body.model, bound, body.max_tokens), expectedCents, `${bound}-token bound`);
-  }
+  assert.equal(hostedInputTokenUpperBound(wire), Buffer.byteLength(wire, "utf8") + 1_024);
 });

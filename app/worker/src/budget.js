@@ -24,7 +24,15 @@ export class BudgetCounter extends DurableObject {
 
   async _scheduleHoldExpiry() {
     const expiresAt = this.core.nextHoldExpiry();
-    if (expiresAt !== null) await this.ctx.storage.setAlarm(expiresAt);
+    if (expiresAt === null) return;
+    try {
+      await this.ctx.storage.setAlarm(expiresAt);
+    } catch {
+      // State may have moved while the write was outstanding. Retry for the
+      // earliest hold still present, and fail admission if it stays unscheduled.
+      const next = this.core.nextHoldExpiry();
+      if (next !== null) await this.ctx.storage.setAlarm(next);
+    }
   }
 
   async alarm() {
@@ -32,13 +40,20 @@ export class BudgetCounter extends DurableObject {
     await this._scheduleHoldExpiry();
   }
 
-  mint(ipHash, opts) {
-    return this.ctx.storage.transactionSync(() => this.core.mint(ipHash, opts));
+  _sweepThen(action) {
+    return this.ctx.storage.transactionSync(() => {
+      this.core.sweepExpired();
+      return action();
+    });
   }
 
-  preflight(sid, opts) {
+  mint(ipHash, opts) {
+    return this._sweepThen(() => this.core.mint(ipHash, opts));
+  }
+
+  async preflight(sid, opts) {
     const result = this.ctx.storage.transactionSync(() => this.core.preflight(sid, opts));
-    if (result.ok && !result.replay && !opts.skipBudget) this.ctx.waitUntil(this._scheduleHoldExpiry());
+    if (result.ok && !result.replay && !opts.skipBudget) await this._scheduleHoldExpiry();
     return result;
   }
 
@@ -51,16 +66,16 @@ export class BudgetCounter extends DurableObject {
   }
 
   committedTurnsForPersona(sid, personaId) {
-    return this.core.committedTurnsForPersona(sid, personaId);
+    return this._sweepThen(() => this.core.committedTurnsForPersona(sid, personaId));
   }
 
   claimAssessmentRequest(sid, maxRequests) {
-    return this.core.claimAssessmentRequest(sid, maxRequests);
+    return this._sweepThen(() => this.core.claimAssessmentRequest(sid, maxRequests));
   }
 
-  reserveOneShot(id, opts) {
+  async reserveOneShot(id, opts) {
     const result = this.ctx.storage.transactionSync(() => this.core.reserveOneShot(id, opts));
-    if (result.ok) this.ctx.waitUntil(this._scheduleHoldExpiry());
+    if (result.ok) await this._scheduleHoldExpiry();
     return result;
   }
 
