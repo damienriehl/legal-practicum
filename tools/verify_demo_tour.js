@@ -1106,6 +1106,51 @@ async function homeEntry(page, base) {
   }
 }
 
+async function commentCheckLayout(page) {
+  return page.$eval('[data-reviewer-comments]', form => {
+    const widget = form.querySelector('[data-comment-widget]');
+    const challenge = widget.querySelector('button');
+    const status = form.querySelector('[role=status]');
+    const send = form.querySelector('button[type=submit]');
+    const style = getComputedStyle(send);
+    const sendTop = send.getBoundingClientRect().top;
+    const statusBox = status.getBoundingClientRect();
+    return {
+      theme: challenge?.dataset.theme,
+      size: challenge?.dataset.size,
+      availableWidth: widget.clientWidth,
+      retryVisible: !form.querySelector('[data-comment-retry]').hidden,
+      sendOffset: sendTop - form.getBoundingClientRect().top,
+      widgetHeight: widget.getBoundingClientRect().height,
+      nameGap: statusBox.top - form.querySelector('[name=name]').getBoundingClientRect().bottom,
+      statusGap: sendTop - statusBox.bottom,
+      rowGap: parseFloat(getComputedStyle(send.parentElement).rowGap),
+      opacity: style.opacity,
+      borderStyle: style.borderTopStyle,
+      cursor: style.cursor,
+    };
+  });
+}
+
+function assertCommentChallenge(layout) {
+  assert.equal(layout.theme, 'light');
+  assert.equal(layout.size, layout.availableWidth >= 300 ? 'normal' : 'compact');
+  assert.equal(layout.retryVisible, false);
+  assert.equal(layout.opacity, '1');
+  assert.equal(layout.borderStyle, 'dashed');
+  assert.equal(layout.cursor, 'not-allowed');
+}
+
+function assertCommentCheckFailure(before, after) {
+  assert.equal(after.theme, undefined, 'the challenge was removed');
+  assert.equal(after.retryVisible, true);
+  assert.equal(after.widgetHeight, 0, 'the widget mount collapses after failure');
+  assert(after.sendOffset < before.sendOffset, 'Send moves up after the challenge fails');
+  assert(after.nameGap >= 0 && after.nameGap <= 24, 'name to failure message gap: ' + after.nameGap + ' px');
+  assert(after.statusGap >= 0 && after.statusGap <= Math.min(16, after.rowGap + 1),
+    'failure message to Send gap: ' + after.statusGap + ' px');
+}
+
 async function reviewerComments(page, base, stub) {
   const path = '/platform/demo/faculty/oral-exercise/index.html';
   const region = '#tour-comments';
@@ -1127,6 +1172,7 @@ async function reviewerComments(page, base, stub) {
   assert.equal(await page.$eval(send, el => el.disabled), true);
   await page.waitForSelector(status, {visible: true});
   await widget();
+  assertCommentChallenge(await commentCheckLayout(page));
   assert.equal(stub.loads, 1);
   assert.equal(stub.requests, 0);
   assert(await page.$eval('[data-comment-widget]', el => !el.closest('[aria-hidden=true]')));
@@ -1172,10 +1218,12 @@ async function reviewerComments(page, base, stub) {
   assert.equal(await page.$eval(text, el => el.value), draft);
   assert.equal(await page.$eval(status, el => document.activeElement === el), true);
   await page.click('[data-comment-retry]');
-  await widget();
+  await notice('Complete the check above to send.');
+  const liveCheck = await commentCheckLayout(page);
+  assertCommentChallenge(liveCheck);
   await page.evaluate(() => window.failCommentCheck());
   await notice('The human check failed. Try again.');
-  await assertCommentFailureSpacing(page);
+  assertCommentCheckFailure(liveCheck, await commentCheckLayout(page));
   assert.equal(await page.$eval(text, el => el.value), draft);
   assert.equal(await page.$eval('[data-comment-retry]', el => document.activeElement === el), true);
   await page.click('[data-comment-retry]');
@@ -1221,18 +1269,6 @@ async function reviewerComments(page, base, stub) {
   assert.equal(await page.$eval(text, el => document.activeElement === el), true);
 }
 
-async function assertCommentFailureSpacing(page) {
-  const gaps = await page.$eval('[data-reviewer-comments]', form => {
-    const rect = selector => form.querySelector(selector).getBoundingClientRect();
-    const name = rect('[name=name]');
-    const status = rect('[role=status]');
-    const send = rect('button[type=submit]');
-    return [status.top - name.bottom, send.top - status.bottom];
-  });
-  assert(gaps[0] >= 0 && gaps[0] <= 24, 'name to failure message gap: ' + gaps[0] + ' px');
-  assert(gaps[1] >= 0 && gaps[1] <= 16, 'failure message to Send gap: ' + gaps[1] + ' px');
-}
-
 async function reviewerCommentsKeyboard(page, base, stub) {
   await page.setViewport({width: 1280, height: 800});
   await go(page, base + '/platform/demo/faculty/grade-submission/index.html');
@@ -1251,8 +1287,12 @@ async function reviewerCommentsKeyboard(page, base, stub) {
   const check = widget + ' button';
   const retry = '[data-comment-retry]';
   await page.waitForSelector(check, {visible: true});
+  await page.waitForFunction(() => document.querySelector('#tour-comments [role=status]').textContent ===
+    'Complete the check above to send.');
+  const liveCheck = await commentCheckLayout(page);
+  assertCommentChallenge(liveCheck);
   await page.evaluate(() => window.expireCommentCheck());
-  await assertCommentFailureSpacing(page);
+  assertCommentCheckFailure(liveCheck, await commentCheckLayout(page));
   assert(await page.$eval('#tour-comments textarea', el => document.activeElement === el));
   await tabTo(retry);
   await page.keyboard.press('Enter');
@@ -1296,27 +1336,43 @@ async function reviewerCommentsWithoutScripts(page, base) {
 }
 
 function commentTurnstileStub() {
+  const script = document.currentScript;
+  const asyncScript = script.async || script.defer;
+  const onload = new URL(script.src).searchParams.get('onload');
   let challenge;
   window.turnstile = {
     render(container, callbacks) {
       if (callbacks.action !== 'reviewer_comment') throw Error('Missing reviewer comment action');
-      challenge = document.createElement('button');
-      challenge.type = 'button';
-      challenge.textContent = 'Verify';
+      const button = document.createElement('button');
+      challenge = button;
+      button.type = 'button';
+      button.textContent = 'Verify';
+      button.dataset.theme = callbacks.theme;
+      button.dataset.size = callbacks.size;
+      const compact = callbacks.size === 'compact';
+      button.style.cssText = compact ? 'width:150px;height:140px' : 'width:300px;height:65px';
       // Simulate a check that leaves its reserved mount height behind on removal.
-      container.style.minHeight = '140px';
-      container.append(challenge);
+      container.style.minHeight = compact ? '140px' : '65px';
+      container.append(button);
       window.finishCommentCheck = async () => {
         callbacks['after-interactive-callback']();
         callbacks.callback(await window.issueCommentVerification());
+        button.hidden = true;
       };
-      challenge.addEventListener('click', window.finishCommentCheck);
+      button.addEventListener('click', window.finishCommentCheck);
       window.failCommentCheck = () => callbacks['error-callback']();
       window.expireCommentCheck = () => callbacks['expired-callback']();
       setTimeout(() => callbacks['before-interactive-callback'](), 0);
       return 'fixture-widget';
     },
-    ready(callback) { callback(); },
+    ready(callback) {
+      if (asyncScript) {
+        const error = new Error('Remove async/defer from the Turnstile api.js script tag before using turnstile.ready()');
+        error.name = 'TurnstileError';
+        throw error;
+      }
+      callback();
+    },
     remove() {
       challenge.remove();
       delete window.finishCommentCheck;
@@ -1324,6 +1380,7 @@ function commentTurnstileStub() {
       delete window.expireCommentCheck;
     },
   };
+  if (onload) window[onload]?.();
 }
 
 const tryOpen = '[data-try-open]';
@@ -2046,7 +2103,11 @@ async function run() {
   return failures ? 1 : 0;
 }
 
-run().then((code) => { process.exitCode = code; }).catch((error) => {
-  console.error('DEMO TOUR ERROR:', error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  run().then((code) => { process.exitCode = code; }).catch((error) => {
+    console.error('DEMO TOUR ERROR:', error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = {commentTurnstileStub};

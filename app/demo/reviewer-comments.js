@@ -35,25 +35,38 @@
   }
 
   function loadTurnstile() {
-    if (window.turnstile) return Promise.resolve();
+    if (typeof window.turnstile?.render === 'function') return Promise.resolve();
     loader ??= new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      const timeout = setTimeout(failed, 8000);
-      function failed() {
+      const onload = 'onloadReviewerCommentTurnstile' + attempt;
+      const timeout = setTimeout(() => failed(new Error('Turnstile load timed out')), 8000);
+      function cleanup() {
         clearTimeout(timeout);
-        script.remove();
-        reject();
+        delete window[onload];
+        script.onerror = null;
       }
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.onload = () => {
-        if (!window.turnstile) return failed();
-        window.turnstile.ready(() => {
-          clearTimeout(timeout);
-          resolve();
-        });
-      };
-      script.onerror = failed;
-      document.head.append(script);
+      function failed(error) {
+        cleanup();
+        script.remove();
+        reject(error);
+      }
+      try {
+        window[onload] = () => {
+          try {
+            if (typeof window.turnstile?.render !== 'function') throw new Error('Turnstile render unavailable');
+            cleanup();
+            resolve();
+          } catch (error) {
+            failed(error);
+          }
+        };
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=' + onload;
+        script.async = true;
+        script.onerror = () => failed(new Error('Turnstile script failed to load'));
+        document.head.append(script);
+      } catch (error) {
+        failed(error);
+      }
     }).catch((error) => {
       loader = null;
       throw error;
@@ -66,6 +79,7 @@
     attempt++;
     token = '';
     container.hidden = true;
+    delete container.dataset.commentWidgetSize;
     if (widget !== null) {
       window.turnstile.remove(widget);
       widget = null;
@@ -90,9 +104,13 @@
     if (phase !== 'idle' && phase !== 'failed') return;
     phase = 'checking';
     const current = ++attempt;
-    announce('checking');
+    container.hidden = false;
+    announce('checking', document.activeElement === retry ? container : null);
+    retry.hidden = true;
     try {
       await loadTurnstile();
+      // Use chat's default size where it fits inside the comment card.
+      const size = container.clientWidth >= 300 ? 'normal' : 'compact';
       const onFailure = () => {
         if (attempt === current) checkFailed();
         return true;
@@ -102,12 +120,12 @@
         if (attempt === current && phase === 'checking') timer = setTimeout(onFailure, 8000);
       }
       armTimer();
-      container.hidden = false;
       widget = window.turnstile.render(container, {
         sitekey: form.dataset.commentSitekey,
         action: 'reviewer_comment',
         appearance: 'interaction-only',
-        size: 'compact',
+        theme: 'light',
+        size,
         'response-field': false,
         retry: 'never',
         'refresh-expired': 'manual',
@@ -115,7 +133,8 @@
         'before-interactive-callback': () => {
           if (attempt !== current || phase !== 'checking') return;
           clearTimeout(timer);
-          announce('interactive', document.activeElement === retry ? container : null);
+          container.dataset.commentWidgetSize = size;
+          announce('interactive');
         },
         'after-interactive-callback': armTimer,
         'error-callback': onFailure,
@@ -127,8 +146,7 @@
           token = value;
           phase = 'ready';
           send.disabled = false;
-          if (document.activeElement === retry || container.contains(document.activeElement)) send.focus();
-          retry.hidden = true;
+          if (container.contains(document.activeElement)) send.focus();
           announce(null);
         },
       });
