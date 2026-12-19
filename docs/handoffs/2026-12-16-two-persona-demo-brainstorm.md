@@ -14,6 +14,9 @@ The project owner reviewed the course team’s December correspondence and the D
 
 ## Next step
 
+- **Refreshed 2026-12-19.** State unchanged since the PR3 release record merged: PRs #143 through #147 are on `main`; DEV and the Worker run `06ce8ee4`; production's site still serves the PR2 build; no AI key is stored. Still open: the one human `[test]` comment on DEV that gates the production release, and a re-walk of PR #146's four fixes on DEV.
+- **Learnings not yet captured.** No `docs/solutions/` entry exists for PR2 or PR3. Three are worth writing with `ce-compound`: a gate stub that tolerated a call the real bot-check provider rejects (the form failed for every visitor while the gate passed; see PR #144); browser scenarios written by workers that cannot launch a browser first meet the code on the host, so each round needs a browser-capable pass; a tour copy change moves the build stamp and leaves the generated persona bundle stale, failing bundle parity (see PR #146).
+
 - **In progress (2026-12-17).** The DEV walk found four Try defects. PR #146 fixed them (`main` = `06ce8ee4`), and DEV and the Worker run that build. No DEV re-walk has run on it. The DEV comment form loads the human check. A person still needs to send a test comment and read it in the inbox.
 
 1. Re-walk the four fixed Try defects on DEV (PR #146 is merged). [PR3 release record](../uat/2026-12-17-demo-pr3/README.md)
