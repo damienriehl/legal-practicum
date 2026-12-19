@@ -5,6 +5,7 @@ tags: [verification, silent-pass, adversarial-review, test-quality, catch-rate, 
 module: editor
 symptom: "Gates reported PASS and a checker reported a clean corpus while the properties they claimed to prove were untested or unmeasurable"
 root_cause: "Every one asserted the ABSENCE of a bad signal without ever proving the check could produce one"
+last_updated: 2026-12-19
 related: [docs/plans/2026-07-28-002-feat-word-like-practicum-editing-plan.md, docs/solutions/editor/2026-07-28-durable-block-identity.md]
 ---
 
@@ -67,6 +68,39 @@ not "consistent", and names `--since` as the mode with real catch power.
 An honest weak check is useful. A weak check that looks strong is a liability
 — it is the mechanism by which "we have a consistency checker" becomes a
 reason not to look.
+
+## A fifth, in December: a stub more forgiving than the real script
+
+The tour's reviewer-comment form passed its browser scenario 36 of 36 and
+failed for every real visitor (fixed in PR #144). The form injected the
+bot-check script asynchronously and then called `turnstile.ready()`. The
+provider rejects that call on an async-injected script and throws. The
+form's loader never settled, and eight seconds later the visitor read "The
+human check failed."
+
+The scenario could not see it. Its stand-in for the provider's script
+accepted `ready()` under any conditions. The stub modeled the provider's
+happy path and none of its refusals, so the scenario proved the form worked
+against a provider that does not exist.
+
+A headed walk of the deployed DEV site, with nothing stubbed, caught it on
+the first attempt.
+
+What changed:
+
+- The stub in `tools/verify_demo_tour.js` now reads the injected script
+  tag's real `async` and `defer` flags and throws the provider's own error
+  when `ready()` is misused. The old form code fails the scenario; the
+  fixed code passes.
+- The same rule now covers the tour's Worker stubs: they reject a wrong
+  method, a wrong origin, and a reused token, as the real endpoints do.
+
+The rule this adds to the list above: **a stub of someone else's code is a
+claim about how that code behaves.** Give it the refusals you know the real
+thing makes, and prove the scenario can fail by running it against the
+misuse. Where you cannot know the refusals, the stubbed scenario proves
+only your side of the contract, and one unstubbed walk of the deployed
+page has to prove the rest.
 
 ## How these were found
 
