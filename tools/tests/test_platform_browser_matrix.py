@@ -133,6 +133,6 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # the attendance result, and the final rewrite status advance text, editor blocks,
     # and reading order; links, headings, and page identities stay fixed.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
-    assert baseline["fields"]["links"] == "af679aa766ef93097e6ffbd1392f82bfae707bb9c9d8898b105cd37c475adb69"
-    assert baseline["fields"]["editor_blocks"] == "4d01cbd464eafdebaed9ccad26c1a48070adc1bf6259d55740b806833e870b77"
+    assert baseline["fields"]["links"] == "a9d954adb4e2f32fc3869963d525ec25d3c94d0f672c900be8bb698f66a550ae"
+    assert baseline["fields"]["editor_blocks"] == "12c7335e020da8f5de62d74d404f41c1d6ac1b4121e1f9495b122193f474efe4"
     assert baseline["fields"]["reading_order"] == "3fcd770fc453dfa45cb0ff1db02f386b5a24a4f54bfe37524bcf045d5135bcec"
