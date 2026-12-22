@@ -28,3 +28,9 @@ Every page, license notice, and README credit ends "Abby Breit, Executive Editor
 | D4 | Leave published Git history alone. | Rewriting a public default branch breaks clones and links. Earlier commits keep the earlier byline. | None needed. |
 | D5 | Keep the reason for the change out of public records. | It concerns a contributor, and readers do not need it. | None needed. |
 | D6 | Use the pre-user production lane. | It is the documented procedure; `deploy/deploy-prod.sh` stays disabled. | Restore the previous Worker version and Pages deployment named in `docs/uat/pre-user-prod-deploys.md`. |
+| D7 | Release a byline-only hotfix to production, built on `7f354048`. | `main` also holds demo-tour pages whose release waits for a human test comment. | Restore Pages deployment `ee72879e-8c84-4bbf-b77c-52189399118c`. |
+| D8 | Redeploy the shared `sonsteng-chat` Worker from `main`; leave the production Worker alone. | The shared Worker's editor map quoted the earlier byline. The production Worker has no byline text. | `npx wrangler@4 versions deploy 9a39f59b-e8d4-44a8-a3ef-7f9ac6d3ccc1@100 --yes` from `app/worker/`. |
+
+## Outcome record
+
+Shipped 2026-12-21 through PR #150. `docs/uat/pre-user-prod-deploys.md` holds the deploy record. The next full production release from `main` already includes this byline, so the hotfix branch needs no merge.

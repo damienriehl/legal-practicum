@@ -161,3 +161,14 @@ Pages provenance: 200 + 7f354048e8126bdfb0740cad0f4606b27c48bf2e on /, /platform
 DEV/production parity: SAME except build stamp on seven pages (planner, oral, grading, a Faculty tour step, a Student tour step, /platform/, /)
 Operator: Claude (agent session) for the owner, under the standing deploy authorization and the 2026-09-02 pre-user lane
 Validation: full preflight 28/28 on each PR's head; headed walkthroughs on DEV (twice) and production recorded in docs/uat/2026-12-16-demo-pr2/; production walk found the release header on 146 of 146 page responses
+
+Date (UTC): 2026-12-22
+Candidate SHA: 0068fb14a6dda2a6b0727301c0b51a05d4612e4d (branch `release/2026-12-21-byline`: PR #150's byline applied to 7f354048, the build production served). This departs from the "HEAD equals origin/main" precondition on purpose: `main` also holds the demo tour's comment form and Try mode, whose site release waits for one human test comment on DEV.
+Previous Worker version / Pages deployment: f7e90558-fb58-488d-94c0-13cfaf5ff4c0 / ee72879e-8c84-4bbf-b77c-52189399118c (7f35404)
+New Worker version / Pages deployment: production Worker unchanged / 0ae93943-07ca-41fb-9da5-ee4efcf3ff2e
+Shared Worker (`sonsteng-chat`): 9a39f59b-e8d4-44a8-a3ef-7f9ac6d3ccc1 -> 73e09243-a4c2-437c-91db-971cbe570fe8, built from `main` at 52f619bc to refresh the editor map; no Worker source changed
+Worker provenance: 204 + 7f354048e8126bdfb0740cad0f4606b27c48bf2e (unchanged)
+Pages provenance: 200 + 0068fb14a6dda2a6b0727301c0b51a05d4612e4d on seven pages; one served the previous build for a few minutes, then matched
+DEV/production parity: not compared; DEV runs `main`, which holds unreleased demo work. All 104 production HTML pages return 200 without the earlier credit.
+Operator: Claude (agent session) for the owner, under the standing deploy authorization and the 2026-09-02 pre-user lane
+Validation: full preflight 28/28 on the candidate; 98 changed site files differ from 7f354048 only in the byline and build stamps
