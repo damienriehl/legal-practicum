@@ -137,7 +137,8 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # Try stories, checks, and recovery notices add editable copy and advance reading order.
     # The interview and feedback recovery copy adds editor blocks on those two pages.
     # The local Try story names links as well as controls, changing that editor block on ten steps.
+    # The byline removal changes the home link label and its editable source text.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
-    assert baseline["fields"]["links"] == "4d542056c114d2e63de01262f933491f53dd12efb2698906546b0cfdc8a2e2a5"
-    assert baseline["fields"]["editor_blocks"] == "5bbc460441d371ce89a30ab23ee1ac7b522366d6b24f7624075bb6d18e7b17b6"
+    assert baseline["fields"]["links"] == "391495fc4e16c2cafd643f492fd4b7e56ac0e92af86e03f30facfc55e4b13d32"
+    assert baseline["fields"]["editor_blocks"] == "2b7a6575714c38c7aa97b2497af7b4b4d6fd653a1c858f7989658f09220103f8"
     assert baseline["fields"]["reading_order"] == "46a37b64fbe1188daaa3c9172aebd0aefe233991fc938ec61a7cb2689190ebb9"
