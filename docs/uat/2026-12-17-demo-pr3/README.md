@@ -9,7 +9,7 @@ PR #143 adds reviewer comments to all 14 tour steps. PR #144 fixes the comment f
 - **PR #143.** Reviewer comments. Merged as `e885d7ce` from head `a8f9dff5`.
 - **PR #144.** Comment-form bot-check fix. Merged as `8c318eae` from head `e23e9b6b`.
 - **PR #145.** Spend cap, key safety, and Try mode. Merged as `45feffd2` from head `7f37ce26`.
-- **PR #146.** DEV-walk fixes for Try. Merged as `06ce8ee4` from head `d2d90f6d`. The full preflight on that head exited 0 with 28 passed, 0 failed, 0 skipped: Python tests 3,249 passed and 2 skipped, tour browser check 61 of 61, interview and critique matrix 31 of 31, layout 428 of 428, editor client 139 of 139, accessibility 0 FAIL. The first run on `608594e5` failed bundle parity because the copy change left the generated persona bundle stale; `d2d90f6d` regenerates it. DEV and the Worker were redeployed from `06ce8ee4` (Worker version `c34ff6ca-6419-4635-afc9-95a8b76b023e`). No DEV re-walk has run on this build.
+- **PR #146.** DEV-walk fixes for Try. Merged as `06ce8ee4` from head `d2d90f6d`. The full preflight on that head exited 0 with 28 passed, 0 failed, 0 skipped: Python tests 3,249 passed and 2 skipped, tour browser check 61 of 61, interview and critique matrix 31 of 31, layout 428 of 428, editor client 139 of 139, accessibility 0 FAIL. The first run on `608594e5` failed bundle parity because the copy change left the generated persona bundle stale; `d2d90f6d` regenerates it. DEV and the Worker were redeployed from `06ce8ee4` (Worker version `c34ff6ca-6419-4635-afc9-95a8b76b023e`). The DEV re-walk passed by 2026-12-24. See Walk 4.
 
 ## Gates
 
@@ -43,11 +43,13 @@ Codex ran adversarial reviews. Every blocking finding got a test that failed bef
 
 ## Walkthroughs
 
-The three DEV walks used headed Chromium at 1280×800 and 390×844. They used the deployed site and services.
+Walks 1–3 used headed Chromium at 1280×800 and 390×844. Walk 4 used headless Chromium at the same sizes. All four used the deployed site and services.
 
 - **Walk 1, comment form.** The first check always failed after eight seconds. The script called the provider’s ready hook on an asynchronously injected script. PR #144 fixed the loader. The browser gate’s stub now throws the same error as the provider.
 - **Walk 2, comment form.** The loader produced no script error. The light-theme challenge appeared in about two seconds, and Retry stayed hidden while a challenge was open. The automated browser could not pass the interactive check. No comment completed the trip from the DEV form to the editor inbox. A person must send one DEV comment prefixed `[test]` and read it on the editing site’s Reviewer comments page before production release.
 - **Walk 3, whole tour with Try.** All 14 steps landed at the top at both sizes. Try appeared on exactly 10 steps and stayed hidden on interview, feedback, rewrite, and class standing. Interview and feedback made one status read each and minted no session. Try, reload, browser Back, and “Back to the tour” worked on hours-record, grade-submission, and oral-exercise. At 390 px, 14 Watch and 10 Try states had no sideways scroll. The console logged one error, a 404 for `/favicon.ico`.
+
+- **Walk 4, re-walk after PR #146 (recorded 2026-12-24).** All four fixes below passed at both sizes, with no page errors. With the human check deliberately blocked, the comment form kept the draft, showed Retry, disabled Send, and had no sideways scroll. The comments endpoint answered preflight with 204 for the DEV and production origins and 403 for an unrelated origin. It refused posts without a check token (403 `turnstile_failed`) and blank text (400). This walk did not test passing the human check, saving a comment, or its arrival in the editor inbox. No screenshots were kept.
 
 Walk 3 found four defects. PR #146 fixes them:
 
@@ -119,7 +121,7 @@ There are 36 JPEGs. The desktop Watch set covers all 14 steps. The browser-gate 
 
 > **To be completed by the release session**
 >
-> - DEV test comment and editor inbox confirmation — pending.
+> - DEV test comment and editor inbox confirmation — pending. Walk 4 covered everything short of the human check.
 > - Production release date, source commit, previous and new Worker and Pages deployment IDs, and provenance checks — pending.
 > - Production walk results and screenshots at both sizes — pending.
 
