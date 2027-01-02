@@ -2165,15 +2165,18 @@ async function guideWalk(page, base, viewport, mode) {
       assert.equal(new URL(page.url()).pathname, stepPath(persona, step));
       assert.equal(await page.$eval('[data-guide-label]', (el) => el.innerText), 'Demo');
       const panels = Object.values(DEMO_COPY.guide.steps[persona][step]);
-      assert(await page.$eval('[data-guide-back]', (el) => el.disabled));
       for (const [n, panel] of panels.entries()) {
         await assertGuideLayout(page);
+        assert.equal(await page.$eval('[data-guide-back]', (el) => !el.getClientRects().length), n === 0);
+        if (n > 0) assert(await page.$eval('[data-guide-back]', (el) => !el.disabled));
         assert.equal(await page.$eval(GUIDE, (el) => document.getElementById(
           el.getAttribute('aria-labelledby')).textContent), panel.heading);
         assert.equal(await page.$eval('[data-guide-place]', (el) => el.innerText), `${n + 1} of ${panels.length}`);
         if (!i && n === 1) {
           await page.click('[data-guide-back]');
           assert.equal(await page.$eval('[data-guide-place]', (el) => el.innerText), `1 of ${panels.length}`);
+          assert(await page.$eval('[data-guide-back]', (el) => el.hidden && !el.getClientRects().length));
+          await assertGuideLayout(page);
           await page.click('[data-guide-next]');
         }
         if (n + 1 < panels.length) await page.click('[data-guide-next]');
@@ -2292,35 +2295,41 @@ async function guideFrameTarget(page, base, viewport) {
   await frame.waitForSelector(play + ':not(:disabled)', {visible: true});
   await targetMatches();
 
-  async function growAboveTarget() {
-    await page.evaluate(() => {
+  async function growAboveTarget(height) {
+    await page.evaluate((height) => {
       const doc = document.querySelector('.demo-screen').contentDocument;
       // Give the guide sole responsibility for recovering from this late reflow.
       document.documentElement.style.overflowAnchor = 'none';
       doc.documentElement.style.overflowAnchor = 'none';
       const spacer = doc.createElement('div');
-      spacer.style.height = `${2 * innerHeight}px`;
+      spacer.style.height = `${height ?? 2 * innerHeight}px`;
       doc.querySelector('.sample-banner').before(spacer);
-    });
+    }, height ?? null);
   }
 
-  const docked = viewport.width < 900;
-  if (docked) {
-    const initialScroll = await page.evaluate(() => scrollY);
-    await growAboveTarget();
-    await targetMatches();
-    assert(await page.evaluate((initial) => scrollY > initial + innerHeight, initialScroll),
-      'the dock should reveal the same target after late frame growth');
-  }
+  await page.$eval('.masthead', (header) => { header.style.position = 'sticky'; });
+  const initialScroll = await page.evaluate(() => scrollY);
+  await growAboveTarget();
+  await targetMatches();
+  assert(await page.evaluate((initial) => scrollY > initial + innerHeight, initialScroll),
+    'the guide should reveal the same target after late frame growth');
+  assert(await page.$eval('[data-guide-highlight]', (marker) => {
+    const headerBottom = document.querySelector('.masthead').getBoundingClientRect().bottom;
+    return Math.abs(marker.getBoundingClientRect().top - headerBottom - 24) <= 1;
+  }), 'the target should sit 24px below the sticky masthead');
+  const alignedScroll = await page.evaluate(() => scrollY);
+  await growAboveTarget(16);
+  await targetMatches();
+  assert.equal(await page.evaluate(() => scrollY), alignedScroll,
+    'a target still in the top third should leave the page in place');
+
   await frame.click(play);
   assert.equal(await frame.$eval(play, (el) => el.textContent), 'Pause');
-  if (docked) {
-    const visitorScroll = await page.evaluate(() => scrollY);
-    await growAboveTarget();
-    await page.waitForSelector('[data-guide-highlight]', {hidden: true});
-    assert.equal(await page.evaluate(() => scrollY), visitorScroll,
-      'late frame growth should respect the visitor’s scroll position after a click');
-  }
+  const visitorScroll = await page.evaluate(() => scrollY);
+  await growAboveTarget();
+  await page.waitForSelector('[data-guide-highlight]', {hidden: true});
+  assert.equal(await page.evaluate(() => scrollY), visitorScroll,
+    'late frame growth should respect the visitor’s scroll position after a click');
   await page.keyboard.press('Escape');
   assert(await page.$eval(GUIDE, (el) => el.hidden));
 }

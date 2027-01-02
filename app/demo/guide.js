@@ -89,10 +89,10 @@
     });
   }
 
-  function scrollDelta(target, availableHeight) {
-    const bottom = availableHeight - gap;
-    if (target.top < gap || target.bottom - target.top > bottom - gap) return target.top - gap;
-    return Math.max(0, target.bottom - bottom);
+  function scrollDelta(target, availableBottom, availableTop = 0) {
+    const topThird = Math.max(0, availableBottom - availableTop) / 3;
+    if (target.top >= availableTop && target.top <= availableTop + topThird) return 0;
+    return target.top - (availableTop + Math.min(24, topThird));
   }
 
   if (typeof module === 'object' && module.exports) {
@@ -106,6 +106,7 @@
       document.documentElement.classList.contains('has-editor-banner')) return;
 
   const root = document.documentElement;
+  const masthead = document.querySelector('.masthead');
   const heading = document.getElementById('tour-heading');
   const reopen = document.querySelector('[data-guide-open]');
   const highlight = document.querySelector('[data-guide-highlight]');
@@ -151,7 +152,10 @@
     const available = wide.matches ? viewport.height : dialog.getBoundingClientRect().top;
     let target = anchor();
     if (reveal && followTarget) {
-      const delta = scrollDelta(target, available);
+      const header = masthead && getComputedStyle(masthead);
+      const top = header && (header.position === 'sticky' || header.position === 'fixed') &&
+        header.top !== 'auto' ? masthead.offsetHeight + parseFloat(header.top) : 0;
+      const delta = scrollDelta(target, available, top);
       if (Math.abs(delta) >= 1) {
         window.scrollBy({top: delta, behavior: 'instant'});
         target = anchor();
@@ -192,7 +196,7 @@
     welcome.hidden = !intro;
     controls.hidden = intro;
     panels.forEach((panel, i) => { panel.hidden = intro || i !== index; });
-    back.disabled = index === 0;
+    back.hidden = index === 0;
     next.hidden = index === panels.length - 1;
     advance.hidden = !next.hidden;
     place.textContent = placeCopy.replace('{current}', index + 1).replace('{total}', panels.length);
@@ -255,8 +259,11 @@
 
   // A focused control below the phone dock must be reachable via Tab as well as by scrolling.
   function revealFocus(box) {
-    if (view && !wide.matches && box.bottom > dialog.getBoundingClientRect().top) {
-      window.scrollBy({top: scrollDelta(box, dialog.getBoundingClientRect().top), behavior: 'instant'});
+    if (!view || wide.matches) return;
+    const dockTop = dialog.getBoundingClientRect().top;
+    if (box.bottom > dockTop) {
+      const delta = Math.min(box.top - gap, box.bottom - dockTop + gap);
+      window.scrollBy({top: delta, behavior: 'instant'});
     }
   }
 

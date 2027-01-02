@@ -728,12 +728,6 @@
   text-transform: none;
 }
 
-.demo-guide .btn:disabled {
-  color: var(--ink-soft);
-  background: var(--paper-3);
-  cursor: default;
-}
-
 .demo-guide :is(h2:focus, .btn:focus-visible),
 .demo-controls [data-guide-open]:focus-visible {
   outline: var(--rule-bold) solid var(--claret-strong);

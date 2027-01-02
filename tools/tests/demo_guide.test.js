@@ -65,9 +65,16 @@ test('a frame target is translated into parent coordinates and clipped to the fr
   assert.equal(frameBox(frame, {left: 800, top: 100, right: 900, bottom: 160}), null);
 });
 
-test('docked placement scrolls targets into the space above the guide', () => {
-  assert.equal(scrollDelta({top: 900, bottom: 950}, 500), 462);
-  assert.equal(scrollDelta({top: -40, bottom: 50}, 500), -52);
-  assert.equal(scrollDelta({top: 80, bottom: 950}, 500), 68);
-  assert.equal(scrollDelta({top: 40, bottom: 90}, 500), 0);
+test('phone and wide layouts reveal content below the target', () => {
+  assert.equal(scrollDelta({top: 440, bottom: 470}, 500), 416);
+  assert.equal(scrollDelta({top: 520, bottom: 550}, 900), 496);
+  assert.equal(scrollDelta({top: -40, bottom: 50}, 500), -64);
+});
+
+test('targets align below a sticky header and stay put in the top third of the free space', () => {
+  assert.equal(scrollDelta({top: 40, bottom: 90}, 500, 80), -64);
+  assert.equal(scrollDelta({top: 230, bottom: 260}, 500, 80), 126);
+  assert.equal(scrollDelta({top: 220, bottom: 240}, 500, 80), 0);
+  assert.equal(scrollDelta({top: 80, bottom: 950}, 500), 0);
+  assert.equal(scrollDelta({top: 120, bottom: 150}, 110, 80), 30);
 });
