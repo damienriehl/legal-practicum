@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sys
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
 import pytest
 
@@ -98,12 +99,69 @@ class Navigations(HTMLParser):
 
 
 @pytest.fixture(scope="module")
-def built_tour():
-    tmp, site_out, bundle = build_fresh_site("demo-tour-")
+def built_tour_with_editor_markup():
+    import build_site
+
+    markup = {}
+    build_editor_map = build_site.build_editor_map
+
+    def capture(*args, **kwargs):
+        # The published pages have their source annotations stripped.
+        root = Path(build_site.OUT) / "demo"
+        for file in root.glob("*/*/index.html"):
+            markup[file.relative_to(root).as_posix()] = file.read_text(encoding="utf-8")
+        return build_editor_map(*args, **kwargs)
+
+    with patch.object(build_site, "build_editor_map", capture):
+        tmp, site_out, bundle = build_fresh_site("demo-tour-")
     try:
-        yield Path(site_out), bundle
+        yield Path(site_out), bundle, markup
     finally:
         shutil.rmtree(tmp)
+
+
+@pytest.fixture(scope="module")
+def built_tour(built_tour_with_editor_markup):
+    site, bundle, _ = built_tour_with_editor_markup
+    return site, bundle
+
+
+@pytest.mark.parametrize("step_page", [
+    f"{persona}/{step}/index.html" for persona, steps in PATHS.items() for step in steps
+])
+def test_guide_appends_candidates_without_shifting_existing_editor_positions(
+        built_tour_with_editor_markup, step_page):
+    from build_site import _BlockWalker
+
+    _, bundle, markup = built_tour_with_editor_markup
+    page = markup[step_page]
+    dialog = re.search(
+        r'<div [^>]*\bdata-guide(?=[\s>]).*?'
+        r'<div [^>]*\bdata-guide-highlight(?=[\s>])[^>]*></div>', page, re.S)
+    assert dialog is not None
+    without_guide = page[:dialog.start()] + page[dialog.end():]
+    without_guide, removed = re.subn(
+        r'<(?P<tag>\w+)\b[^>]*\bdata-guide-(?:label|open)(?=[\s>])[^>]*>[^<]*</(?P=tag)>',
+        '', without_guide)
+    assert removed == 2
+
+    def candidates(html):
+        walker = _BlockWalker()
+        walker.feed(html)
+        return walker.candidates
+
+    existing = candidates(without_guide)
+    new = candidates("<main>" + dialog.group() + "</main>")
+    assert new and candidates(page) == existing + new
+    assert page.index('class="demo-after"') < dialog.start() < page.index("</main>")
+    blocks = bundle["pages"]["demo/" + step_page]
+    assert [(block["index"], block["source_ref"]) for block in blocks
+            if block["index"] < len(existing)] == [
+        (index, candidate["ebsrc"]) for index, candidate in enumerate(existing)
+        if candidate["ebsrc"]
+    ]
+    assert all(block["source_ref"].startswith("data/copy/demo.json#guide.")
+               for block in blocks if block["index"] >= len(existing))
 
 
 def test_tour_has_one_entry_and_fourteen_independent_step_pages(built_tour):
@@ -306,7 +364,8 @@ def test_demo_copy_has_no_unused_leaves(built_tour):
     card_slots = {"score", "competent", "developing", "rewrite_open", "rewrite_closed",
                   "evidence", "feedback"}
     feedback = {"screens.assessment"} | {"assessment." + key for key in assessment_slots | card_slots}
-    assert set(leaves(copy)) == mapped | attribute_labels | feedback
+    locked = {"guide.label", "guide.reopen"}
+    assert set(leaves(copy)) == mapped | attribute_labels | feedback | locked
 
 
 def test_watch_frames_have_script_free_chrome_targets_and_sample_queries(built_tour):
@@ -514,11 +573,15 @@ def test_guide_copy_and_navigation_cover_every_tour_step(built_tour):
             tags = Tags(site / page).tags
             assert [s["src"].split("/")[-1] for s in tags["script"] if "src" in s
                     and s["src"].split("/")[-1] in ("tour.js", "guide.js")] == ["tour.js", "guide.js"]
-            assert any("data-guide-open" in b and "hidden" in b for b in tags["button"])
+            reopen, = [b for b in tags["button"] if "data-guide-open" in b]
+            assert "hidden" in reopen and "data-eb-locked" in reopen
+            assert reopen["data-eb-origin"] == "data/copy/demo.json#guide.reopen"
             assert any("data-guide" in d and "hidden" in d for d in tags["div"])
             links = {a["data-tour-link"]: a["href"] for a in tags["a"] if "data-tour-link" in a}
             assert [a["href"] for a in tags["a"] if "data-guide-advance" in a] == [links["next"]]
-            assert sum("data-guide-label" in p and "hidden" not in p for p in tags["p"]) == 1
+            label, = [d for d in tags["div"] if "data-guide-label" in d]
+            assert "hidden" not in label and "data-eb-locked" in label
+            assert label["data-eb-origin"] == "data/copy/demo.json#guide.label"
             blocks = {b["json_path"]: b["original_text"] for b in bundle["pages"][page]
                       if b["source_ref"].startswith("data/copy/demo.json#guide.")}
             for group in ("welcome", "controls"):

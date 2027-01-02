@@ -559,6 +559,12 @@ async function openEditableSample(frame) {
   return address.href;
 }
 
+async function suppressGuideOnArrival(page) {
+  await page.evaluateOnNewDocument(() => {
+    if (window === window.top) sessionStorage.setItem('sonsteng.demo-guide.v1', 'closed');
+  });
+}
+
 async function sampleRecordIsolated(page, base) {
   const storageName = 'sonsteng.practice-record.v1';
   const sample = require('../data/demo/halvard-sample.json').practice_record;
@@ -569,6 +575,8 @@ async function sampleRecordIsolated(page, base) {
   await page.evaluate((storageName, bytes) => localStorage.setItem(storageName, bytes), storageName, raw);
   const visit = await page.browserContext().newPage();
   try {
+    // A fresh tab has its own guide choice. Keep the dock off the import controls.
+    await suppressGuideOnArrival(visit);
     await visit.evaluateOnNewDocument((storageName) => {
       for (const method of ['getItem', 'setItem', 'removeItem']) {
         const original = Storage.prototype[method];
@@ -579,6 +587,7 @@ async function sampleRecordIsolated(page, base) {
       }
     }, storageName);
     await go(visit, base + FINAL);
+    assert(await visit.$eval(GUIDE, (dialog) => dialog.hidden));
     const record = visit.mainFrame().childFrames()[1];
     await openEditableSample(record);
     await record.click('#record details summary');
@@ -2237,12 +2246,14 @@ async function guideInEditor(page, base) {
       const meta = document.createElement('meta');
       meta.name = 'editor-map-version';
       document.head.append(meta);
+      document.documentElement.classList.add('has-editor-banner');
       observer.disconnect();
     });
     observer.observe(document, {subtree: true, childList: true});
   });
   await go(page, base + DIRECT);
   assert(await page.$eval(GUIDE, (el) => !el.matches('[role="dialog"]')));
+  assert(await page.$eval('[data-guide-panel="1"] h2', (el) => el.getClientRects().length > 0));
   assert(await page.$eval('[data-guide-open]', (el) => el.hidden));
   assert.equal(await page.evaluate(() => sessionStorage.getItem('sonsteng.demo-guide.v1')), null);
 }
@@ -2268,9 +2279,8 @@ async function guideFrameTarget(page, base, viewport) {
     }, {}, play);
   }
   await targetMatches();
-  await frame.click(play);
-  assert.equal(await frame.$eval(play, (el) => el.textContent), 'Pause');
   await page.$eval('#type-toggle', (button) => button.click());
+  await frame.waitForFunction(() => document.documentElement.classList.contains('type-lg'));
   await targetMatches();
   await frame.$eval(play, (button) => { button.hidden = true; button.style.display = 'none'; });
   await page.waitForFunction(() => {
@@ -2281,6 +2291,36 @@ async function guideFrameTarget(page, base, viewport) {
   await reloadFrame(frame);
   await frame.waitForSelector(play + ':not(:disabled)', {visible: true});
   await targetMatches();
+
+  async function growAboveTarget() {
+    await page.evaluate(() => {
+      const doc = document.querySelector('.demo-screen').contentDocument;
+      // Give the guide sole responsibility for recovering from this late reflow.
+      document.documentElement.style.overflowAnchor = 'none';
+      doc.documentElement.style.overflowAnchor = 'none';
+      const spacer = doc.createElement('div');
+      spacer.style.height = `${2 * innerHeight}px`;
+      doc.querySelector('.sample-banner').before(spacer);
+    });
+  }
+
+  const docked = viewport.width < 900;
+  if (docked) {
+    const initialScroll = await page.evaluate(() => scrollY);
+    await growAboveTarget();
+    await targetMatches();
+    assert(await page.evaluate((initial) => scrollY > initial + innerHeight, initialScroll),
+      'the dock should reveal the same target after late frame growth');
+  }
+  await frame.click(play);
+  assert.equal(await frame.$eval(play, (el) => el.textContent), 'Pause');
+  if (docked) {
+    const visitorScroll = await page.evaluate(() => scrollY);
+    await growAboveTarget();
+    await page.waitForSelector('[data-guide-highlight]', {hidden: true});
+    assert.equal(await page.evaluate(() => scrollY), visitorScroll,
+      'late frame growth should respect the visitor’s scroll position after a click');
+  }
   await page.keyboard.press('Escape');
   assert(await page.$eval(GUIDE, (el) => el.hidden));
 }
@@ -2313,10 +2353,8 @@ async function run() {
         await page.setViewport({width: 390, height: 844});
         await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
         if (!testGuide) {
-          await page.evaluateOnNewDocument(() => {
-            // Preserve the heading-first baseline for tests of independent tour features.
-            if (window === window.top) sessionStorage.setItem('sonsteng.demo-guide.v1', 'closed');
-          });
+          // Preserve the heading-first baseline for tests of independent tour features.
+          await suppressGuideOnArrival(page);
         }
         await page.setRequestInterception(true);
         const errors = [];

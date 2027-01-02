@@ -782,7 +782,7 @@
   }
 }
 
-/* The editor shows the authored copy in the story, without running the dialog. */
+/* The editor shows the authored copy inline at the end of the page. */
 .has-editor-banner .demo-guide[hidden] {
   display: block;
   position: static;

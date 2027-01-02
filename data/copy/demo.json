@@ -149,7 +149,7 @@
           },
           "2": {
             "heading": "The rewrite score",
-            "body": "The score and comments show how the instructor evaluated the changes. The score puts improved work in the context of the rewrite limit."
+            "body": "The score and comments show how the instructor evaluated the changes. A rewrite can earn only up to the rewrite limit, so students know what a revision is worth."
           }
         },
         "class-standing": {

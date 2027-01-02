@@ -124,14 +124,14 @@
   let view = null;
   let index = 0;
   let returnFocus = heading;
-  let previousTarget;
+  let followTarget = false;
   let scheduled = false;
   let revealTarget = false;
 
   function anchor() {
     const frame = frames[index === 1 && step === 'hours-record' ? 1 : 0];
     if (view === 'welcome' || !frame?.getClientRects().length) {
-      return {element: heading, box: heading.getBoundingClientRect()};
+      return heading.getBoundingClientRect();
     }
     const box = frame.getBoundingClientRect();
     const selector = anchors[step]?.[index];
@@ -139,9 +139,9 @@
     if (element?.getClientRects().length &&
         element.checkVisibility?.({visibilityProperty: true}) !== false) {
       const target = frameBox(box, element.getBoundingClientRect());
-      if (target) return {element, box: target};
+      if (target) return target;
     }
-    return {element: frame, box};
+    return box;
   }
 
   function layout(reveal) {
@@ -150,19 +150,20 @@
     if (!wide.matches) root.style.setProperty('--demo-guide-height', dialog.offsetHeight + 'px');
     const available = wide.matches ? viewport.height : dialog.getBoundingClientRect().top;
     let target = anchor();
-    if (reveal || target.element !== previousTarget) {
-      const delta = scrollDelta(target.box, available);
-      if (delta) window.scrollBy({top: delta, behavior: 'instant'});
-      target = anchor();
+    if (reveal && followTarget) {
+      const delta = scrollDelta(target, available);
+      if (Math.abs(delta) >= 1) {
+        window.scrollBy({top: delta, behavior: 'instant'});
+        target = anchor();
+      }
     }
-    previousTarget = target.element;
 
     if (wide.matches) {
-      const position = placeDialog(target.box, {width: dialog.offsetWidth, height: dialog.offsetHeight}, viewport);
+      const position = placeDialog(target, {width: dialog.offsetWidth, height: dialog.offsetHeight}, viewport);
       dialog.style.setProperty('--demo-guide-x', position.left + 'px');
       dialog.style.setProperty('--demo-guide-y', position.top + 'px');
     }
-    const box = intersection(target.box, {left: 0, top: 0, right: viewport.width, bottom: available});
+    const box = intersection(target, {left: 0, top: 0, right: viewport.width, bottom: available});
     highlight.hidden = !box;
     if (box) {
       highlight.style.left = box.left + 'px';
@@ -172,7 +173,7 @@
     }
   }
 
-  function scheduleLayout(reveal = false) {
+  function scheduleLayout(reveal = true) {
     if (!view) return;
     revealTarget ||= reveal;
     if (scheduled) return;
@@ -200,6 +201,7 @@
     dialog.setAttribute('aria-labelledby', title.id);
     root.classList.add('demo-guide-open');
     dialog.scrollTop = 0;
+    followTarget = true;
     layout(true);
     title.focus({preventScroll: true});
   }
@@ -239,6 +241,18 @@
     }
   }
 
+  // A panel follows late layout changes until the visitor takes over. Capture
+  // input before the guide buttons run, so Back and Next can start following again.
+  function stopFollowing(event) {
+    if (event.isTrusted) followTarget = false;
+  }
+
+  function watchInput(doc) {
+    for (const name of ['wheel', 'touchmove', 'pointerdown', 'click', 'keydown', 'input']) {
+      doc.addEventListener(name, stopFollowing, {capture: true, passive: true});
+    }
+  }
+
   // A focused control below the phone dock must be reachable via Tab as well as by scrolling.
   function revealFocus(box) {
     if (view && !wide.matches && box.bottom > dialog.getBoundingClientRect().top) {
@@ -267,6 +281,7 @@
     });
   }
 
+  watchInput(document);
   document.addEventListener('keydown', escape);
   document.addEventListener('focusin', (event) => {
     if (!dialog.contains(event.target)) revealFocus(event.target.getBoundingClientRect());
@@ -280,12 +295,13 @@
     });
   }
   window.addEventListener('pageshow', (event) => { if (event.persisted) onArrival(); });
-  window.addEventListener('scroll', () => scheduleLayout(), {passive: true});
-  window.addEventListener('resize', () => scheduleLayout(true));
-  new MutationObserver(() => scheduleLayout(true)).observe(root, {attributes: true, attributeFilter: ['class']});
+  window.addEventListener('scroll', () => scheduleLayout(false), {passive: true});
+  window.addEventListener('resize', () => scheduleLayout());
+  new MutationObserver(() => scheduleLayout()).observe(root, {attributes: true, attributeFilter: ['class']});
 
   const size = new ResizeObserver(() => scheduleLayout());
   size.observe(dialog);
+  size.observe(document.querySelector('.demo-story'));
   frames.forEach((frame) => {
     let previousDoc;
     const changes = new MutationObserver(() => scheduleLayout());
@@ -296,12 +312,13 @@
       changes.disconnect();
       previousDoc = doc;
       if (doc?.documentElement) {
+        watchInput(doc);
         doc.addEventListener('keydown', escape);
         doc.addEventListener('focusin', (event) => {
           const box = frameBox(frame.getBoundingClientRect(), event.target.getBoundingClientRect());
           if (box) revealFocus(box);
         });
-        doc.addEventListener('scroll', () => scheduleLayout(), {capture: true, passive: true});
+        doc.addEventListener('scroll', () => scheduleLayout(false), {capture: true, passive: true});
         changes.observe(doc.documentElement, {
           subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'],
         });

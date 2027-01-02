@@ -208,9 +208,9 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["matters/index.html"]), 13)
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        # Both tour steps include 15 authored walkthrough leaves.
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 58)
-        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 52)
+        # Both tour steps include 13 editable walkthrough leaves.
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 56)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 50)
 
     def test_faculty_copy_has_one_block_per_leaf_and_page(self):
         copy = Path(REPO, "data/copy/faculty.json")
