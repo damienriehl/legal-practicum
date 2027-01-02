@@ -291,6 +291,10 @@ async function exerciseRegressions(browser, base) {
       return request.abort();
     });
     await page.goto(base + '/platform/demo/student/interview/index.html', {waitUntil: 'load'});
+    const explore = '[data-guide-welcome] [data-guide-close]';
+    await page.waitForSelector(explore, {visible: true});
+    await page.click(explore);
+    assert(await page.$eval('[data-guide]', (guide) => guide.hidden), 'Explore on my own hides the demo guide');
     const [interview] = page.mainFrame().childFrames();
     const play = '.sample-banner__controls button:first-child:not(:disabled)';
     await interview.waitForSelector(play, {visible: true});

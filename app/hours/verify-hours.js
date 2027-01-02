@@ -1,6 +1,7 @@
 /* Headless contract check for the built weekly-hours editor.
    Run: EDITOR_HEADLESS=1 node app/hours/verify-hours.js */
 'use strict';
+const assert = require('node:assert/strict');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -144,6 +145,10 @@ function check(name, value) {
     }
   }, storageName);
   await demo.goto(origin + '/platform/demo/student/hours-record/index.html', {waitUntil: 'load'});
+  const explore = '[data-guide-welcome] [data-guide-close]';
+  await demo.waitForSelector(explore, {visible: true});
+  await demo.click(explore);
+  assert(await demo.$eval('[data-guide]', (guide) => guide.hidden), 'Explore on my own hides the demo guide');
   const [hours] = demo.mainFrame().childFrames();
   await hours.waitForSelector('#entries article', {visible: true});
   check('Watch shows the sample week with no storage chooser',
