@@ -8,6 +8,7 @@ const path = require('node:path');
 const SITE = path.resolve(__dirname, '..', 'site');
 const MATRIX = require('./platform_browser_matrix.json');
 const {AUDIT} = require('./a11y_audit.js');
+const DEMO_COPY = require('../data/copy/demo.json');
 const ENTRY = '/platform/demo/index.html';
 const DIRECT = '/platform/demo/faculty/class-setup/index.html';
 const FINAL = '/platform/demo/student/hours-record/index.html';
@@ -365,6 +366,13 @@ async function keyboard(page, base) {
       return document.activeElement === link && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
     }), `missing focus or focus ring on ${action}`);
   }
+  // The reopen button is the last control in the tour navigation.
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.activeElement?.matches('[data-guide-open]'));
+  assert(await page.$eval('[data-guide-open]', (button) => {
+    const style = getComputedStyle(button);
+    return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+  }), 'missing focus ring on the guide button');
   // The step's own Try control follows its navigation and shows the same focus ring.
   await page.keyboard.press('Tab');
   await page.waitForFunction((selector) => document.activeElement?.matches(selector), {}, tryOpen);
@@ -2093,6 +2101,190 @@ function tourFrameLeak(page, request, url, base) {
   return null;
 }
 
+const GUIDE = '[data-guide]';
+const GUIDE_ADVANCE = '[data-guide-advance]';
+const GUIDE_CLOSE = '[data-guide-controls] [data-guide-close]';
+const GUIDE_EXPLORE = '[data-guide-welcome] [data-guide-close]';
+
+async function assertGuideLayout(page) {
+  await page.waitForSelector('[data-guide-highlight]', {visible: true});
+  const layout = await page.$eval(GUIDE, (dialog) => {
+    const title = document.getElementById(dialog.getAttribute('aria-labelledby'));
+    const box = dialog.getBoundingClientRect();
+    const outline = document.querySelector('[data-guide-highlight]');
+    return {
+      inViewport: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight + 1,
+      docked: box.bottom >= innerHeight - 1 && box.height <= Math.ceil(innerHeight * .45),
+      noOverflow: dialog.scrollWidth <= dialog.clientWidth + 1 &&
+        document.documentElement.scrollWidth <= innerWidth + 1,
+      nonModal: dialog.getAttribute('role') === 'dialog' && dialog.getAttribute('aria-modal') !== 'true' &&
+        !document.querySelector('[inert]'),
+      focus: title === document.activeElement,
+      animation: getComputedStyle(title.parentElement).animationName,
+      pointerEvents: getComputedStyle(outline).pointerEvents,
+      targets: [...dialog.querySelectorAll('.btn')].filter((el) => el.getClientRects().length)
+        .map((el) => [el.textContent, el.getBoundingClientRect().width, el.getBoundingClientRect().height]),
+    };
+  });
+  assert(layout.inViewport && layout.noOverflow, JSON.stringify(layout));
+  if (page.viewport().width < 900) assert(layout.docked, JSON.stringify(layout));
+  assert(layout.focus && layout.nonModal, JSON.stringify(layout));
+  assert.equal(layout.animation, 'none');
+  assert.equal(layout.pointerEvents, 'none');
+  for (const [label, width, height] of layout.targets) assert(width >= 44 && height >= 44, label);
+}
+
+async function guideWalk(page, base, viewport, mode) {
+  await page.setViewport(viewport);
+  await page.evaluateOnNewDocument((large) => {
+    if (window === window.top) localStorage.setItem('sonsteng-type-lg', large ? '1' : '0');
+  }, mode === 'large');
+  await go(page, base + ENTRY);
+  await follow(page, '[data-tour-start="student"]');
+  assert.equal(await page.$eval('[data-guide-welcome] h2', (el) => el.textContent), 'Welcome to the demo');
+  assert.equal(await page.$eval('[data-guide-welcome] p', (el) => el.textContent), DEMO_COPY.guide.welcome.body);
+  await assertGuideLayout(page);
+  await page.click('[data-guide-start]');
+  // Tab can leave the non-modal guide. Return to the panel to follow its controls.
+  await page.focus(GUIDE_CLOSE);
+  await page.keyboard.press('Tab');
+  assert(await page.$eval(GUIDE, (el) => !el.contains(document.activeElement)));
+  await page.click('[data-guide-open]');
+
+  for (const [persona, steps] of Object.entries(STEPS)) {
+    for (const [i, step] of steps.entries()) {
+      assert.equal(new URL(page.url()).pathname, stepPath(persona, step));
+      assert.equal(await page.$eval('[data-guide-label]', (el) => el.innerText), 'Demo');
+      const panels = Object.values(DEMO_COPY.guide.steps[persona][step]);
+      assert(await page.$eval('[data-guide-back]', (el) => el.disabled));
+      for (const [n, panel] of panels.entries()) {
+        await assertGuideLayout(page);
+        assert.equal(await page.$eval(GUIDE, (el) => document.getElementById(
+          el.getAttribute('aria-labelledby')).textContent), panel.heading);
+        assert.equal(await page.$eval('[data-guide-place]', (el) => el.innerText), `${n + 1} of ${panels.length}`);
+        if (!i && n === 1) {
+          await page.click('[data-guide-back]');
+          assert.equal(await page.$eval('[data-guide-place]', (el) => el.innerText), `1 of ${panels.length}`);
+          await page.click('[data-guide-next]');
+        }
+        if (n + 1 < panels.length) await page.click('[data-guide-next]');
+      }
+      const last = i === steps.length - 1;
+      const expected = last ? 'Finish' : 'Next step: ' + DEMO_COPY[persona].steps[steps[i + 1]].heading;
+      assert.equal(await page.$eval(GUIDE_ADVANCE, (el) => el.innerText.trim()), expected);
+      assert.deepEqual((await page.evaluate(AUDIT)).filter((finding) => finding.level === 'FAIL'), []);
+      await follow(page, GUIDE_ADVANCE);
+    }
+    await endCardShown(page);
+    assert(await page.$eval(GUIDE, (el) => el.hidden));
+    if (persona === 'student') {
+      await follow(page, NAV('continue'));
+      assert(await page.$eval('[data-guide-panel="1"]', (el) => !el.hidden));
+    }
+  }
+}
+
+async function guideSession(page, base) {
+  await go(page, base + DIRECT + '#tour-comments');
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+  await go(page, base + FINAL + '#tour-end');
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+  await go(page, base + DIRECT + '?try=1');
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+  await go(page, base + DIRECT);
+  await page.click(GUIDE_EXPLORE);
+  assert(await page.$eval('#tour-heading', (el) => el === document.activeElement));
+  await follow(page, NAV('switch'));
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+  await page.click('[data-guide-open]');
+  await follow(page, NAV('switch'));
+  assert(await page.$eval('[data-guide-panel="1"]', (el) => !el.hidden));
+  assert.equal(await page.$eval('[data-guide-welcome]', (el) => el.hidden), true);
+  await page.keyboard.press('Escape');
+  assert(await page.$eval('#tour-heading', (el) => el === document.activeElement));
+  await page.reload();
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+  await page.click('[data-guide-open]');
+  await page.click(GUIDE_CLOSE);
+  assert(await page.$eval('[data-guide-open]', (el) => el === document.activeElement));
+  await page.setJavaScriptEnabled(false);
+  await go(page, base + DIRECT);
+  assert(await page.$eval(GUIDE, (el) => !el.getClientRects().length));
+  assert(await page.$eval('[data-guide-open]', (el) => !el.getClientRects().length));
+  assert.equal(await page.$eval('[data-guide-label]', (el) => el.innerText), 'Demo');
+}
+
+async function guideWithoutStorage(page, base) {
+  await page.evaluateOnNewDocument(() => {
+    if (window === window.top) Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Storage blocked by browser settings', 'SecurityError'); },
+    });
+  });
+  await go(page, base + DIRECT);
+  await page.click('[data-guide-start]');
+  await page.click('[data-guide-next]');
+  assert.equal(await page.$eval('[data-guide-place]', (el) => el.textContent), '2 of 2');
+  await page.keyboard.press('Escape');
+  await page.click('[data-guide-open]');
+  assert.equal(await page.$eval('[data-guide-place]', (el) => el.textContent), '1 of 2');
+}
+
+async function guideInEditor(page, base) {
+  await page.evaluateOnNewDocument(() => {
+    if (window !== window.top) return;
+    const observer = new MutationObserver(() => {
+      if (!document.head) return;
+      const meta = document.createElement('meta');
+      meta.name = 'editor-map-version';
+      document.head.append(meta);
+      observer.disconnect();
+    });
+    observer.observe(document, {subtree: true, childList: true});
+  });
+  await go(page, base + DIRECT);
+  assert(await page.$eval(GUIDE, (el) => !el.matches('[role="dialog"]')));
+  assert(await page.$eval('[data-guide-open]', (el) => el.hidden));
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('sonsteng.demo-guide.v1')), null);
+}
+
+async function guideFrameTarget(page, base, viewport) {
+  await page.setViewport(viewport);
+  await go(page, base + interviewStep);
+  const frame = await screenFrame(page);
+  const play = '.sample-banner__controls button:first-child';
+  await frame.waitForSelector(play + ':not(:disabled)', {visible: true});
+  await page.click('[data-guide-start]');
+  async function targetMatches() {
+    await page.waitForFunction((selector) => {
+      const frame = document.querySelector('.demo-screen');
+      const element = frame.contentDocument.querySelector(selector);
+      const marker = document.querySelector('[data-guide-highlight]');
+      const target = element.getBoundingClientRect();
+      const outer = frame.getBoundingClientRect();
+      const box = marker.getBoundingClientRect();
+      return !marker.hidden && Math.abs(box.left - target.left - outer.left) <= 1 &&
+        Math.abs(box.top - target.top - outer.top) <= 1 &&
+        Math.abs(box.height - target.height) <= 1 && Math.abs(box.width - target.width) <= 1;
+    }, {}, play);
+  }
+  await targetMatches();
+  await frame.click(play);
+  assert.equal(await frame.$eval(play, (el) => el.textContent), 'Pause');
+  await page.$eval('#type-toggle', (button) => button.click());
+  await targetMatches();
+  await frame.$eval(play, (button) => { button.hidden = true; button.style.display = 'none'; });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.demo-screen').getBoundingClientRect();
+    const marker = document.querySelector('[data-guide-highlight]').getBoundingClientRect();
+    return Math.abs(box.left - marker.left) <= 1 && Math.abs(box.width - marker.width) <= 1;
+  });
+  await reloadFrame(frame);
+  await frame.waitForSelector(play + ':not(:disabled)', {visible: true});
+  await targetMatches();
+  await page.keyboard.press('Escape');
+  assert(await page.$eval(GUIDE, (el) => el.hidden));
+}
+
 async function run() {
   assert(MATRIX.pages.some(({family, path}) => family === 'demo' && '/platform/' + path === ENTRY));
   assert.equal(new Set(MATRIX.tourSteps).size, 14, 'browser matrix must cover all tour steps');
@@ -2113,12 +2305,19 @@ async function run() {
     const hosted = await serveSite();
     server = hosted.server;
     const {base} = hosted;
-    async function check(title, action, {blockSample = false, stubComments = false, stubTry = false} = {}) {
+    async function check(title, action,
+      {blockSample = false, stubComments = false, stubTry = false, testGuide = false} = {}) {
       const context = await browser.createBrowserContext();
       try {
         const page = await context.newPage();
         await page.setViewport({width: 390, height: 844});
         await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+        if (!testGuide) {
+          await page.evaluateOnNewDocument(() => {
+            // Preserve the heading-first baseline for tests of independent tour features.
+            if (window === window.top) sessionStorage.setItem('sonsteng.demo-guide.v1', 'closed');
+          });
+        }
         await page.setRequestInterception(true);
         const errors = [];
         const comments = {loads: 0, requests: 0, posts: [], mode: 'sent', issued: new Set()};
@@ -2211,6 +2410,18 @@ async function run() {
         await check(`both paths at ${viewport.name} in ${mode}`, (page, base) => walk(page, base, viewport, mode));
       }
     }
+    for (const viewport of ARRIVAL_VIEWPORTS) {
+      for (const mode of MATRIX.typeModes) {
+        await check(`guide walks both paths at ${viewport.width}px in ${mode}`,
+          (page, base) => guideWalk(page, base, viewport, mode), {testGuide: true});
+      }
+      await check(`guide follows a clickable framed target and falls back at ${viewport.width}px`,
+        (page, base) => guideFrameTarget(page, base, viewport), {testGuide: true});
+    }
+    await check('guide suppression, Explore, path switch, Escape, reopen, and scripts off',
+      guideSession, {testGuide: true});
+    await check('guide works with blocked session storage', guideWithoutStorage, {testGuide: true});
+    await check('guide stays closed in the editor', guideInEditor, {testGuide: true});
     await check('every arrival lands at the top and both navigations work at phone and desktop sizes', arrival);
     await check('every arrival lands at the top and both navigations work without JavaScript', arrivalWithoutScripts);
     await check('home Comments button never covers the demo card text at phone widths in both type sizes', homeCommentsButton);

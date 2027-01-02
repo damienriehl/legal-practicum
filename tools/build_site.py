@@ -2113,6 +2113,41 @@ def build_demo(corpus, front):
     def step_href(persona, step):
         return f"{persona}/{step}/index.html"
 
+    def guide_dialog(persona, step, next_href, next_heading):
+        def guide_leaf(tag, path, attrs="", **kwargs):
+            return leaf(tag, "guide." + path, attrs, **kwargs)
+
+        button = ' type="button" class="btn btn--ghost eb-candidate"'
+        primary = ' type="button" class="btn btn--claret eb-candidate"'
+        heading = ' tabindex="-1"'
+        body = ('<div class="demo-guide" id="demo-guide" data-guide hidden>'
+                '<div data-guide-welcome hidden>'
+                + guide_leaf("h2", "welcome.heading", ' id="guide-welcome-heading"' + heading)
+                + guide_leaf("p", "welcome.body")
+                + '<div class="demo-guide-actions">'
+                + guide_leaf("button", "welcome.start", primary + " data-guide-start")
+                + guide_leaf("button", "welcome.explore", button + " data-guide-close")
+                + '</div></div>')
+        panel_path = f"steps.{persona}.{step}"
+        for number in sorted(copy["guide"]["steps"][persona][step]):
+            body += (f'<div data-guide-panel="{number}" hidden>'
+                     + guide_leaf("h2", panel_path + f".{number}.heading",
+                                  f' id="guide-panel-{number}-heading"' + heading)
+                     + guide_leaf("p", panel_path + f".{number}.body") + '</div>')
+        advance_attrs = f' class="btn btn--claret eb-candidate" href="{esc(next_href)}" data-guide-advance hidden'
+        advance = (guide_leaf("a", "controls.finish", advance_attrs) if next_heading is None else
+                   guide_leaf("a", "controls.next_step", advance_attrs, fields={"heading": next_heading}))
+        return (body + '<div data-guide-controls hidden>'
+                + guide_leaf("p", "controls.place", " data-guide-place-copy hidden", fields={})
+                + '<p class="demo-guide-place" data-guide-place></p>'
+                + '<div class="demo-guide-actions">'
+                + guide_leaf("button", "controls.back", button + " data-guide-back")
+                + guide_leaf("button", "controls.next", primary + " data-guide-next")
+                + advance
+                + guide_leaf("button", "controls.close", button + " data-guide-close")
+                + '</div></div></div>'
+                + '<div class="demo-guide-highlight" data-guide-highlight hidden aria-hidden="true"></div>')
+
     with open(os.path.join(APP_CHAT, "index.html"), encoding="utf-8") as fh:
         chat_html = fh.read()
     api_origin, sitekey = (
@@ -2190,7 +2225,8 @@ def build_demo(corpus, front):
             can_try = mode != "watch"
             live_ai = mode in {"interview", "feedback"}
             story_attrs = ' class="lede"' + (" data-watch-story" if can_try else "")
-            body = ('<div class="demo-step"><div class="demo-story">'
+            body = (f'<div class="demo-step" data-guide-step="{step}"><div class="demo-story">'
+                    + leaf("p", "guide.label", ' class="eyebrow demo-label" data-guide-label')
                     + leaf("p", path + ".position", ' class="eyebrow demo-position" id="tour-position"')
                     + leaf("h1", path + ".heading",
                            ' id="tour-heading" tabindex="-1" aria-describedby="tour-position"')
@@ -2207,10 +2243,24 @@ def build_demo(corpus, front):
                 links = [("next", next_href), ("switch", switch), ("exit", home)]
                 if i:
                     links.insert(0, ("back", f"../{steps[i - 1][0]}/index.html"))
-                return "".join(link("controls." + action, href, action, repeat_on=repeat_on)
-                               for action, href in links) + '</nav>'
+                markup = "".join(link("controls." + action, href, action, repeat_on=repeat_on)
+                                 for action, href in links)
+                if repeat_on is None:
+                    markup += leaf("button", "guide.reopen",
+                                   ' type="button" class="btn btn--ghost eb-candidate" data-guide-open hidden'
+                                   ' aria-haspopup="dialog" aria-controls="demo-guide"')
+                return markup + '</nav>'
 
             body += f'<nav class="demo-controls" aria-label="{nav_label}">' + controls()
+            next_heading = None
+            if not final:
+                next_step = steps[i + 1][0]
+                next_heading = copy[persona]["steps"][next_step]["heading"]
+                dest_ref = data_relpath(DATA, "copy", "demo.json") + f"#{persona}.steps.{next_step}.heading"
+                override = PAGE_OVERRIDES.get(("demo/" + step_href(persona, next_step), dest_ref))
+                if override:
+                    next_heading = override["value"]
+            body += guide_dialog(persona, step, next_href, next_heading)
             if can_try:
                 availability = f' data-try-api="{esc(api_origin)}" data-try-step="{mode}"' if live_ai else ""
                 hidden = " hidden" if live_ai else ""
@@ -2262,6 +2312,7 @@ def build_demo(corpus, front):
                      + controls(rel) + '</div>')
             body += (f'</div></div><script src="{up}demo/try.js" defer></script>'
                      f'<script src="{up}demo/tour.js" defer></script>'
+                     f'<script src="{up}demo/guide.js" defer></script>'
                      f'<script src="{up}demo/reviewer-comments.js" defer></script>')
             write_file(rel, page_shell(rel, title, "", [], body, body_class="demo-tour"))
 

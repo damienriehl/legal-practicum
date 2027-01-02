@@ -51,6 +51,7 @@
         {"op": "focus", "selector": "[data-tour-start='student']"},
         {"op": "press", "key": "Enter"},
         {"op": "waitFor", "url": "/platform/demo/student/start-week/index.html"},
+        {"op": "click", "selector": "[data-guide-welcome] [data-guide-close]"},
         {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2},
         {"op": "press", "key": "Tab"},
         {"op": "assert", "kind": "focusOn", "selector": "[data-tour-link='next']", "check": 2},
@@ -68,6 +69,7 @@
       "binding": "steps",
       "steps": [
         {"op": "goto", "path": "/platform/demo/faculty/class-setup/"},
+        {"op": "click", "selector": "[data-guide-welcome] [data-guide-close]"},
         {"op": "assert", "kind": "text", "selector": "#tour-heading", "text": "Set up the class", "check": 2},
         {"op": "assert", "kind": "focusOn", "selector": "#tour-heading", "check": 2},
         {"op": "focus", "selector": "[data-tour-link='switch']"},

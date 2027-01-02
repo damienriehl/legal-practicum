@@ -167,6 +167,7 @@ SCHEMA_FILES = {
     "day_zero_holdouts": "day-zero-holdouts.schema.json",
     "assessment_instrument": "assessment-instrument.schema.json",
     "demo_sample": "demo-sample.schema.json",
+    "demo_guide": "demo-guide.schema.json",
 }
 
 # Depth-floor minimums (docs/content-style-guide.md §3).
@@ -543,6 +544,10 @@ def discover(data_dir: Path, only_matter: str | None) -> World:
             obj, err = read_json(fpath)
             if err:
                 world.load_errors.append((fpath, err))
+                continue
+            if fpath == data_dir / "copy" / "demo.json":
+                guide = obj.get("guide") if isinstance(obj, dict) else None
+                world.page_copies.append(Loaded(fpath, guide, "demo_guide"))
                 continue
             # taxonomy collection files ({"skills": [...]}, {"tasks": [...]})
             if isinstance(obj, dict) and isinstance(obj.get("skills"), list):

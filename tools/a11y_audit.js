@@ -198,7 +198,8 @@ const AUDIT = function (focusTarget) {
     const px = parseFloat(cs.fontSize);
     const weight = parseInt(cs.fontWeight, 10) || 400;
     const large = px >= 24 || (px >= 18.66 && weight >= 700);
-    const need = large ? 3 : 4.5;
+    const guide = el.closest('[data-guide], [data-guide-open], [data-guide-label]');
+    const need = large && !guide ? 3 : 4.5;
     const r = ratio(eff, bg);
     const key = where(el) + '|' + hex(eff) + '|' + hex(bg) + '|' + Math.round(px);
     if (r < need && !seen.has(key)) {
@@ -335,9 +336,11 @@ if (require.main === module) (async () => {
       const page = await browser.newPage();
       try {
         await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
-        await page.evaluateOnNewDocument((large) => {
-          if (window === window.top) localStorage.setItem('sonsteng-type-lg', large ? '1' : '0');
-        }, mode === 'large');
+        await page.evaluateOnNewDocument((large, editorTour) => {
+          if (window !== window.top) return;
+          localStorage.setItem('sonsteng-type-lg', large ? '1' : '0');
+          if (editorTour) sessionStorage.setItem('sonsteng.demo-guide.v1', 'closed');
+        }, mode === 'large', tour && overlay);
         await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
         if (mode === 'large') {
           await page.evaluate(() => {
@@ -367,6 +370,13 @@ if (require.main === module) (async () => {
         if (largeActive !== (mode === 'large')) {
           throw new Error(`type mode mismatch: expected ${mode}, class type-lg=${largeActive}`);
         }
+        const guideFindings = [];
+        const explore = tour && !overlay &&
+          await page.$('[data-guide]:not([hidden]) [data-guide-welcome]:not([hidden]) [data-guide-close]');
+        if (explore) {
+          guideFindings.push(...(await page.evaluate(AUDIT)).map((finding) => ({...finding, guide: 'welcome'})));
+          await explore.click();
+        }
         const findings = await page.evaluate(AUDIT);
         if (overlay) {
           // Establish keyboard modality before focusing each locked value.
@@ -381,6 +391,16 @@ if (require.main === module) (async () => {
         for (const frame of frames) {
           findings.push(...frame.findings.map((finding) => ({...finding, frame: frame.url})));
         }
+        if (explore) {
+          await page.click('[data-guide-open]');
+          const count = await page.$$eval('[data-guide-panel]', (panels) => panels.length);
+          for (let n = 1; n <= count; n++) {
+            const panel = await page.evaluate(AUDIT);
+            guideFindings.push(...panel.map((finding) => ({...finding, guide: 'panel ' + n})));
+            if (n < count) await page.click('[data-guide-next]');
+          }
+          findings.push(...guideFindings);
+        }
         const f = findings.filter((x) => x.level === 'FAIL');
         const w = findings.filter((x) => x.level === 'WARN');
         // NOTE-level entries are reasoned exceptions, printed but never counted.
@@ -390,10 +410,11 @@ if (require.main === module) (async () => {
         console.log(`\n=== ${short} [${mode}${overlay ? ', editor-overlay' : ''}${warnBanner ? ', editor-warn' : ''}] — ${f.length} FAIL, ${w.length} WARN`);
         const shown = new Set();
         findings.forEach((x) => {
-          const k = [x.frame, x.check, x.detail].join('|');
+          const k = [x.frame, x.guide, x.check, x.detail].join('|');
           if (shown.has(k)) return;
           shown.add(k);
-          console.log(`  ${x.level}  ${x.frame ? x.frame + ' ' : ''}${x.check}: ${x.detail}${x.sample ? '  [' + x.sample + ']' : ''}`);
+          const context = x.frame || (x.guide && 'guide ' + x.guide);
+          console.log(`  ${x.level}  ${context ? context + ' ' : ''}${x.check}: ${x.detail}${x.sample ? '  [' + x.sample + ']' : ''}`);
         });
       } catch (e) {
         console.log(`\n=== ${url} — ERROR ${e.message}`);

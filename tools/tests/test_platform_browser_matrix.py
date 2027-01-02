@@ -138,7 +138,8 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # The interview and feedback recovery copy adds editor blocks on those two pages.
     # The local Try story names links as well as controls, changing that editor block on ten steps.
     # The byline removal changes the home link label and its editable source text.
+    # The walkthrough adds the visible Demo label and editable guide copy to the tour steps.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "391495fc4e16c2cafd643f492fd4b7e56ac0e92af86e03f30facfc55e4b13d32"
-    assert baseline["fields"]["editor_blocks"] == "2b7a6575714c38c7aa97b2497af7b4b4d6fd653a1c858f7989658f09220103f8"
-    assert baseline["fields"]["reading_order"] == "46a37b64fbe1188daaa3c9172aebd0aefe233991fc938ec61a7cb2689190ebb9"
+    assert baseline["fields"]["editor_blocks"] == "ae42e30c71b3a5ff0d3215a65b30564cfc65ccba664b56e524aec104cfd3aa21"
+    assert baseline["fields"]["reading_order"] == "6b858fc0dfecc60e0ffd0212840b32c3b0c4348a7a13018834375e82eddf63b1"

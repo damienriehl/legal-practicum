@@ -487,3 +487,52 @@ def test_each_frame_step_declares_its_try_mode():
     assert {name: mode for name, mode in modes.items() if mode not in {"watch", "local"}} == {
         "interview": "interview", "feedback": "feedback",
     }
+
+
+def test_guide_copy_and_navigation_cover_every_tour_step(built_tour):
+    site, bundle = built_tour
+    repo = Path(__file__).resolve().parents[2]
+    copy = json.loads((repo / "data/copy/demo.json").read_text(encoding="utf-8"))
+    guide = copy["guide"]
+    assert guide["welcome"] == {
+        "heading": "Welcome to the demo",
+        "body": "This is a sample, not a live class. You don't need to sign in, and nothing you click "
+                "is graded. We can point out what matters on each page, or you can look around yourself.",
+        "start": "Show me around",
+        "explore": "Explore on my own",
+    }
+    assert guide["label"] == "Demo"
+    assert guide["reopen"] == "Show me around"
+    assert guide["controls"] == {"back": "Back", "next": "Next", "close": "Close",
+                                 "place": "{current} of {total}", "next_step": "Next step: {heading}",
+                                 "finish": "Finish"}
+    assert set(guide["steps"]) == set(PATHS)
+    for persona, steps in PATHS.items():
+        assert set(guide["steps"][persona]) == set(steps)
+        for i, step in enumerate(steps):
+            page = f"demo/{persona}/{step}/index.html"
+            tags = Tags(site / page).tags
+            assert [s["src"].split("/")[-1] for s in tags["script"] if "src" in s
+                    and s["src"].split("/")[-1] in ("tour.js", "guide.js")] == ["tour.js", "guide.js"]
+            assert any("data-guide-open" in b and "hidden" in b for b in tags["button"])
+            assert any("data-guide" in d and "hidden" in d for d in tags["div"])
+            links = {a["data-tour-link"]: a["href"] for a in tags["a"] if "data-tour-link" in a}
+            assert [a["href"] for a in tags["a"] if "data-guide-advance" in a] == [links["next"]]
+            assert sum("data-guide-label" in p and "hidden" not in p for p in tags["p"]) == 1
+            blocks = {b["json_path"]: b["original_text"] for b in bundle["pages"][page]
+                      if b["source_ref"].startswith("data/copy/demo.json#guide.")}
+            for group in ("welcome", "controls"):
+                for name, value in guide[group].items():
+                    if group == "controls" and name == ("next_step" if i == len(steps) - 1 else "finish"):
+                        continue
+                    assert blocks[f"guide.{group}.{name}"] == value
+            panels = guide["steps"][persona][step]
+            assert 2 <= len(panels) <= 3
+            assert list(panels) == [str(n) for n in range(1, len(panels) + 1)]
+            assert sum("data-guide-panel" in d for d in tags["div"]) == len(panels)
+            for number, panel in panels.items():
+                assert set(panel) == {"heading", "body"}
+                assert 1 <= len(panel["heading"].split()) <= 5
+                assert "—" not in panel["heading"] + panel["body"]
+                for name, value in panel.items():
+                    assert blocks[f"guide.steps.{persona}.{step}.{number}.{name}"] == value
