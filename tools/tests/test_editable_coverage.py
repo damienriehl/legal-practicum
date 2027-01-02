@@ -208,8 +208,9 @@ class NewCoverageTest(unittest.TestCase):
         self.assertEqual(len(self.pages["matters/index.html"]), 13)
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
+        # Each tour step appends 13 editable guide leaves.
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8 + 13)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12 + 13)
 
     def test_faculty_copy_has_one_block_per_leaf_and_page(self):
         copy = Path(REPO, "data/copy/faculty.json")
@@ -431,6 +432,12 @@ class NewCoverageTest(unittest.TestCase):
             "oral.scale.middle": {"middle": (scale["minimum"] + scale["maximum"]) // 2},
             "oral.scale.bottom": {"minimum": scale["minimum"]},
         }
+        demo = build_site.load_json(Path(REPO, "data/copy/demo.json"))
+        next_headings = {
+            f"demo/{persona}/{step}/index.html": demo[persona]["steps"][next_step]["heading"]
+            for persona, steps in build_site.DEMO_STEPS.items()
+            for (step, _), (next_step, _) in zip(steps, steps[1:])
+        }
         for page, b in _new_coverage_blocks(self.bundle):
             with self.subTest(page=page, ref=b["source_ref"]):
                 original = b["original_text"]
@@ -440,6 +447,8 @@ class NewCoverageTest(unittest.TestCase):
                 fields = {}
                 if b["source_ref"] == "data/copy/demo.json#faculty.steps.rewrite-cycle.story":
                     fields = rewrite_rules
+                elif b["source_ref"] == "data/copy/demo.json#guide.controls.next_step":
+                    fields = {"heading": next_headings[page]}
                 elif source == "data/copy/faculty.json":
                     fields = faculty_fields.get(path, {})
                 if fields:

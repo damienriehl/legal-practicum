@@ -441,3 +441,125 @@
     max-width: 100%;
   }
 }
+
+/* The guide has no backdrop. Its outline leaves the framed controls clickable. */
+.demo-label {
+  margin-bottom: var(--sp-2);
+  color: var(--claret-strong);
+  text-transform: none;
+}
+
+.demo-guide {
+  position: fixed;
+  z-index: 30;
+  box-sizing: border-box;
+  width: min(24rem, calc(100% - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--sp-3);
+  border: var(--rule-bold) solid var(--claret-strong);
+  border-radius: var(--radius);
+  background: var(--surface-card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  left: var(--demo-guide-x, 12px);
+  top: var(--demo-guide-y, 12px);
+}
+
+.demo-guide h2 {
+  font-size: var(--fs-lg);
+  line-height: 1.15;
+  margin: 0 0 var(--sp-2);
+}
+
+.demo-guide p {
+  margin: 0 0 var(--sp-2);
+}
+
+.demo-guide-place {
+  font-size: var(--fs-sm);
+  color: var(--ink-soft);
+}
+
+.demo-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.demo-guide .btn,
+.demo-controls [data-guide-open] {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  justify-content: center;
+  text-align: center;
+  text-transform: none;
+}
+
+.demo-guide :is(h2:focus, .btn:focus-visible),
+.demo-controls [data-guide-open]:focus-visible {
+  outline: var(--rule-bold) solid var(--claret-strong);
+  outline-offset: 2px;
+}
+
+.demo-guide-highlight {
+  position: fixed;
+  z-index: 29;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 2px var(--claret-strong), 0 0 0 2px var(--surface-card);
+  pointer-events: none;
+}
+
+.demo-guide [hidden],
+.demo-controls [data-guide-open][hidden] {
+  display: none;
+}
+
+@media (width < 900px) {
+  .demo-guide-open {
+    scroll-padding-bottom: var(--demo-guide-height, 0px);
+  }
+
+  .demo-guide-open body {
+    padding-bottom: var(--demo-guide-height, 0px);
+  }
+
+  .demo-guide {
+    inset: auto 0 0;
+    width: auto;
+    max-height: 45vh;
+    max-height: 45dvh;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+}
+
+@keyframes demo-guide-arrive {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .demo-guide-open :is([data-guide-welcome], [data-guide-panel]):not([hidden]) {
+    animation: demo-guide-arrive 150ms ease-out;
+  }
+}
+
+/* The editor shows the authored copy inline at the end of the page. */
+.has-editor-banner .demo-guide[hidden] {
+  display: block;
+  position: static;
+  width: auto;
+  max-height: none;
+  margin-top: var(--sp-3);
+}
+
+.has-editor-banner .demo-guide [hidden] {
+  display: block;
+}
+
+.has-editor-banner .demo-guide .btn[hidden],
+.has-editor-banner .demo-controls [data-guide-open][hidden] {
+  display: inline-flex;
+}

@@ -90,8 +90,9 @@ class EditorMapReachabilityTest(unittest.TestCase):
         self.assertEqual(len(self.pages["firm/index.html"]), 33)
         self.assertEqual(len(self.pages["getting-started/index.html"]), 13)
         self.assertEqual(len(self.pages["demo/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8)
-        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12)
+        # Each tour step appends 13 editable guide leaves.
+        self.assertEqual(len(self.pages["demo/student/interview/index.html"]), 8 + 13)
+        self.assertEqual(len(self.pages["demo/faculty/oral-exercise/index.html"]), 12 + 13)
 
     def test_faculty_copy_is_reachable_from_the_editor(self):
         for screen, path in (("planner", "planner.subjects.criminal"),

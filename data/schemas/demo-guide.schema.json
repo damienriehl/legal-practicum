@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://legalpracticum.org/spine/schemas/demo-guide.schema.json",
+  "title": "Demo walkthrough copy",
+  "type": "object",
+  "required": ["label", "welcome", "reopen", "controls", "steps"],
+  "properties": {
+    "label": {"$ref": "#/$defs/text"},
+    "reopen": {"$ref": "#/$defs/text"},
+    "welcome": {
+      "type": "object",
+      "required": ["heading", "body", "start", "explore"],
+      "properties": {
+        "heading": {"$ref": "#/$defs/text"},
+        "body": {"$ref": "#/$defs/text"},
+        "start": {"$ref": "#/$defs/text"},
+        "explore": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "controls": {
+      "type": "object",
+      "required": ["back", "next", "close", "place", "next_step", "finish"],
+      "properties": {
+        "back": {"$ref": "#/$defs/text"},
+        "next": {"$ref": "#/$defs/text"},
+        "close": {"$ref": "#/$defs/text"},
+        "place": {
+          "type": "string",
+          "allOf": [{"pattern": "\\{current\\}"}, {"pattern": "\\{total\\}"}]
+        },
+        "next_step": {"type": "string", "pattern": "\\{heading\\}"},
+        "finish": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "steps": {
+      "type": "object",
+      "required": ["student", "faculty"],
+      "properties": {
+        "student": {
+          "type": "object",
+          "required": ["start-week", "pick-matter", "case-file", "interview", "draft-memo", "feedback", "rewrite", "hours-record"],
+          "propertyNames": {"enum": ["start-week", "pick-matter", "case-file", "interview", "draft-memo", "feedback", "rewrite", "hours-record"]},
+          "additionalProperties": {"$ref": "#/$defs/panels"}
+        },
+        "faculty": {
+          "type": "object",
+          "required": ["plan-course", "class-setup", "grade-submission", "rewrite-cycle", "class-standing", "oral-exercise"],
+          "propertyNames": {"enum": ["plan-course", "class-setup", "grade-submission", "rewrite-cycle", "class-standing", "oral-exercise"]},
+          "additionalProperties": {"$ref": "#/$defs/panels"}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "panels": {
+      "type": "object",
+      "required": ["1", "2"],
+      "propertyNames": {"enum": ["1", "2", "3"]},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["heading", "body"],
+        "properties": {
+          "heading": {"type": "string", "pattern": "^\\s*\\S+(\\s+\\S+){0,4}\\s*$"},
+          "body": {"$ref": "#/$defs/text"}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

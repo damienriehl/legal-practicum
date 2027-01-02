@@ -11,6 +11,170 @@
     "exit": "Exit",
     "home": "Return to the home page"
   },
+  "guide": {
+    "label": "Demo",
+    "welcome": {
+      "heading": "Welcome to the demo",
+      "body": "This is a sample, not a live class. You don't need to sign in, and nothing you click is graded. We can point out what matters on each page, or you can look around yourself.",
+      "start": "Show me around",
+      "explore": "Explore on my own"
+    },
+    "reopen": "Show me around",
+    "controls": {
+      "back": "Back",
+      "next": "Next",
+      "close": "Close",
+      "place": "{current} of {total}",
+      "next_step": "Next step: {heading}",
+      "finish": "Finish"
+    },
+    "steps": {
+      "student": {
+        "start-week": {
+          "1": {
+            "heading": "Curriculum modules",
+            "body": "The modules group work by stage. Students can see how introductory exercises lead to practice with a case."
+          },
+          "2": {
+            "heading": "Practicum tools",
+            "body": "These cards give students one place to find the matter library, time log, and templates."
+          }
+        },
+        "pick-matter": {
+          "1": {
+            "heading": "Search the library",
+            "body": "The library can search by name and filter by practice shape, tier, or fee type. The controls are locked in this sample."
+          },
+          "2": {
+            "heading": "The Halvard matter",
+            "body": "The Halvard card identifies the matter as Criminal DWI and summarizes the stop. Students can use it to decide what to read first."
+          }
+        },
+        "case-file": {
+          "1": {
+            "heading": "Assignment instructions",
+            "body": "The instructions tell students what to prepare and turn in. They give students a checklist before they start reading the exhibits."
+          },
+          "2": {
+            "heading": "Breath test record",
+            "body": "The first document in the case file gives the test times and the reported result. Students can compare those details with the officer’s account."
+          }
+        },
+        "interview": {
+          "1": {
+            "heading": "Play the interview",
+            "body": "Press Play sample to read the consultation as it unfolds. Watch how the interviewer asks about the stop."
+          },
+          "2": {
+            "heading": "Skip to the debrief",
+            "body": "After starting the sample, press Skip to debrief to jump to the review. It shows what the interviewer covered and what they missed."
+          }
+        },
+        "draft-memo": {
+          "1": {
+            "heading": "Issues in the sample",
+            "body": "The sample raises the traffic stop, sobriety tests, and license revocation. Students can check whether each issue states a question to answer."
+          },
+          "2": {
+            "heading": "Arguments on both sides",
+            "body": "The sample separates the state’s arguments from the defense’s. Students can see how each side uses the record."
+          }
+        },
+        "feedback": {
+          "1": {
+            "heading": "The issue score",
+            "body": "The issue score shows how well the draft frames the legal questions. The note below it tells the student whether a rewrite is open."
+          },
+          "2": {
+            "heading": "Evidence and feedback",
+            "body": "The review quotes the draft and explains the score. The student can find the sentence to work on."
+          }
+        },
+        "rewrite": {
+          "1": {
+            "heading": "Revised issue questions",
+            "body": "The rewrite turns broad topics into questions and cites the record. Students can use it as a model for making each issue easier to research."
+          },
+          "2": {
+            "heading": "Feedback after revision",
+            "body": "The new score and comments show what the revised issues do better. Students can check whether the changes addressed the first review."
+          }
+        },
+        "hours-record": {
+          "1": {
+            "heading": "Worked and billable hours",
+            "body": "The totals show worked time, billable time, and the gap between them. Students can see how much work a firm does beyond what it bills."
+          },
+          "2": {
+            "heading": "Practice milestones",
+            "body": "The record shows progress in skills such as revision. Students can use it to recall examples for a learning portfolio."
+          }
+        }
+      },
+      "faculty": {
+        "plan-course": {
+          "1": {
+            "heading": "Matters by subject",
+            "body": "The list puts the Halvard matter first for criminal law. Instructors can see which other cases could teach the same subject."
+          },
+          "2": {
+            "heading": "Sample deliverables",
+            "body": "This list shows the work a semester can include. Instructors can see how an interview, memo, rewrite, and trial fit together."
+          }
+        },
+        "class-setup": {
+          "1": {
+            "heading": "Attendance policy",
+            "body": "This section shows how attendance counts in the sample class. Instructors can see where to spell out their own expectations."
+          },
+          "2": {
+            "heading": "Two-person firms",
+            "body": "The same partners share the work evenly all semester. Instructors can set that expectation before the first assignment."
+          }
+        },
+        "grade-submission": {
+          "1": {
+            "heading": "Memo under review",
+            "body": "This excerpt gives the instructor the student’s own words before scoring. It shows how the student framed the issues and used the record."
+          },
+          "2": {
+            "heading": "Issue score and evidence",
+            "body": "The rubric puts the score beside a quote from the memo. Instructors can tie a revision request to a specific passage."
+          }
+        },
+        "rewrite-cycle": {
+          "1": {
+            "heading": "The returned memo",
+            "body": "The returned memo shows how the student added questions and citations. Instructors can compare the two excerpts."
+          },
+          "2": {
+            "heading": "The rewrite score",
+            "body": "The score and comments show how the instructor evaluated the changes. A rewrite can earn only up to the rewrite limit, so students know what a revision is worth."
+          }
+        },
+        "class-standing": {
+          "1": {
+            "heading": "Class results table",
+            "body": "The table orders the class scores from high to low. Students can see where scores cluster."
+          },
+          "2": {
+            "heading": "The student’s row",
+            "body": "Look for Your result next to the student’s name. The row lets a student find their own score without asking an instructor."
+          }
+        },
+        "oral-exercise": {
+          "1": {
+            "heading": "Sample performance",
+            "body": "The summary describes what the student did in court and what the judge asked them to improve. It gives instructors a shared example to score."
+          },
+          "2": {
+            "heading": "Opening statement criteria",
+            "body": "This part of the rubric asks for a legal theory and the facts to be proved. Instructors can use those criteria to explain the opening statement score."
+          }
+        }
+      }
+    }
+  },
   "watch": {
     "sample": "Sample"
   },

@@ -132,7 +132,9 @@ def test_semantic_heading_repairs_preserve_the_existing_visible_words():
     # The Faculty planner, class setup, and grading pages change copy: the stipend line,
     # the attendance result, and the final rewrite status advance text, editor blocks,
     # and reading order; links, headings, and page identities stay fixed.
+    # The Demo label adds visible text. The guide appends new editable blocks
+    # after the existing candidates and leaves the headings, links, and page set fixed.
     baseline = json.loads((TOOLS / "tests/fixtures/platform-semantic-baseline.json").read_text())
     assert baseline["fields"]["links"] == "a9d954adb4e2f32fc3869963d525ec25d3c94d0f672c900be8bb698f66a550ae"
-    assert baseline["fields"]["editor_blocks"] == "12c7335e020da8f5de62d74d404f41c1d6ac1b4121e1f9495b122193f474efe4"
-    assert baseline["fields"]["reading_order"] == "3fcd770fc453dfa45cb0ff1db02f386b5a24a4f54bfe37524bcf045d5135bcec"
+    assert baseline["fields"]["editor_blocks"] == "7a2f9f56602da948edc750836c2f1d44658eb6f9010bd4f9693ed9a5005f158d"
+    assert baseline["fields"]["reading_order"] == "c0b02c24a59ccbddfab90863525f6c612b589efc5d3b83ecd770b219a3d53503"
