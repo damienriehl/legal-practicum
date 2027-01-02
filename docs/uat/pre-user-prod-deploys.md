@@ -172,3 +172,17 @@ Pages provenance: 200 + 0068fb14a6dda2a6b0727301c0b51a05d4612e4d on seven pages;
 DEV/production parity: not compared; DEV runs `main`, which holds unreleased demo work. All 104 production HTML pages return 200 without the earlier credit.
 Operator: Claude (agent session) for the owner, under the standing deploy authorization and the 2026-09-02 pre-user lane
 Validation: full preflight 28/28 on the candidate; 98 changed site files differ from 7f354048 only in the byline and build stamps
+
+```
+Date (UTC): 2027-01-02
+Candidate SHA: eca5d0d48a054a8c304c0173796eb220cec2a3a7 (branch `release/2027-01-01-demo-popups`: the demo walk-through pop-ups applied to 0068fb14, the build production served). Departs from the "HEAD equals origin/main" precondition on purpose, as on 2026-12-22: `main` also holds the unreleased comment form and Try mode.
+Previous Worker version / Pages deployment: f7e90558-fb58-488d-94c0-13cfaf5ff4c0 / 0ae93943-07ca-41fb-9da5-ee4efcf3ff2e (0068fb1)
+New Worker version / Pages deployment: production Worker unchanged / 12da4552-b33a-41af-9926-abf60ad445f2
+Shared Worker (`sonsteng-chat`): unchanged
+Pages provenance: 200 + eca5d0d48a054a8c304c0173796eb220cec2a3a7 on seven pages
+Release content: 219 of 225 live files match the commit byte for byte; the other six are matter pages where Cloudflare's email obfuscation rewrites one address. No comment form or Try markers on any live file.
+DEV/production parity: not compared; DEV runs the pop-ups on top of `main`
+Operator: Claude (agent session) for the owner, on his 2027-01-01 "Yes" to releasing the pop-ups
+Validation: full preflight 27/28 on the candidate; the demo tour gate failed only its Browser Back check and passed 42/42 on a rerun of the same commit. Chromium reported `IgnoreEventAndEvict` (circumstantial) in 5 of 14 isolated runs of that check; the tested pages differ from the previous production build only in the build stamp, and `main` fails the same way. Signed-out production walk passed on both paths at 390 and 1280 px.
+Lane note: the demo link went to outside reviewers on 2026-12-31. This procedure expires at the first real user, so the owner should settle whether reviewers count before the next release.
+```
