@@ -7,18 +7,14 @@ Answer whether John can send the demo to a few people today. If yes, draft (do n
 
 # State
 - The demo is shareable today at https://legalpracticum.org/#demo. A Gmail draft with forwarding steps belongs to Damien. Do not change or send it.
-- On 2027-01-01 a coordinating session relayed Damien's yes to planning and building walk-through pop-ups on the demo, on DEV only. Status: planning. Nothing is built or deployed yet.
-- Out of scope: a production release, live AI, and any email.
-
-# Goal for the pop-ups
-First-time reviewers should know where they are, what to click next, and that this is only a demo, before the wider mid-January send.
+- The walk-through pop-ups are built, tested, and live on DEV only: https://sonsteng-dev.damienriehl.com/#demo. Record: `docs/uat/2027-01-01-demo-popups/README.md`. Plan: `docs/plans/2027-01-01-1830-feat-demo-walkthrough-popups-plan.md`.
+- The work sits on branch `session/1230-1756`, unmerged on purpose. Merging to `main` would let a later release carry it to production.
+- The apply daemon redeploys DEV from `main` after its next applied edit, which removes the pop-ups from DEV. Redeploy with `deploy/deploy-dev.sh session/1230-1756` under the daemon lock, after merging any new `main` commits into the branch.
 
 # Next steps
-1. Write the plan in `docs/plans/`. Extend the existing tour in `app/demo/` and `data/copy/demo.json`; `tools/build_site.py` generates the pages.
-2. Codex implements on branch `session/1230-1756` and runs the suites (one full suite at a time).
-3. Review, then deploy to DEV with the repo's DEV lane. Verify in a real browser at phone and desktop sizes.
-4. Production waits for Damien's separate yes.
-5. Later: check why a collaborator's on-site image and color requests did not seem to go through.
+1. Damien tries the pop-ups on DEV and decides on production.
+2. If yes: merge, refresh the shared Worker's editor map so the pop-up copy becomes editable, and release through `docs/prod-release-operations.md`.
+3. Later: check why a collaborator's on-site image and color requests did not seem to go through.
 
 # Resume
 Resume with this file: `docs/handoffs/2026-12-30-distribute-demo.md`
