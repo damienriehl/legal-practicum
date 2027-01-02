@@ -1,6 +1,7 @@
 """The public tour's generated routes, navigation, and editable story."""
 
 from collections import defaultdict
+from contextlib import contextmanager
 from html.parser import HTMLParser
 import json
 import os
@@ -98,8 +99,8 @@ class Navigations(HTMLParser):
         self._label = None
 
 
-@pytest.fixture(scope="module")
-def built_tour_with_editor_markup():
+@contextmanager
+def _build_tour():
     import build_site
 
     markup = {}
@@ -121,9 +122,15 @@ def built_tour_with_editor_markup():
 
 
 @pytest.fixture(scope="module")
-def built_tour(built_tour_with_editor_markup):
-    site, bundle, _ = built_tour_with_editor_markup
-    return site, bundle
+def built_tour_with_editor_markup():
+    with _build_tour() as tour:
+        yield tour
+
+
+@pytest.fixture(scope="module")
+def built_tour():
+    with _build_tour() as (site, bundle, _):
+        yield site, bundle
 
 
 @pytest.mark.parametrize("step_page", [
