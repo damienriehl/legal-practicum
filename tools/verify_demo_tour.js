@@ -2307,7 +2307,13 @@ async function guideFrameTarget(page, base, viewport) {
     }, height ?? null);
   }
 
-  await page.$eval('.masthead', (header) => { header.style.position = 'sticky'; });
+  await page.$eval('.masthead', (header) => {
+    header.style.position = 'sticky';
+    // Leave enough scroll room to align the target 24px below the sticky masthead after frame growth.
+    const spacer = document.createElement('div');
+    spacer.style.height = '100vh';
+    document.body.append(spacer);
+  });
   const initialScroll = await page.evaluate(() => scrollY);
   await growAboveTarget();
   await targetMatches();
